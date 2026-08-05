@@ -13,6 +13,7 @@ async fn test_phase02_log_introspection() {
         trust_level: TrustLevel::from_permission_tier(PermissionTier::ReadOnly),
         exec_mode: "agentic".into(),
         workspace_root: PathBuf::from("."),
+        sandbox_interpreters: true,
     };
     
     // We use a small limit for the test
@@ -35,6 +36,7 @@ async fn test_phase02_system_discovery() {
         trust_level: TrustLevel::from_permission_tier(PermissionTier::ReadOnly),
         exec_mode: "agentic".into(),
         workspace_root: PathBuf::from("."),
+        sandbox_interpreters: true,
     };
 
     // Processes
@@ -61,6 +63,7 @@ async fn test_phase02_file_introspection() {
         trust_level: TrustLevel::from_permission_tier(PermissionTier::ReadOnly),
         exec_mode: "agentic".into(),
         workspace_root: PathBuf::from("."),
+        sandbox_interpreters: true,
     };
 
     // Read /etc/hostname (standard on Linux)
@@ -89,6 +92,7 @@ async fn test_phase02_security_guardrails() {
         trust_level: TrustLevel::from_permission_tier(PermissionTier::ReadOnly),
         exec_mode: "agentic".into(),
         workspace_root: PathBuf::from("."),
+        sandbox_interpreters: true,
     };
 
     // Block sensitive file read

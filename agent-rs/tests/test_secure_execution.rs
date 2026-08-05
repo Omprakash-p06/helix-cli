@@ -51,6 +51,7 @@ async fn secure_runtime_logs_safe_and_blocked_commands() {
         trust_level: TrustLevel::from_permission_tier(PermissionTier::FullExec),
         exec_mode: "agentic".to_string(),
         workspace_root,
+        sandbox_interpreters: true,
     };
 
     let safe_req = ToolRequest {
@@ -127,6 +128,7 @@ fn test_no_safe_mode_write_bypass() {
         trust_level: TrustLevel::Safe,
         exec_mode: "agentic".to_string(),
         workspace_root: PathBuf::from("."),
+        sandbox_interpreters: true,
     };
 
     for dangerous_tool in &["write_file", "run_terminal_command", "service_repair"] {

@@ -79,6 +79,7 @@ pub struct PolicyContext {
     pub trust_level: TrustLevel,
     pub exec_mode: String,
     pub workspace_root: PathBuf,
+    pub sandbox_interpreters: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +140,7 @@ const ALLOWLIST: &[&str] = &[
 ];
 
 const DANGEROUS_COMMANDS: &[&str] = &[
-    "rm", "dd", "mkfs", "fdisk", "shutdown", "reboot", "sudo",
+    "rm", "mv", "chmod", "dd", "mkfs", "fdisk", "systemctl", "reboot", "shutdown", "sudo",
 ];
 
 const BLOCKED_COMMAND_PATTERNS: &[&str] = &[
@@ -199,8 +200,8 @@ pub fn blocked_command_reason(command: &str) -> Option<&'static str> {
         return None;
     }
 
-    if normalized.contains("rm -rf /") || normalized.contains("rm -rf /*") {
-        return Some("root deletion command");
+    if normalized.contains("rm -rf") || normalized.contains("rm -r ") {
+        return Some("recursive deletion command");
     }
 
     if normalized.starts_with("mkfs") || normalized.contains(" mkfs.") {
@@ -259,11 +260,8 @@ impl PolicyEngine {
         if let Some(reason) = blocked_command_reason(raw) {
             return Err(SecurityError::DangerousCommand(reason.to_string()));
         }
-        if DANGEROUS_COMMANDS.contains(&command.as_str()) {
-            return Err(SecurityError::DangerousCommand(command));
-        }
 
-        if !ALLOWLIST.contains(&command.as_str()) {
+        if !ALLOWLIST.contains(&command.as_str()) && !DANGEROUS_COMMANDS.contains(&command.as_str()) {
             return Err(SecurityError::CommandNotAllowlisted(command));
         }
 
@@ -509,7 +507,7 @@ fn is_medium_risk_command(tokens: &[String]) -> bool {
     let first_lower = first.to_lowercase();
     
     // Commands that always require approval
-    if matches!(first_lower.as_str(), "chmod" | "chown" | "systemctl") {
+    if DANGEROUS_COMMANDS.contains(&first_lower.as_str()) || matches!(first_lower.as_str(), "chmod" | "chown" | "systemctl") {
         return true;
     }
 
@@ -565,6 +563,7 @@ mod tests {
             trust_level: TrustLevel::from_permission_tier(tier),
             exec_mode: "agentic".to_string(),
             workspace_root: workspace_root(),
+            sandbox_interpreters: true,
         }
     }
 

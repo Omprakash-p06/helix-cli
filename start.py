@@ -234,16 +234,22 @@ onboarding_profile.save_profile(profile)
 
 # 1. Clean orphaned GPU processes guarantees VRAM is empty
 def clean_orphaned_servers():
-    print("\n  [i] Cleaning orphaned GPU processes...")
-    try:
-        if os.name == 'nt':
-            subprocess.run(["taskkill", "/F", "/IM", "llama-server.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            subprocess.run(["taskkill", "/F", "/IM", "koboldcpp.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            subprocess.run(["pkill", "-f", "llama-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            subprocess.run(["pkill", "-f", "koboldcpp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
+    pid_file = os.path.join(PROJECT_DIR, "logs", "server.pid")
+    if os.path.exists(pid_file):
+        try:
+            with open(pid_file, "r", encoding="utf-8") as f:
+                pid = int(f.read().strip())
+            print(f"\n  [i] Cleaning previous Helix server process (PID {pid})...")
+            if os.name == 'nt':
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+            os.remove(pid_file)
+        except Exception:
+            pass
 
 
 clean_orphaned_servers()
@@ -270,6 +276,12 @@ server_proc = subprocess.Popen(
     cwd=PROJECT_DIR,
     env=server_env,
 )
+
+try:
+    with open(os.path.join(logs_dir, "server.pid"), "w", encoding="utf-8") as pid_f:
+        pid_f.write(str(server_proc.pid))
+except Exception:
+    pass
 
 
 # 2. Wait for the API to come online

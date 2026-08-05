@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
-import rehypeRaw from 'rehype-raw';
 import { Send, TerminalSquare, CheckCircle2, XCircle, Bot, User, Loader2 } from 'lucide-react';
 
 type SSEEvent = {
@@ -35,7 +34,8 @@ export default function App() {
     setIsProcessing(true);
 
     try {
-      const response = await fetch("http://127.0.0.1:3000/chat", {
+      const apiPort = (window as any).__HELIX_PORT__ || "3000";
+      const response = await fetch(`http://127.0.0.1:${apiPort}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: newMessages.map(m => ({ role: m.role, content: m.content })) })
@@ -160,7 +160,7 @@ export default function App() {
                     {/* Final Output */}
                     {msg.content && (
                       <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-4 shadow-sm text-zinc-300 prose prose-invert prose-indigo max-w-none">
-                        <ReactMarkdown rehypePlugins={[rehypeRaw]}>{msg.content}</ReactMarkdown>
+                        <ReactMarkdown>{msg.content}</ReactMarkdown>
                       </div>
                     )}
                   </div>

@@ -1,6 +1,8 @@
 use crate::types::{ContentSource, Provenance};
 use regex::Regex;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::OnceLock;
+use url::Url;
 
 static PRIVATE_IP_REGEX: OnceLock<Regex> = OnceLock::new();
 static BREAKOUT_REGEX: OnceLock<Regex> = OnceLock::new();
@@ -17,14 +19,105 @@ fn breakout_regex() -> &'static Regex {
     })
 }
 
-/// Validates whether a target URL is safe against SSRF attacks (blocks localhost and private IPs).
-pub fn is_ssrf_safe(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+fn is_private_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    // 127.0.0.0/8 (loopback)
+    if octets[0] == 127 { return true; }
+    // 10.0.0.0/8 (private)
+    if octets[0] == 10 { return true; }
+    // 172.16.0.0/12 (private)
+    if octets[0] == 172 && (octets[1] >= 16 && octets[1] <= 31) { return true; }
+    // 192.168.0.0/16 (private)
+    if octets[0] == 192 && octets[1] == 168 { return true; }
+    // 169.254.0.0/16 (link-local / cloud metadata)
+    if octets[0] == 169 && octets[1] == 254 { return true; }
+    // 100.64.0.0/10 (carrier-grade NAT)
+    if octets[0] == 100 && (octets[1] >= 64 && octets[1] <= 127) { return true; }
+    // 0.0.0.0/8 (unspecified)
+    if octets[0] == 0 { return true; }
+    // 255.255.255.255 (broadcast)
+    if ip.is_broadcast() { return true; }
+    false
+}
+
+fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_private_ipv4(v4),
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() { return true; }
+            let segments = v6.segments();
+            // IPv4-mapped IPv6 (::ffff:w.x.y.z)
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_ipv4(v4);
+            }
+            // Unique local unicast (fc00::/7)
+            if (segments[0] & 0xfe00) == 0xfc00 { return true; }
+            // Link-local unicast (fe80::/10)
+            if (segments[0] & 0xffc0) == 0xfe80 { return true; }
+            false
+        }
+    }
+}
+
+/// Validates whether a target URL is safe against SSRF attacks (blocks localhost, private IPs, decimal/hex IP encodings).
+pub fn is_ssrf_safe(url_str: &str) -> bool {
+    let parsed = match Url::parse(url_str) {
+        Ok(u) => u,
+        Err(_) => return false,
+    };
+
+    let scheme = parsed.scheme().to_lowercase();
+    if scheme != "http" && scheme != "https" {
         return false;
     }
 
-    if private_ip_regex().is_match(&lower) {
+    let host = match parsed.host() {
+        Some(h) => h,
+        None => return false,
+    };
+
+    match host {
+        url::Host::Ipv4(v4) => {
+            if is_private_ipv4(v4) {
+                return false;
+            }
+        }
+        url::Host::Ipv6(v6) => {
+            if is_private_ip(IpAddr::V6(v6)) {
+                return false;
+            }
+        }
+        url::Host::Domain(domain) => {
+            let lower_domain = domain.to_lowercase();
+            if lower_domain == "localhost" || lower_domain.ends_with(".localhost") || lower_domain.ends_with(".local") {
+                return false;
+            }
+
+            if let Ok(ip) = lower_domain.parse::<IpAddr>() {
+                if is_private_ip(ip) {
+                    return false;
+                }
+            }
+
+            if let Ok(val) = lower_domain.parse::<u32>() {
+                let ip = Ipv4Addr::from(val);
+                if is_private_ipv4(ip) {
+                    return false;
+                }
+            }
+
+            if lower_domain.starts_with("0x") || lower_domain.starts_with("0X") {
+                if let Ok(val) = u32::from_str_radix(&lower_domain[2..], 16) {
+                    let ip = Ipv4Addr::from(val);
+                    if is_private_ipv4(ip) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    if private_ip_regex().is_match(url_str) {
         return false;
     }
 
@@ -122,6 +215,10 @@ mod tests {
         assert!(!is_ssrf_safe("http://10.0.0.1/secret"));
         assert!(!is_ssrf_safe("http://192.168.1.1/secret"));
         assert!(!is_ssrf_safe("http://169.254.169.254/latest/meta-data"));
+        assert!(!is_ssrf_safe("http://2130706433/secret")); // Decimal 127.0.0.1
+        assert!(!is_ssrf_safe("http://0x7f000001/secret")); // Hex 127.0.0.1
+        assert!(!is_ssrf_safe("http://[::1]/secret")); // IPv6 loopback
+        assert!(!is_ssrf_safe("http://[::ffff:127.0.0.1]/secret")); // IPv4-mapped IPv6
     }
 
     #[test]

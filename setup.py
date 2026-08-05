@@ -744,11 +744,12 @@ def _measure_token_speed_once(llama_bin, model_path, selected_model_name, cpu_th
             "max_tokens": 80,
             "temperature": 0.1,
         }
-        print("  Sending benchmark completion request (no timeout)...")
+        print("  Sending benchmark completion request (timeout 120s)...")
         start_ts = time.time()
         res = requests.post(
             f"http://127.0.0.1:{benchmark_port}/v1/completions",
             json=payload,
+            timeout=120,
         )
         res.raise_for_status()
         end_ts = time.time()
@@ -1022,7 +1023,41 @@ def build_koboldcpp_preset(specs, backend_hint, context_size, cpu_threads, batch
 
 
 def generate_config(selected_model, models_downloaded, kobold_filename, koboldcpp_args, tier, tier_name, backend_hint, gpu_layers, context_size, cpu_threads, batch_size, ubatch_size):
-    print("\nGenerating scripts/config.py...")
+    print("\nUpdating scripts/config.py...")
+    config_path = os.path.join(PROJECT_DIR, "scripts", "config.py")
+
+    if os.path.exists(config_path):
+        with open(config_path, "r", encoding="utf-8") as fh:
+            content = fh.read()
+    else:
+        content = ""
+
+    import re
+
+    replacements = {
+        r'^MODEL_NAME\s*=.*$': f'MODEL_NAME = "{selected_model["name"]}"',
+        r'^MODEL_PATH\s*=.*$': f'MODEL_PATH = os.path.join(PROJECT_DIR, "models", "{selected_model["filename"]}")',
+        r'^GPU_LAYERS\s*=.*$': f'GPU_LAYERS = {gpu_layers}',
+        r'^CONTEXT_SIZE\s*=.*$': f'CONTEXT_SIZE = {context_size}',
+        r'^CPU_THREADS\s*=.*$': f'CPU_THREADS = {cpu_threads}',
+        r'^BATCH_SIZE\s*=.*$': f'BATCH_SIZE = {batch_size}',
+        r'^UBATCH_SIZE\s*=.*$': f'UBATCH_SIZE = {ubatch_size}',
+        r'^BACKEND_HINT\s*=.*$': f'BACKEND_HINT = "{backend_hint}"',
+        r'^KOBOLD_BIN\s*=.*$': f'KOBOLD_BIN = "{kobold_filename}"',
+        r'^KOBOLDCPP_ARGS\s*=.*$': f'KOBOLDCPP_ARGS = "{koboldcpp_args}"',
+    }
+
+    if "scan_models_directory" in content:
+        for pattern, repl in replacements.items():
+            if re.search(pattern, content, flags=re.MULTILINE):
+                content = re.sub(pattern, repl, content, flags=re.MULTILINE)
+            else:
+                content += f"\n{repl}"
+        with open(config_path, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        print("  scripts/config.py updated with tuned parameters.")
+        return
+
     available = {
         m["name"]: f'os.path.join(PROJECT_DIR, "models", "{m["filename"]}")'
         for m in models_downloaded
@@ -1068,7 +1103,6 @@ def generate_config(selected_model, models_downloaded, kobold_filename, koboldcp
         ]
     )
 
-    config_path = os.path.join(PROJECT_DIR, "scripts", "config.py")
     with open(config_path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(config_lines))
     print("  scripts/config.py written")
@@ -1153,7 +1187,8 @@ def main():
              # Use the trusted spec which contains hashes and pins
              model.update(trusted)
         
-        if not install_model_spec(model):
+        is_unverified = not model.get("revision") or model.get("revision") in ("main", "UNVERIFIED_REVISION") or not model.get("sha256")
+        if not install_model_spec(model, allow_unverified=is_unverified):
             print(f"[!] Failed to install model: {model['name']}")
             sys.exit(1)
 

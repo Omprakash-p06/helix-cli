@@ -96,16 +96,27 @@ pub async fn start_web_server(
         .layer(CorsLayer::permissive())
         .with_state(state);
 
-    let port = 3000;
+    let port = std::env::var("HELIX_SERVER_PORT")
+        .or_else(|_| std::env::var("HELIX_PORT"))
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(3000);
+
     println!("\n=======================================================");
     println!("Helix Rust Agent Orchestrator running in WEB mode.");
     println!("Axum API Server listening on http://127.0.0.1:{}", port);
     println!("=======================================================\n");
 
-    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{}", port))
-        .await
-        .unwrap();
-    axum::serve(listener, app).await.unwrap();
+    let listener = match tokio::net::TcpListener::bind(format!("127.0.0.1:{}", port)).await {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("[!] Failed to bind Axum web server on port {}: {}", port, err);
+            return;
+        }
+    };
+    if let Err(err) = axum::serve(listener, app).await {
+        eprintln!("[!] Web server error: {}", err);
+    }
 }
 
 async fn status_handler(State(state): State<AppState>) -> Json<StatusResponse> {
@@ -379,6 +390,7 @@ async fn chat_handler(
                         trust_level: crate::security::policy::TrustLevel::from_permission_tier(state.app_config.permission_tier),
                         exec_mode: state.app_config.exec_mode.clone(),
                         workspace_root: tools::get_allowed_dir(),
+                        sandbox_interpreters: state.app_config.sandbox_interpreters,
                     };
 
                     let (_, tool_result, _) = state.tool_runtime.execute(

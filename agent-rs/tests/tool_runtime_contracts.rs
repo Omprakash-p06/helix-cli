@@ -23,6 +23,7 @@ async fn test_tool_runtime_basic_execution() {
         trust_level: TrustLevel::from_permission_tier(PermissionTier::WorkspaceWrite),
         exec_mode: "chat".to_string(),
         workspace_root: std::path::PathBuf::from("."),
+        sandbox_interpreters: true,
     };
 
     let tool_runtime = ToolRuntime::new(None, None);
@@ -52,6 +53,7 @@ async fn test_tool_runtime_concurrent_ordering() {
         trust_level: TrustLevel::from_permission_tier(PermissionTier::WorkspaceWrite),
         exec_mode: "chat".to_string(),
         workspace_root: std::path::PathBuf::from("."),
+        sandbox_interpreters: true,
     };
 
     let requests = vec![
@@ -132,6 +134,7 @@ async fn test_tool_runtime_timeout() {
         trust_level: TrustLevel::Full,
         exec_mode: "chat".to_string(),
         workspace_root: std::path::PathBuf::from("."),
+        sandbox_interpreters: true,
     };
 
     let requester = Arc::new(AlwaysAllowRequester);
@@ -168,6 +171,7 @@ async fn test_tool_runtime_lifecycle_events() {
         trust_level: TrustLevel::from_permission_tier(PermissionTier::WorkspaceWrite),
         exec_mode: "chat".to_string(),
         workspace_root: std::path::PathBuf::from("."),
+        sandbox_interpreters: true,
     };
 
     let (tx, mut rx) = mpsc::unbounded_channel::<ToolLifecycle>();

@@ -74,17 +74,24 @@ def verify_model_integrity(file_path: Path, expected_sha256: str) -> bool:
     return sha256_hash.hexdigest() == expected_sha256
 
 
-def validate_trusted_model_spec(model_spec: Dict[str, Any]) -> None:
+def validate_trusted_model_spec(model_spec: Dict[str, Any], allow_unverified: bool = False) -> None:
     revision = model_spec.get("revision")
     sha256 = model_spec.get("sha256")
-    if not revision or revision == "main" or revision == "UNVERIFIED_REVISION":
-        raise ValueError(
-            f"{model_spec['name']} is blocked: pin a concrete Hugging Face revision before installation."
-        )
+    if not revision or revision in ("main", "UNVERIFIED_REVISION"):
+        if not allow_unverified:
+            raise ValueError(
+                f"{model_spec.get('name', 'Model')} is blocked: pin a concrete Hugging Face revision before installation."
+            )
+        else:
+            print(f"  [!] Note: {model_spec.get('name', 'Model')} is unverified (unpinned revision '{revision}').")
+            model_spec["revision"] = revision or "main"
     if not isinstance(sha256, str) or len(sha256) != 64:
-        raise ValueError(
-            f"{model_spec['name']} is blocked: add a verified 64-character SHA256 before installation."
-        )
+        if not allow_unverified:
+            raise ValueError(
+                f"{model_spec.get('name', 'Model')} is blocked: add a verified 64-character SHA256 before installation."
+            )
+        else:
+            print(f"  [!] Note: {model_spec.get('name', 'Model')} is unverified (no SHA256 integrity check).")
 
 
 def download_model_to_staging(model_spec: Dict[str, Any], use_hf_hub: bool = True) -> Path:
@@ -93,7 +100,7 @@ def download_model_to_staging(model_spec: Dict[str, Any], use_hf_hub: bool = Tru
 
     repo_id = model_spec["repo"]
     filename = model_spec["filename"]
-    revision = model_spec["revision"]
+    revision = model_spec.get("revision", "main")
 
     if use_hf_hub:
         try:
@@ -165,12 +172,13 @@ def finalize_verified_download(staged_path: Path, expected_sha256: Optional[str]
     return activate_model(staged_path)
 
 
-def install_model_spec(spec: Dict[str, Any]) -> bool:
-    print(f"Installing trusted model: {spec['name']}")
+def install_model_spec(spec: Dict[str, Any], allow_unverified: bool = False) -> bool:
+    print(f"Installing model: {spec.get('name', 'custom')}")
     try:
-        validate_trusted_model_spec(spec)
+        validate_trusted_model_spec(spec, allow_unverified=allow_unverified)
         staged_path = download_model_to_staging(spec)
-        finalize_verified_download(staged_path, spec["sha256"])
+        expected_sha = spec.get("sha256") if not allow_unverified else None
+        finalize_verified_download(staged_path, expected_sha)
         return True
     except Exception as exc:
         print(f"  [!] Installation failed: {exc}")

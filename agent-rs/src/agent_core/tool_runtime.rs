@@ -236,8 +236,13 @@ impl ToolRuntime {
 
         let start_time = std::time::Instant::now();
 
-        let result = if func_name == "run_terminal_command" {
-            Self::execute_sandboxed_command(&parsed_args, policy_context)
+        let mut sandboxed_result: Option<ToolResult> = None;
+        if func_name == "run_terminal_command" && policy_context.sandbox_interpreters {
+            sandboxed_result = Self::try_sandboxed_command(&parsed_args, policy_context);
+        }
+
+        let result = if let Some(res) = sandboxed_result {
+            res
         } else if let Some(tool) = registry.get(&func_name) {
             if tool.is_transactional() {
                 if let Some(safety_loop) = &self.safety_loop {
@@ -286,21 +291,19 @@ impl ToolRuntime {
         result
     }
 
-    fn execute_sandboxed_command(parsed_args: &Value, policy_context: &PolicyContext) -> ToolResult {
+    fn try_sandboxed_command(parsed_args: &Value, policy_context: &PolicyContext) -> Option<ToolResult> {
         let Some(raw_cmd) = parsed_args.get("command").and_then(|v| v.as_str()) else {
-            return ToolResult {
+            return Some(ToolResult {
                 success: false,
                 output: "run_terminal_command requires a 'command' string.".to_string(),
-            };
+            });
         };
 
         let sandbox = match DockerSandbox::new(policy_context.workspace_root.clone()) {
             Ok(sandbox) => sandbox,
-            Err(err) => {
-                return ToolResult {
-                    success: false,
-                    output: format!("Sandbox initialization failed: {err}"),
-                };
+            Err(_) => {
+                // Fallback to host execution when Docker is unavailable
+                return None;
             }
         };
 
@@ -316,7 +319,7 @@ impl ToolRuntime {
                 .await
         });
 
-        match output {
+        Some(match output {
             Ok(output) => {
                 let success = output.status_code == 0;
                 let mut rendered = String::new();
@@ -347,7 +350,7 @@ impl ToolRuntime {
                 success: false,
                 output: format!("Sandbox execution failed: {err}"),
             },
-        }
+        })
     }
 }
 
@@ -396,6 +399,7 @@ mod tests {
             trust_level: crate::security::policy::TrustLevel::Safe,
             exec_mode: "test".to_string(),
             workspace_root: std::env::temp_dir(),
+            sandbox_interpreters: true,
         };
 
         let registry = Arc::new(ToolRegistry::new());
@@ -440,6 +444,7 @@ mod tests {
             trust_level: crate::security::policy::TrustLevel::Safe,
             exec_mode: "test".to_string(),
             workspace_root: std::env::temp_dir(),
+            sandbox_interpreters: true,
         };
 
         let registry = Arc::new(ToolRegistry::new());
@@ -498,6 +503,7 @@ mod tests {
             trust_level: crate::security::policy::TrustLevel::Safe,
             exec_mode: "test".to_string(),
             workspace_root: std::env::temp_dir(),
+            sandbox_interpreters: true,
         };
 
         let registry = Arc::new(ToolRegistry::new());

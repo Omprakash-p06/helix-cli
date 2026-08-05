@@ -1277,7 +1277,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "messages": &messages,
                 "tools": tools_payload,
                 "temperature": temperature_override,
-                "max_tokens": if is_chat_mode { chat_max_tokens() } else { 8192 },
+                "max_tokens": if is_chat_mode { chat_max_tokens() } else { std::cmp::min(app_config.context_size, 8192) },
                 "stream": true
             });
 
@@ -1581,6 +1581,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             trust_level: crate::security::policy::TrustLevel::from_permission_tier(app_config.permission_tier),
                             exec_mode: app_config.exec_mode.clone(),
                             workspace_root: tools::get_allowed_dir(),
+                            sandbox_interpreters: app_config.sandbox_interpreters,
                         };
                         let audit_store_owned = audit_store.clone();
                         let registry_owned = registry.clone();
@@ -1754,7 +1755,7 @@ async fn run_llm_loop_tui(
             "messages": &messages,
             "tools": tools_payload,
             "temperature": temperature_override,
-            "max_tokens": if is_chat_mode { chat_max_tokens() } else { 8192 },
+            "max_tokens": if is_chat_mode { chat_max_tokens() } else { std::cmp::min(app_config.context_size, 8192) },
             "stream": true
         });
 
@@ -2118,6 +2119,7 @@ async fn run_llm_loop_tui(
                         trust_level: crate::security::policy::TrustLevel::from_permission_tier(app_config.permission_tier),
                         exec_mode: app_config.exec_mode.clone(),
                         workspace_root: tools::get_allowed_dir(),
+                        sandbox_interpreters: app_config.sandbox_interpreters,
                     };
                     let audit_store_owned = audit_store.clone();
                     let registry_owned = registry.clone();

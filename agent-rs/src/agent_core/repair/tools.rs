@@ -320,6 +320,7 @@ mod tests {
             trust_level: crate::security::policy::TrustLevel::from_permission_tier(PermissionTier::FullExec),
             exec_mode: "agentic".to_string(),
             workspace_root: PathBuf::from("."),
+            sandbox_interpreters: true,
         }
     }
 
