@@ -103,3 +103,17 @@ This roadmap defines the pivot of Helix Agent into a local-first, autonomous AI 
 **Goal:** Switch the default test model to Gemma 4 E4B-it (128K context, native function calling), wire it into the updated context-engineering stack, and run the minimum evaluation suite to benchmark repo comprehension, tool-call correctness, long-session retention, research factuality, prompt-injection resistance, policy-escape resistance, and rollback correctness.
 
 *   **Success Metrics:** All 8 evaluation scenarios pass; long-session retention benchmark shows ≥90% constraint recall after 3 compaction cycles; prompt-injection tests show 0% instruction-following from untrusted content.
+
+### Phase 11: Deterministic-Tool-First Intelligence & GSD Runtime Removal
+
+**Goal:** Evolve Helix from a model-centric local coding agent into a deterministic-tool-first, model-assisted developer platform that remains useful on weak hardware. Make existing deterministic capabilities the foundation of agent intelligence, strengthen the ContextEngine and web-research pipeline, establish the architectural foundation for hardware/task-aware model routing, and remove the runtime dependency on GSD/gsd-sdk (GSD remains an external development/planning workflow only).
+
+*   **Status:** NOT PLANNED
+*   **Depends on:** Phase 10
+*   **Spec:** See `.planning/phases/11-strengthen-helix-s-local-intelligence-architecture-and-remov/PHASE-SPEC.md`
+*   **Plans:** 0 plans
+*   **Success Metrics:** Helix operates without gsd-sdk installed; GSD no longer part of Helix runtime architecture; deterministic capabilities explicitly composed into the agent workflow; context retrieval precise and model-budget-aware; long-session context preservation reliable; research first-class evidence-producing step before implementation; hardware capability, model capability, and task complexity separated architecturally; tool-only/local-lite operation has a defined path; small local models supported as first-class citizens; new behavior covered by automated tests; existing agentic evaluation suites still pass.
+
+Plans:
+
+- [ ] TBD (run /gsd-plan-phase 11 to break down)

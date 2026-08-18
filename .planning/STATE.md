@@ -55,3 +55,4 @@ Plan: 1 of 1
 - **Phase 03 Completed (2026-04-25):** Implemented HITL safety gates, transactional repairs (snapshots), and Bayesian confidence scoring.
 - **Phase 04 Completed (2026-04-26):** Integrated GSD 2.0 Pi SDK orchestration, context reset logic, and autonomous recovery operators (RETRY/DECOMPOSE/PRUNE).
 - **Phase 09 Completed (2026-07-29):** Implemented Web Research Agent pipeline (Planner, Workers, EvidenceStore, Synthesizer, Adversarial security tests).
+- **Phase 11 Added (2026-08-18):** Strengthen Helix's Local Intelligence Architecture and Remove GSD Runtime Integration — deterministic-tool-first intelligence, ContextEngine/research/capability-routing architecture, GSD runtime dependency removal. Spec: `.planning/phases/11-strengthen-helix-s-local-intelligence-architecture-and-remov/PHASE-SPEC.md`.
