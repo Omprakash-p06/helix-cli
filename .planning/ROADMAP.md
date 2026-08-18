@@ -108,12 +108,14 @@ This roadmap defines the pivot of Helix Agent into a local-first, autonomous AI 
 
 **Goal:** Evolve Helix from a model-centric local coding agent into a deterministic-tool-first, model-assisted developer platform that remains useful on weak hardware. Make existing deterministic capabilities the foundation of agent intelligence, strengthen the ContextEngine and web-research pipeline, establish the architectural foundation for hardware/task-aware model routing, and remove the runtime dependency on GSD/gsd-sdk (GSD remains an external development/planning workflow only).
 
-*   **Status:** NOT PLANNED
+*   **Status:** PLANNED (6 plans)
 *   **Depends on:** Phase 10
 *   **Spec:** See `.planning/phases/11-strengthen-helix-s-local-intelligence-architecture-and-remov/PHASE-SPEC.md`
-*   **Plans:** 0 plans
+*   **Plans:** 6 plans (11-01 through 11-06)
+    - [ ] 11-01 — Correctness Fixes: Compaction Extraction, Backend Probe Bug, Audit Concurrency & Memory Panic
+    - [ ] 11-02 — GSD Runtime Dependency Removal: Clean Standalone Architecture
+    - [ ] 11-03 — Unified TokenCounter Facade with llama-server Tokenization & LRU Cache
+    - [ ] 11-04 — Strengthen ContextEngine: Relevance Scoring, Graph Expansion & Budget Tiers
+    - [ ] 11-05 — Capability-Aware Routing Layer & Tool-Only Operation Fallback
+    - [ ] 11-06 — Pre-Plan Web Research Integration & End-to-End Evaluation Suite
 *   **Success Metrics:** Helix operates without gsd-sdk installed; GSD no longer part of Helix runtime architecture; deterministic capabilities explicitly composed into the agent workflow; context retrieval precise and model-budget-aware; long-session context preservation reliable; research first-class evidence-producing step before implementation; hardware capability, model capability, and task complexity separated architecturally; tool-only/local-lite operation has a defined path; small local models supported as first-class citizens; new behavior covered by automated tests; existing agentic evaluation suites still pass.
-
-Plans:
-
-- [ ] TBD (run /gsd-plan-phase 11 to break down)
