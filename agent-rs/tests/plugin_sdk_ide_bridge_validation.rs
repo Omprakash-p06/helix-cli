@@ -7,11 +7,7 @@ mod security {
     }
 }
 
-mod types {
-    include!("../src/types.rs");
-}
-
-pub use types::ChatMessage;
+pub use agent_rs::{types, ChatMessage, ChatResponse, Choice, ServerFlavor};
 
 mod tokens {
     include!("../src/tokens.rs");

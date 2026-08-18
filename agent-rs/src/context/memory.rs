@@ -260,13 +260,17 @@ impl MemoryEngine {
 
         let memories = self.load_session(session_id);
         let edits: Vec<(String, String)> = {
-            let mut stmt = self.conn.prepare(
+            match self.conn.prepare(
                 "SELECT file_path, edit_kind FROM edit_ledger WHERE session_id = ?1
                  AND reverted = 0 ORDER BY applied_at DESC LIMIT 10"
-            ).unwrap_or_else(|_| panic!("prepare failed"));
-            stmt.query_map(params![session_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            }).map(|r| r.flatten().collect()).unwrap_or_default()
+            ) {
+                Ok(mut stmt) => {
+                    stmt.query_map(params![session_id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    }).map(|r| r.flatten().collect()).unwrap_or_default()
+                }
+                Err(_) => Vec::new(),
+            }
         };
 
         let mut out = String::from("=== SESSION CONTEXT (RESUMED AFTER COMPACTION) ===\n");

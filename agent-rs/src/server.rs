@@ -185,51 +185,23 @@ async fn chat_handler(
             round_trip_counter += 1;
 
             let current_tokens = tokens::count_message_tokens(&messages);
-            let threshold = (state.app_config.context_size as f32 * 0.70) as usize;
-
-            if current_tokens > threshold && messages.len() > 5 {
+            if let Some(compacted) = crate::context::compaction::compact_conversation_if_needed(
+                &messages,
+                &state.client,
+                &url,
+                &state.app_config.model_name,
+                state.app_config.context_size,
+                current_tokens,
+            ).await {
                 let _ = tx
                     .send(Ok(Event::default()
                         .json_data(AgentEventPayload {
                             r#type: "system".to_string(),
-                            content: format!("Context at {} tokens. Compacting...", current_tokens),
+                            content: "[Memory Alert] Compaction complete. History condensed.\n".to_string(),
                         })
                         .unwrap()))
                     .await;
-
-                let mid_point = 1 + ((messages.len() - 1) as f32 * 0.60) as usize;
-                let mut compaction_messages = vec![messages[0].clone()];
-                compaction_messages.extend_from_slice(&messages[1..mid_point]);
-                compaction_messages.push(ChatMessage {
-                    role: "user".to_string(),
-                    content: Some("SYSTEM DIRECTIVE: Summarize the previous conversation compactly, preserving all factual data, file paths, logic, and decisions. Reply ONLY with the summary paragraph. Do not use tools.".to_string()),
-                    tool_calls: None,
-                    tool_call_id: None,
-                    name: None,
-                });
-
-                let compaction_body = json!({
-                    "model": &state.app_config.model_name,
-                    "messages": compaction_messages,
-                    "temperature": 0.1
-                });
-
-                if let Ok(res) = state.client.post(&url).json(&compaction_body).send().await
-                    && let Ok(text) = res.text().await
-                    && let Ok(parsed) = serde_json::from_str::<ChatResponse>(&text)
-                    && let Some(summary) = &parsed.choices[0].message.content
-                {
-                    let mut new_messages = vec![messages[0].clone()];
-                    new_messages.push(ChatMessage {
-                        role: "assistant".to_string(),
-                        content: Some(format!("[Internal Working Memory Summary]\n{}", summary)),
-                        tool_calls: None,
-                        tool_call_id: None,
-                        name: None,
-                    });
-                    new_messages.extend_from_slice(&messages[mid_point..]);
-                    messages = new_messages;
-                }
+                messages = compacted;
             }
 
             let mut request_body = json!({

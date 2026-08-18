@@ -37,6 +37,27 @@ pub struct BackendCapabilities {
     pub model_id: String,
 }
 
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "http://127.0.0.1:8080/v1".to_string(),
+            model_name: "test-model".to_string(),
+            context_size: 4096,
+            require_confirmation: false,
+            dangerous_commands: vec![],
+            exec_mode: "agentic".to_string(),
+            chat_system_prompt: String::new(),
+            agentic_system_prompt: String::new(),
+            tool_permission_tier: "workspace_write".to_string(),
+            audit_enabled: true,
+            audit_db_path: "audit.db".to_string(),
+            sandbox_interpreters: true,
+            permission_tier: PermissionTier::WorkspaceWrite,
+            backend_capabilities: BackendCapabilities::default(),
+        }
+    }
+}
+
 impl AppConfig {
     /// Bridges to the existing Python configuration by evaluating `config.py`
     /// and extracting the variables as JSON.
@@ -148,8 +169,14 @@ pub async fn probe_backend_capabilities(
     app_config: &AppConfig,
     client: &HttpClient,
 ) -> BackendCapabilities {
-    let base = app_config.base_url.trim_end_matches('/');
-    let models_url = format!("{}/v1/models", base);
+    let raw_base = app_config.base_url.trim_end_matches('/');
+    let root_base = if let Some(stripped) = raw_base.strip_suffix("/v1") {
+        stripped
+    } else {
+        raw_base
+    };
+    let models_url = format!("{}/v1/models", root_base);
+    let props_url = format!("{}/props", root_base);
 
     let mut caps = BackendCapabilities {
         function_calling: false,
@@ -187,8 +214,7 @@ pub async fn probe_backend_capabilities(
         }
     }
 
-    // Optionally check /props for has_jinja (confirms Jinja2 template is active → tool calling works)
-    let props_url = format!("{}/props", base);
+    // Check /props for has_jinja and context window size
     if let Ok(r) = client
         .get(&props_url)
         .timeout(Duration::from_secs(3))
@@ -196,9 +222,15 @@ pub async fn probe_backend_capabilities(
         .await
         && let Ok(t) = r.text().await
         && let Ok(props) = serde_json::from_str::<serde_json::Value>(&t)
-        && props["has_jinja"].as_bool().unwrap_or(false)
     {
-        caps.function_calling = true;
+        if props["has_jinja"].as_bool().unwrap_or(false) {
+            caps.function_calling = true;
+        }
+        if let Some(ctx) = props["default_generation_settings"]["n_ctx"].as_u64() {
+            if ctx > 0 {
+                caps.context_window = ctx as u32;
+            }
+        }
     }
 
     caps

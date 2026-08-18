@@ -14,10 +14,13 @@
 //! ```
 
 pub mod budget;
+pub mod compaction;
 pub mod indexer;
 pub mod memory;
 pub mod retrieval;
 pub mod skeleton;
+
+pub use compaction::compact_conversation_if_needed;
 
 use serde::{Deserialize, Serialize};
 

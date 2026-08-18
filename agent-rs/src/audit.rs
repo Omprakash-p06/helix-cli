@@ -63,8 +63,7 @@ impl AuditStore {
         Ok(AuditStore { conn: Mutex::new(conn) })
     }
 
-    pub fn get_last_hash(&self) -> Result<String> {
-        let conn = self.conn.lock().unwrap();
+    fn get_last_hash_internal(conn: &Connection) -> Result<String> {
         let mut stmt = conn.prepare("SELECT event_hash FROM audit_logs ORDER BY id DESC LIMIT 1")?;
         let mut rows = stmt.query([])?;
         if let Some(row) = rows.next()? {
@@ -72,6 +71,11 @@ impl AuditStore {
         } else {
             Ok("0000000000000000000000000000000000000000000000000000000000000000".to_string())
         }
+    }
+
+    pub fn get_last_hash(&self) -> Result<String> {
+        let conn = self.conn.lock().unwrap();
+        Self::get_last_hash_internal(&conn)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -94,7 +98,8 @@ impl AuditStore {
             .unwrap_or_default()
             .as_secs() as i64;
         
-        let prev_hash = self.get_last_hash()?;
+        let conn = self.conn.lock().unwrap();
+        let prev_hash = Self::get_last_hash_internal(&conn)?;
         
         // Calculate event hash for tamper evidence
         let mut hasher = Sha256::new();
@@ -114,7 +119,6 @@ impl AuditStore {
         
         let event_hash = hex::encode(hasher.finalize());
 
-        let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO audit_logs (
                 timestamp, actor, path, event_type, tool_name, 
