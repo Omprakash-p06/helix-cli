@@ -858,6 +858,70 @@ fn execute_get_service_status(input: GetServiceStatusInput) -> ToolResult {
     }
 }
 
+fn search_system_files_fallback(path: &Path, query: &str) -> ToolResult {
+    let query_lower = query.to_lowercase();
+    let mut matches = Vec::new();
+
+    fn search_file(file_path: &Path, query_lower: &str, matches: &mut Vec<String>, max_matches: usize) {
+        if matches.len() >= max_matches {
+            return;
+        }
+        if let Ok(content) = std::fs::read_to_string(file_path) {
+            for (idx, line) in content.lines().enumerate() {
+                if line.to_lowercase().contains(query_lower) {
+                    let match_json = serde_json::json!({
+                        "type": "match",
+                        "data": {
+                            "path": { "text": file_path.to_string_lossy() },
+                            "line_number": idx + 1,
+                            "lines": { "text": line }
+                        }
+                    });
+                    matches.push(match_json.to_string());
+                    if matches.len() >= max_matches {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fn walk_and_search(dir: &Path, query_lower: &str, matches: &mut Vec<String>, max_matches: usize) {
+        if matches.len() >= max_matches {
+            return;
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let entry_path = entry.path();
+                if entry_path.is_file() {
+                    search_file(&entry_path, query_lower, matches, max_matches);
+                } else if entry_path.is_dir() {
+                    walk_and_search(&entry_path, query_lower, matches, max_matches);
+                }
+            }
+        }
+    }
+
+    if path.is_file() {
+        search_file(path, &query_lower, &mut matches, 100);
+        ToolResult {
+            success: true,
+            output: tail_truncate(&matches.join("\n"), CMD_OUTPUT_MAX_CHARS),
+        }
+    } else if path.is_dir() {
+        walk_and_search(path, &query_lower, &mut matches, 100);
+        ToolResult {
+            success: true,
+            output: tail_truncate(&matches.join("\n"), CMD_OUTPUT_MAX_CHARS),
+        }
+    } else {
+        ToolResult {
+            success: false,
+            output: format!("Path not found: {}", path.display()),
+        }
+    }
+}
+
 fn execute_search_system_files(input: SearchSystemFilesInput) -> ToolResult {
     let resolved_path = match enforce_sandbox(&input.path) {
         Ok(p) => p,
@@ -881,10 +945,7 @@ fn execute_search_system_files(input: SearchSystemFilesInput) -> ToolResult {
                 output: tail_truncate(&raw, CMD_OUTPUT_MAX_CHARS),
             }
         }
-        Err(e) => ToolResult {
-            success: false,
-            output: format!("Failed to execute rg: {}", e),
-        },
+        Err(_) => search_system_files_fallback(&resolved_path, &input.query),
     }
 }
 

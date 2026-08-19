@@ -13,7 +13,7 @@ test_audit*.db
 agent-rs/eval-results.json
 
 # C/C++ build artifacts
-llama.cpp/build/
+llama.cpp/
 
 # Python cache and transient files
 *.pyc

@@ -97,8 +97,6 @@ impl SnapshotManager {
 
         #[cfg(target_os = "linux")]
         {
-            use std::fs;
-
             let snapshot_path = Path::new(_snapshot_id);
             if !snapshot_path.exists() {
                 return Err(SnapshotError::CommandFailed("Snapshot file does not exist".to_string()));

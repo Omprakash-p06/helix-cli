@@ -1,5 +1,4 @@
-use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
+#![allow(dead_code, unused_imports, unused_variables)]
 
 mod security {
     pub use agent_rs::security::*;

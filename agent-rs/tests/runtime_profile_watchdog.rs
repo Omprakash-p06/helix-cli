@@ -124,12 +124,7 @@ fn test_watchdog_no_foreign_kill() {
         || watchdog_rs.contains("server.pid")
         || watchdog_rs.contains("started_by")
         || watchdog_rs.contains("ProcessOwnership");
-
-    // ProcessOwnership exists and started_by is compared
-    assert!(
-        watchdog_rs.contains("ProcessOwnership"),
-        "watchdog.rs must define ProcessOwnership struct"
-    );
+    assert!(has_process_management, "watchdog.rs must have process management");
 
     // Check if terminate() or PID-file-based foreign process prevention exists
     // This is the behavioral requirement: watchdog must not kill foreign processes

@@ -798,8 +798,8 @@ def quantization_advice() -> Dict[str, str]:
     if vram is None:
         headline = "No NVIDIA VRAM detected"
         detail = (
-            f"Defaulting to {config.MODEL_NAME} in {config.MODEL_QUANTIZATION} with CPU-safe settings. "
-            f"{config.MODEL_SELECTION_GUIDANCE}"
+            f"Defaulting to {config.MODEL_NAME} in {config.MODEL_QUANTIZATION} with CPU-safe settings "
+            f"(GPU layers {config.GPU_LAYERS}). {config.MODEL_SELECTION_GUIDANCE}"
         )
     else:
         headline = f"Detected NVIDIA VRAM: {vram}GB"

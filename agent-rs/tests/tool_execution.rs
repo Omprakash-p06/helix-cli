@@ -1,7 +1,6 @@
 // Nyquist validation tests for Phase 17: Non-Blocking Tool Execution
 // Covers: TOOL-01, TOOL-02, TOOL-03, TOOL-04, TOOL-05
 
-use serde_json::{Value, json};
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // TOOL-01: Async tool execution via spawn_blocking
@@ -139,8 +138,6 @@ mod tui_event_construction {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 mod chat_message_construction {
-    use serde_json::json;
-
     /// TOOL-03: Tool result ChatMessage has correct structure
     #[test]
     fn tool_chat_message_structure() {

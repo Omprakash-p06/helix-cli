@@ -34,7 +34,7 @@ fn test_sse_parser_multiple_chunks_no_newline() {
     parser.push_bytes(b"second chunk ");
     parser.push_bytes(b"third chunk\n");
     
-    let events = parser.finish();
+    let _events = parser.finish();
     // The last chunk had a newline, so it should have been drained by push_bytes
     // but parser.finish() also drains partials if any.
     // Wait, let's re-verify the logic in drain_events.
