@@ -1,185 +1,191 @@
 # Coding Conventions
 
-**Analysis Date:** 2026-08-18
+**Analysis Date:** 2026-08-19
 
 ## Overview
 
-The repo is a polyglot project with **three independent convention sets** that must not be mixed:
+The repo is a three-language monorepo ("Helix" local AI agent):
+- **Python** — installer, launcher, and server bootstrap: `setup.py`, `start.py`, `scripts/*.py`
+- **Rust** — agent orchestrator/TUI/API in `agent-rs/` (edition 2024)
+- **TypeScript/React** — web UI in `web-ui/` (Vite 8 + React 19)
 
-| Area | Language | Location | Enforced By |
-|------|----------|----------|-------------|
-| Setup / launcher / helpers | Python 3.10+ | `setup.py`, `start.py`, `scripts/*.py` | None (no linter/formatter configured) |
-| Agent core | Rust (edition 2024) | `agent-rs/src/**`, `agent-rs/tests/**` | rustfmt (default), clippy (ad-hoc `#[allow]`) |
-| Web UI | TypeScript + React 19 | `web-ui/src/**` | `eslint.config.js` + `tsc -b` (strict) |
+Each sub-project follows its language's native conventions; there is no cross-language shared style guide. `git log` shows conventional-commit messages (`feat(scope):`, `fix(scope):`, `docs(scope):`, `test(scope):`, `chore(scope):`) — follow that style for commits.
 
-## Naming Patterns
+## Python Conventions
 
-### Python (`scripts/*.py`, `setup.py`, `start.py`)
+Source: `setup.py`, `start.py`, `scripts/*.py`, `tests/*.py`
 
-- **Modules:** `snake_case.py` — e.g. `scripts/start_server.py`, `scripts/system_check.py`
-- **Functions:** `snake_case`, imperative verbs — `find_free_port()`, `scan_models_directory()`, `apply_runtime_overrides()`
-- **Private helpers:** `_snake_case` leading underscore — `_safe_int()`, `_parse_int_env()`, `_estimate_vram_gb()` in `scripts/config.py`
-- **Constants:** `UPPER_SNAKE_CASE` at module top — `PROJECT_DIR`, `MODELS_DIR`, `SERVER_PORT`, `TIER_CONFIGS`, `BLOCKLIST` (see `scripts/config.py`, `scripts/system_check.py`)
-- **Classes:** `PascalCase` — `ModelEntry` dataclass in `scripts/config.py`
-- **Type hints:** Required on public signatures — `Optional[float]`, `List[Dict[str, str]]` from `typing` (see `scripts/download_model.py:6`, `scripts/config.py:6`)
+### Naming Patterns
 
-### Rust (`agent-rs/src/**`)
+**Files:** `snake_case.py` — e.g. `start_server.py`, `model_install.py`, `helix_branding.py`
 
-- **Modules:** `snake_case.rs`, one concept per file — `security/policy.rs`, `context/budget.rs`
-- **Functions:** `snake_case` — `validate_command()`, `evaluate_command_risk()`, `escape_breakout_delimiter()`
-- **Types:** `PascalCase` — `AuditEvent`, `PolicyContext`, `ServerFlavor`
-- **Enums:** `PascalCase` with `PascalCase` variants — `PermissionResponse::{Allow, Deny}`, `Provenance::{Workspace, System, Research, Untrusted}`
-- **Constants:** `SCREAMING_SNAKE` — `TUI_HTTP_CONNECT_FAILS` in `agent-rs/src/main.rs:15`
-- **Structs:** `#[derive(Debug, Clone, Serialize, Deserialize)]` everywhere (see `agent-rs/src/types.rs:4`, `agent-rs/src/audit.rs:8`)
-- **Traits:** `PascalCase` — `PermissionRequester` in `agent-rs/src/types.rs:48`
+**Functions:** `snake_case` with descriptive action verbs — `run_cmd`, `find_llama_server_binary`, `resolve_backend_hint`, `apply_runtime_overrides`. Private helpers prefixed `_` — `_measure_token_speed_once`, `_cuda_candidate_gpu_layers`, `_parse_int_env` (`tests/eval.py`).
 
-### TypeScript/React (`web-ui/src/**`)
+**Variables:** `snake_case`. Local values lowercase (`selected_model`, `llama_bin`), module constants `UPPER_SNAKE` (`DEFAULT_MODELS`, `KOBOLD_URLS`, `MIN_USER_CONTEXT_SIZE` in `setup.py`; `TRUSTED_MODELS`, `MODELS_DIR`, `STAGING_DIR` in `scripts/model_install.py`).
 
-- **Files:** lowercase kebab-case — `App.tsx` (component), `main.tsx`, `index.css`
-- **Components:** `PascalCase` functions — `export default function App()` in `web-ui/src/App.tsx:16`
-- **Types:** `PascalCase` `type` aliases — `SSEEvent`, `AppMessage` in `web-ui/src/App.tsx:5-14` (uses `type`, not `interface`)
-- **State/handlers:** `camelCase` — `handleSubmit`, `setMessages`, `isProcessing`
+**Types:** Python 3 type hints with `typing` — `Dict[str, Any]`, `Optional[Dict[str, Any]]` (`scripts/model_install.py:8`). Modern usage prefers lowercase builtins (`Path`, `str`).
 
-## Code Style
+### Code Style
 
-### Python
+- **Strings:** Double quotes for all string literals and f-strings — `f"  $ {quote_cmd(cmd)}"` (`setup.py:55`), `f'MODEL_NAME = "{selected_model["name"]}"'` (`setup.py:1038`).
+- **Indentation:** 4 spaces.
+- **Blank lines:** Two blank lines between top-level defs; one inside classes.
+- **No formatter config** (no `black`, `ruff`, `isort`, `pyproject.toml`, or `setup.cfg` detected). Keep the existing look: double quotes, 4-space indent, blank lines between defs.
+- **No line-length enforcement** — files contain long lines (e.g. `setup.py:1195`).
 
-- **Formatting:** No formatter config (no `pyproject.toml`, `setup.cfg`, `.flake8`, `ruff`, `black`). Formatting is manual: 4-space indent, two blank lines between top-level defs.
-- **Imports:** stdlib first, then third-party, then local modules — no enforced blank-line groups, but a consistent single block:
-  ```python
-  import os
-  import sys
-  from pathlib import Path
-  import requests
-  from scripts.helix_branding import print_helix_logo
-  ```
-  (`start.py:1-10`)
-- **Docstrings:** Module-level triple-quoted docstrings for purpose (`setup.py:2-12`); function docstrings in double-backtick style (`find_model_preset` in `scripts/download_model.py:59`).
-- **Line length:** ~100 columns observed (no enforced limit).
+### Import Organization
 
-### Rust
+1. stdlib first (`os`, `sys`, `subprocess`, `json`, `time`, `from pathlib import Path`)
+2. third-party (`requests`, `tqdm`)
+3. project modules (`from model_install import ...`, `from scripts import config`)
 
-- **Formatting:** Default rustfmt (no `rustfmt.toml`). 4-space indent, max width 100.
-- **Imports:** grouped `use` statements, `crate::` paths explicit — `use crate::security::policy::PolicyContext;` (`agent-rs/src/main.rs:7`)
-- **Doc comments:** `///` on all public items — `types.rs`, `lib.rs`, `audit.rs` use them consistently for behavior contracts.
-- **Let-chains:** Edition 2024 let-chains used freely — `if let Some(...) = ... && let Some(reason) = blocked_command_reason(command)` (`agent-rs/src/tui/approval.rs:11-13`)
-- **Clippy:** Suppressed selectively with `#[allow(clippy::too_many_arguments)]` rather than restructured (`agent-rs/src/audit.rs:77`).
-- **Serde:** `skip_serializing_if = "Option::is_none"` on optional fields (`agent-rs/src/types.rs:7-14`).
+Separate groups with blank lines. Project modules are imported **after a `sys.path.insert` bootstrap** at the top of each entry script/test — see `setup.py:1114-1116`, `start.py:13-14`, and every test in `tests/`.
 
-### TypeScript/React
+### Environment-Configurable Values
 
-- **Formatting:** Single quotes, semicolons, no trailing commas in function args; 2-space indent (`web-ui/src/App.tsx`)
-- **Linting:** `eslint.config.js` (flat config) — `js.configs.recommended` + `tseslint.configs.recommended` + `react-hooks` + `react-refresh`, browsers globals, ignores `dist`
-- **TypeScript strictness:** `tsconfig.app.json` sets `"strict": true`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`, `noFallthroughCasesInSwitch` — the build (`tsc -b && vite build`) enforces these
-- **Styling:** Tailwind utility classes inline in JSX (`className="flex flex-col h-screen bg-zinc-950..."`); no CSS modules or styled-components
-- **React 19:** function components + hooks (`useState`, `useRef`, `useEffect`); no class components
+Runtime behavior is parameterized via `HELIX_*` environment variables with safe defaults — this is a core convention:
 
-## Import Organization
+```python
+MIN_USER_CONTEXT_SIZE = int(os.environ.get("HELIX_MIN_CONTEXT_SIZE", "4096"))  # setup.py:26
+JUDGE_URL = os.environ.get("HELIX_JUDGE_URL", "http://127.0.0.1:8080/v1/chat/completions")  # tests/eval.py:9
+```
 
-### Python (`scripts/*.py`, `start.py`)
+Pattern: `os.environ.get("HELIX_X", "<safe default>")`, validated with `try/except ValueError` falling back to the default (`tests/eval.py:10-13`, `setup.py:819-824`). Use this pattern when adding configurable knobs.
 
-1. stdlib (`os`, `sys`, `subprocess`, `pathlib`)
-2. third-party (`requests`, `tqdm`, `huggingface_hub`)
-3. local sibling modules (`config`, `system_check`, `onboarding_profile`)
+### Error Handling
 
-Local imports are made importable via `sys.path.insert(0, ...)` at module top — both in source (`scripts/system_check.py:15-18`) and in every test file (`tests/test_system_check.py:5-8`). This is the established pattern for cross-script imports; keep it.
+- **User-facing warnings:** `print("[!] ...")` prefix for warnings/errors, `print("  ...")` for progress/indented detail, `print("  [i] ...")` for info (`start.py`, `setup.py`). Keep this bracket-prefix vocabulary: `[!]` error, `[i]` info, `[✓]`/`[x]` success/failure.
+- **Fatal conditions:** `sys.exit(1)` after printing the reason — never `raise` for expected setup failures (`setup.py:490`, `setup.py:543`, `start.py:52`).
+- **Transient/external failures:** `try/except Exception` with graceful fallback — `hf_repo_search` returns `[]` on error (`setup.py:295-308`), `wait_for_server` returns `False` (`setup.py:573-582`).
+- **Cleanup on exit:** `try/finally` with `stop_process(proc)` and file-handle close (`setup.py:764-771`, `setup.py:941-948`).
+- **Bare `except Exception`** is used deliberately to avoid crashing on non-critical paths; include a comment explaining why when it isn't obvious (`setup.py:1120-1122`).
 
-### Rust
+### Logging
 
-1. External crates alphabetically (`axum::`, `reqwest::`, `serde::`, `tokio::`)
-2. `crate::` self-paths, alphabetically grouped (`agent-rs/src/server.rs:16-23`)
+- **No logging framework** — plain `print()` to stdout, subprocess output redirected to timestamped files under `logs/` (`start_llama_server` writes `logs/{tag}_{timestamp}.{stdout,stderr}.log`, `setup.py:607-619`).
+- `errors="replace"` + `encoding="utf-8"` on all log file handles (`setup.py:613-614`, `start.py:263-264`).
 
-### TypeScript
+### Comments
 
-1. React hooks first, then libraries (`react-markdown`, `lucide-react`) — see `web-ui/src/App.tsx:1-3`
-2. No path aliases configured (relative imports only); `@vitejs/plugin-react` used for JSX transform
+- Explain **why**, not what — e.g. `# Keep setup preflight lightweight by default. Override via env for full suite runs.` (`setup.py:932`), `# Do not hard-block setup on non-admin shells...` (`setup.py:89-90`).
+- Module/function docstrings used for the top-level purpose (`setup.py:2-12`), and occasionally for test intents. `# noqa: F401` used for intentional unused imports (`setup.py:99-100`).
 
-## Error Handling
+### Function Design
 
-### Python
+- Small focused helpers; the installer logic in `setup.py` is decomposed into ~30 single-purpose functions.
+- Keyword arguments used for calls with many params — `enforce_token_speed(llama_bin=..., model_path=..., cpu_threads=...)` (`setup.py:1303-1313`).
+- Functions return booleans/values rather than raising for expected failure modes.
 
-- **Pattern:** `try/except` with either `sys.exit(1)` on fatal setup errors or a graceful fallback value:
-  ```python
-  try:
-      return int(float(value))
-  except (TypeError, ValueError):
-      return None
-  ```
-  (`scripts/config.py:31-37`)
-- **Broad catches are the norm:** `except Exception:` used for non-fatal fallbacks (`start.py:69`, `start.py:300`), and even `except Exception: pass` for best-effort cleanup (`start.py:251`).
-- **Missing-dependency guard:** import inside `try/except ImportError` with a printed install hint and `sys.exit(1)` (`scripts/download_model.py:8-12`).
-- **Return conventions:** functions return `None`/`False`/sentinel on failure rather than raising, unless the caller needs the exception (`verify_model_integrity` returns bool, `install_model_spec` returns bool — `scripts/model_install.py`).
-- **CLI pattern:** `def main() -> int:` + `argparse.ArgumentParser` + `if __name__ == "__main__": main()` (`scripts/download_model.py:208`, `scripts/system_check.py:841`).
+### Module Design
 
-### Rust
+- Entry scripts guard with `if __name__ == "__main__": main()` (`setup.py:1354`, `start.py` is top-level-script style, `tests/eval.py:191`).
+- `scripts/config.py` is a **generated module** — `setup.py` rewrites it via regex replacement or regenerates it whole (`generate_config`, `setup.py:1025-1108`). Treat it as generated; edit the generator, not the file.
+- Importable helpers live in `scripts/`; tests reach them by inserting the dir into `sys.path`.
 
-- **Pattern:** idiomatic `Result<T, E>` + `?` propagation; `main` returns `Result<(), Box<dyn std::error::Error>>` (`agent-rs/src/main.rs:577`).
-- **No anyhow/thiserror:** the crate does NOT depend on `anyhow` or `thiserror` directly (they appear only as transitive deps). Errors use concrete types like `rusqlite::Result` (`agent-rs/src/audit.rs:1`) or stringified `Box<dyn Error>`.
-- **Fallbacks:** `unwrap_or_default()` for non-critical time math (`agent-rs/src/audit.rs:92-95`).
-- **Never-panicking library code:** all `.unwrap()`/`.expect()` calls are confined to tests; production code uses `match`/`if let` (`agent-rs/src/main.rs:22-30`).
+## Rust Conventions
 
-### TypeScript
+Source: `agent-rs/src/**/*.rs`, `agent-rs/tests/*.rs`. Edition 2024 (`agent-rs/Cargo.toml:4`). Quality gates: `cargo clippy -- -D warnings` and `cargo test` must exit 0 (recorded in `.planning/STATE.md`).
 
-- `try/catch/finally` around async flows; errors surfaced via `console.error` (`web-ui/src/App.tsx:89-93`).
-- Guard-clause early returns: `if (!input.trim() || isProcessing) return;` (`web-ui/src/App.tsx:28`).
-- `throw new Error("No response body")` for stream-API contract violations (`web-ui/src/App.tsx:44`).
+### Naming Patterns
 
-## Logging
+**Files:** `snake_case.rs` matching the module name — `audit.rs`, `watchdog.rs`, `tools.rs`; directory modules `agent_core/mod.rs`, `agent_core/web_research/{classifier,planner,store,synthesizer,worker,sanitize}.rs`.
 
-### Python
+**Functions:** `snake_case` — `expose_think_blocks`, `blocked_command_reason`, `verify_chain`. Test fns use `test_*` prefix or requirement-scenario prefixes (`sc5_*`, `TOOL-01`-style inside doc comments).
 
-- **Framework:** `print()`-based status reporting with markers — no `logging` module anywhere in `scripts/`:
-  - `[!]` for warnings/errors
-  - `[i]` for info
-  - `[✓]` for success
-  - e.g. `print("  [!] No .gguf models found in models directory.")` (`start.py:51`)
-- Subprocess commands echoed as `$ <cmd>` (`setup.py:55`).
+**Types/Structs:** `UpperCamelCase` — `AuditStore`, `AuditEvent`, `ToolRequest`, `PermissionTier`, `EvalResult` (`agent-rs/src/audit.rs:8-29`, `agent-rs/src/eval.rs:6-12`).
 
-### Rust
+**Enum variants:** `UpperCamelCase` — `PermissionTier::ReadOnly`, `PolicyDecision::Allow`.
 
-- **Framework:** `println!`/`eprintln!` directly; no tracing/log crate in `Cargo.toml`. `eprintln!` for blocking messages (`agent-rs/src/tui/approval.rs:15`), `println!` for streaming output (`agent-rs/src/main.rs:52-59`).
+**Trait impls:** `impl Trait for Type` with `#[async_trait::async_trait]` for async traits (`agent-rs/src/tui/approval.rs:8-9`).
 
-### TypeScript
+### Code Style
 
-- `console.error` for caught errors only (`web-ui/src/App.tsx:83,90`).
+- **Formatting:** `rustfmt` defaults (no `rustfmt.toml` present). 4-space indent, single-line guards on short `if let` chains using let-chains (`agent-rs/src/tui/approval.rs:11-14`).
+- **Linting:** `clippy` with `-D warnings` treated as a hard gate. Use targeted `#[allow(clippy::too_many_arguments)]` for deliberately long signatures (`agent-rs/src/audit.rs:81`) rather than broad allows.
+- **Trailing commas** in multiline calls/struct literals; `collect::<Vec<_>>()` and `format!` used per std idiom.
 
-## Comments
+### Import Organization
 
-- **Python:** Module docstrings explain the WHAT/WHY (e.g. `setup.py:2-12`); `#` comments annotate intent ("Use tmp_path for MODELS_DIR and STAGING_DIR" — `tests/test_model_install.py:50`). TODO/FIXME: none found in Python.
-- **Rust:** `///` doc comments on public items are the norm; `//` comments explain security intent (`agent-rs/src/security/policy.rs`). Only one TODO in the whole Rust tree: `agent-rs/src/context/indexer.rs:330` (`// TODO: extract doc comments in a follow-up`).
-- **TypeScript:** Minimal `{/* ... */}` JSX comments for section labels ("Header", "Chat Area", "Input Area" — `web-ui/src/App.tsx:98,115,183`).
+1. `use crate::...` (internal) first
+2. external crates alphabetized — `use rusqlite::{params, Connection, Result}; use serde::{Deserialize, Serialize}; use sha2::{Digest, Sha256}; use std::...` (`agent-rs/src/audit.rs:1-6`).
 
-## Function Design
+### Error Handling
 
-- **Python:** Functions are small and single-purpose (`start.py` helpers average < 25 lines); one big CLI script `scripts/system_check.py` is 853 lines but decomposed into helpers. Multi-return tuples used (`return True, "ready"` — `start.py:299`).
-- **Rust:** Functions small; `append_event` is the notable exception (12 args, allowed via `#[allow(clippy::too_many_arguments)]` — `agent-rs/src/audit.rs:77`). Heavy use of `impl` blocks over free functions; a few free utility functions in `lib.rs` (`critic_message`, `expose_think_blocks`).
-- **TypeScript:** One 200-line component (`App.tsx`) with inline async handler; no component decomposition beyond the single `App`.
+- **No anyhow/thiserror** in dependencies — use std `Result<T, E>` with the underlying error type (`rusqlite::Result`, `reqwest::Error`), `?` propagation, and `map_err`/`expect_err` where needed.
+- **Library code returns `Result`**, callers decide: `AuditStore::new(path) -> Result<Self>` (`agent-rs/src/audit.rs:32`).
+- **Internal errors stringified** at the boundary: `ToolResult { success: false, output: format!("Error retrieving logs: {}", e) }` (`agent-rs/src/tools.rs:962-965`).
+- **`expect` with a message** is the norm in tests and for invariant violations — `AuditStore::new(db_path).expect("Failed to create AuditStore")` (`agent-rs/tests/audit_log_mvp.rs:12`).
+- **Panic-free library paths preferred** — regexes initialized once via `OnceLock::get_or_init(...).expect("valid regex")` since the pattern is a constant (`agent-rs/src/agent_core/web_research/sanitize.rs:7-20`).
+- Security checks return structured decisions rather than panicking — `PolicyDecision::{Allow, Deny, RequireApproval}`.
 
-## Module Design
+### Logging
 
-### Rust (dominant architecture)
+- **No tracing/log crate** — `eprintln!` for stderr diagnostics (`agent-rs/src/tui/approval.rs:15`), plain returns for structured output. TUI progress goes through `tui.rs` / `tui/*` state.
 
-- **`lib.rs` is the module manifest** — every feature area is `pub mod` there (`agent-rs/src/lib.rs:1-17`); binary `main.rs` consumes the library crate.
-- **Sub-module pattern:** each `agent_core/*` area has `mod.rs` re-exporting children (`agent-rs/src/agent_core/orchestration/mod.rs`, `agent-rs/src/security/mod.rs`).
-- **Re-exports:** `pub use` for the commonly consumed items (`lib.rs:19`).
-- **Barrel files:** yes — `mod.rs` files act as barrels; no `index.rs`.
+### Comments
 
-### Python
+- `///` doc comments on public items and test functions (`agent-rs/src/lib.rs:21-33`, `agent-rs/tests/tool_execution.rs:9`).
+- `//!` module-level docs on integration-test files describing what requirement set they validate (`agent-rs/tests/eval_suite_security.rs:1-2`).
+- Inline `//` comments explain security rationale and edge cases (`agent-rs/src/audit.rs:104`, `agent-rs/src/agent_core/web_research/sanitize.rs:24-39`).
+- Requirement IDs are cited in comments — `/// TOOL-01: Async tool execution via spawn_blocking` (`agent-rs/tests/tool_execution.rs:5-7`).
 
-- Scripts are flat modules under `scripts/`; `config.py` is the shared constants module imported by everything.
-- No packages with `__init__.py` (verified — `scripts/` is a plain directory).
+### Function Design
 
-### TypeScript
+- Signatures stay explicit; structs are passed by value/ref rather than global state.
+- Async via `tokio` — `#[tokio::test]` for async tests, `spawn_blocking` for blocking work (`agent-rs/src/tui/approval.rs:26-31`).
+- Configuration via typed structs with sensible `Default` impls (`BackendCapabilities::default()` in `agent-rs/src/config.rs:271-277`).
 
-- Single-entry app: `main.tsx` → `App.tsx`; no barrel/index re-exports.
+### Module Design
 
-## Anti-Conventions to Avoid
+- `src/lib.rs` is the public surface — flat `pub mod` list + selective `pub use` re-exports (`agent-rs/src/lib.rs:1-19`).
+- Domain modules grouped in folders with `mod.rs`: `agent_core/`, `agent_core/{diagnostics,routing,web_research,repair}/`, `security/`, `context/`, `tui/`.
+- Inline unit tests live at the bottom of each file under `#[cfg(test)] mod tests { use super::*; }` — 34 occurrences across `agent-rs/src/`.
+- Integration tests in `agent-rs/tests/*.rs` exercise public API via `use agent_rs::...`.
+- Internal-module testing trick when needed: `#[path = "../src/audit.rs"] mod audit;` (`agent-rs/tests/audit_log_mvp.rs:1-2`).
 
-- **Do not add Python linting dependencies that require config files** — the repo has none; if a linter is introduced, place it in CI (`ci.yml`) not in the source tree.
-- **Do not use `anyhow`/`thiserror` in Rust without discussion** — existing code uses concrete `Result` types.
-- **Do not add a test framework to `web-ui` without a config precedent** — none exists today; `npm run lint` and `npm run build` are the only quality gates there.
-- **Do not break the `sys.path.insert` test-import pattern** in Python tests — every test relies on it because `scripts/` is not a package.
+## TypeScript/React Conventions (web-ui/)
+
+Source: `web-ui/src/App.tsx`, `web-ui/src/main.tsx`, `web-ui/src/index.css`. Vite 8 + React 19, TypeScript `strict: true` (`web-ui/tsconfig.app.json:20`).
+
+### Naming Patterns
+
+**Files:** `PascalCase.tsx` for components (`App.tsx`), `camelCase.tsx` for entry points (`main.tsx`).
+
+**Functions/Components:** `camelCase` functions, `PascalCase` components (`function App()`), `handleSubmit` for event handlers (`web-ui/src/App.tsx:26`).
+
+**Variables:** `camelCase` — `setMessages`, `isProcessing`, `assistantContent`, `bottomRef`.
+
+**Types:** `PascalCase` type aliases — `SSEEvent`, `AppMessage` (`web-ui/src/App.tsx:5-14`).
+
+### Code Style
+
+- **Semicolons and quotes are inconsistent:** `App.tsx` uses semicolons + single quotes; `main.tsx` and `eslint.config.js` omit semicolons and use single quotes. Match the file you are editing; prefer no-semicolon style in new files (matches `main.tsx`/config files).
+- **Tailwind CSS** utility classes for all styling — no CSS modules; `index.css` holds tailwind directives.
+- Indentation: 2 spaces.
+
+### Linting
+
+- ESLint flat config `web-ui/eslint.config.js` — `@eslint/js` recommended + `typescript-eslint` recommended + `react-hooks` flat recommended + `react-refresh` vite config; ignores `dist`.
+- `npm run lint` = `eslint .`; `npm run build` = `tsc -b && vite build` (`web-ui/package.json:8-9`).
+- Strict compiler flags: `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, `erasableSyntaxOnly`, `noUncheckedSideEffectImports` (`web-ui/tsconfig.app.json:20-25`).
+
+### Error Handling
+
+- `try/catch/finally` around async work; `console.error` for failures, graceful degradation — SSE parse errors caught per-line so one bad event doesn't kill the stream (`web-ui/src/App.tsx:82-93`).
+- Early return guards: `if (!input.trim() || isProcessing) return;` (`web-ui/src/App.tsx:28`).
+
+### Import Organization
+
+1. React hooks: `import { useState, useRef, useEffect } from 'react';`
+2. Third-party: `react-markdown`, `lucide-react` icons (one grouped import: `import { Send, TerminalSquare, ... } from 'lucide-react'`)
+3. Local styles/modules: `import './index.css'`, `import App from './App.tsx'` (with explicit `.tsx` extension per `allowImportingTsExtensions`).
+
+## Cross-Cutting Conventions
+
+- **Config via env vars:** `HELIX_*` env vars across all three layers (`HELIX_JUDGE_URL`, `HELIX_SERVER_PORT`, `HELIX_MIN_TOK_S`, `HELIX_RUNTIME_PROFILE`, ...). New knobs follow `HELIX_` prefix + validated default.
+- **Local-first:** Everything binds `127.0.0.1`; ports default 8080/8082 (see `scripts/config.py` SERVER_PORT, `setup.py` benchmark ports). Pick a free port with `pick_open_port` / `find_free_port` before binding.
+- **Generated artifacts committed alongside source:** `scripts/config.py` is generated by `setup.py`; `agent-rs/eval-results.json` and `tests/benchmark_results.md` are generated by eval runs. Edit generators, not artifacts.
 
 ---
 
-*Convention analysis: 2026-08-18*
+*Convention analysis: 2026-08-19*
