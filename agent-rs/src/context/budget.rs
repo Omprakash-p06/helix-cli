@@ -1,29 +1,38 @@
-//! Token budget management using tiktoken-rs.
+//! Token budget management using TokenCounter and tiktoken fallback.
 //!
 //! Enforces the 40k active token ceiling defined in Phase 08 success metrics.
 
-use tiktoken_rs::cl100k_base;
+use crate::tokens::TokenCounter;
 
 /// Default token ceiling for a single context payload.
 pub const DEFAULT_TOKEN_BUDGET: usize = 40_000;
 
-/// Estimates token count for an arbitrary string using cl100k_base encoding.
+/// Estimates token count for an arbitrary string using cached cl100k_base encoding.
 ///
 /// Falls back to `text.len() / 4` if the encoder cannot be loaded (defensive fallback).
 pub fn count_tokens(text: &str) -> usize {
-    match cl100k_base() {
-        Ok(bpe) => bpe.encode_with_special_tokens(text).len(),
-        Err(_) => text.len() / 4, // Conservative estimate: 4 chars ≈ 1 token
-    }
+    TokenCounter::count_tokens_fallback(text)
 }
 
 /// Selects items from `candidates` in priority order (highest rank first)
 /// until the running token total would exceed `budget`.
 ///
+/// Synchronous budget enforcement utilizes local calculation/cache hits (0ms overhead)
+/// without making per-candidate network roundtrips.
+///
 /// Returns the selected items and the final token total.
 pub fn apply_budget<T: HasTokenCount + HasRank>(
+    candidates: Vec<T>,
+    budget: usize,
+) -> (Vec<T>, usize) {
+    apply_budget_with_counter(candidates, budget, None)
+}
+
+/// Selects items from `candidates` in priority order with an optional `TokenCounter` reference.
+pub fn apply_budget_with_counter<T: HasTokenCount + HasRank>(
     mut candidates: Vec<T>,
     budget: usize,
+    _counter: Option<&TokenCounter>,
 ) -> (Vec<T>, usize) {
     candidates.sort_by(|a, b| b.rank().partial_cmp(&a.rank()).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -92,6 +101,7 @@ mod tests {
             rank: 1.0,
             line_range: (1, 5),
             token_count: 100,
+            match_reason: crate::context::MatchReason::ExactSymbol,
         };
         let (selected, total) = apply_budget(vec![large], 50);
         assert_eq!(selected.len(), 0, "Item exceeding budget must be excluded");

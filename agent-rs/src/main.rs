@@ -632,6 +632,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         agent_rs::agent_core::diagnostics::reasoning::DiagnosticEngine::new(audit_store.clone())
     ));
 
+    let token_counter = Arc::new(tokens::TokenCounter::new(&app_config.base_url));
+    let routing_classifier = Arc::new(agent_rs::agent_core::routing::classifier::RoutingClassifier::new());
+    let hardware_capabilities = agent_rs::agent_core::routing::HardwareCapabilities::from_runtime_profile(
+        &runtime_profile,
+        if is_cpu_only { 0.0 } else { 8.0 },
+        is_cpu_only,
+        cpu_cores,
+    );
+
     // Initialize Context Engine (replaces legacy RAG)
     let workspace_root = tools::get_allowed_dir();
     let helix_dir = workspace_root.join(".helix");
@@ -702,6 +711,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             audit_store,
             registry,
             tool_runtime.clone(),
+            token_counter.clone(),
+            routing_classifier.clone(),
+            hardware_capabilities.clone(),
         )
         .await;
         return Ok(());
@@ -766,7 +778,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         // Initialize HUD context
-        let current_tokens = tokens::count_message_tokens(&messages);
+        let current_tokens = token_counter.count_message_tokens(&messages).await;
         let _ = event_tx.send(tui::TuiEvent::ContextUpdate(
             current_tokens,
             app_config.context_size,
@@ -814,6 +826,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 registry.clone(),
                 diagnostic_engine.clone(),
                 tool_runtime.clone(),
+                token_counter.clone(),
             )
             .await;
             
@@ -826,6 +839,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         loop {
             match action_rx.recv().await {
                 Some(tui::TuiAction::Submit(user_input)) => {
+                    let is_online = is_model_server_reachable(&client, &app_config.base_url).await;
+                    let model_capabilities = agent_rs::agent_core::routing::ModelCapabilities::from_backend(
+                        &app_config.backend_capabilities,
+                        is_online,
+                    );
+                    let routing_decision = routing_classifier.classify(&user_input, &hardware_capabilities, &model_capabilities);
+                    match routing_decision {
+                        agent_rs::agent_core::routing::RoutingDecision::Deterministic { tool_name, args } => {
+                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Routing] Executing deterministic tool '{}'...", tool_name)));
+                            if let Some(tool) = registry.get(&tool_name) {
+                                let policy_ctx = agent_rs::security::policy::PolicyContext::default();
+                                let res = tool.execute(args, &app_config.dangerous_commands, app_config.require_confirmation, &policy_ctx);
+                                let _ = event_tx.send(tui::TuiEvent::SystemMessage(res.output));
+                            }
+                            continue;
+                        }
+                        agent_rs::agent_core::routing::RoutingDecision::ToolOnlyFallback { reason, .. } => {
+                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Tool-Only Mode] {} (model offline).", reason)));
+                            continue;
+                        }
+                        _ => {}
+                    }
+
                     messages.push(ChatMessage {
                         role: "user".to_string(),
                         content: Some(user_input),
@@ -851,6 +887,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         registry.clone(),
                         diagnostic_engine.clone(),
                         tool_runtime.clone(),
+                        token_counter.clone(),
                     )
                     .await;
                     
@@ -874,7 +911,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = event_tx.send(tui::TuiEvent::SystemMessage(
                             "[Context Cleared]".to_string(),
                         ));
-                        let current_tokens = tokens::count_message_tokens(&messages);
+                        let current_tokens = token_counter.count_message_tokens(&messages).await;
                         let _ = event_tx.send(tui::TuiEvent::ContextUpdate(
                             current_tokens,
                             app_config.context_size,
@@ -948,7 +985,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                         system_prompt = system_prompt_for_mode(&exec_mode, &persona, &app_config);
                         sync_system_prompt_message(&mut messages, &system_prompt);
-                        let current_tokens = tokens::count_message_tokens(&messages);
+                        let current_tokens = token_counter.count_message_tokens(&messages).await;
                         let _ = event_tx.send(tui::TuiEvent::ContextUpdate(
                             current_tokens,
                             app_config.context_size,
@@ -965,173 +1002,85 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             "[Mode] Switched to {} mode.",
                             exec_mode
                         )));
-                        
-                    } else if c.starts_with("/gsd") {
+                    } else if c.starts_with("/diagnose") {
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage("[Diagnostics] Running cross-platform OS & system health checks...".to_string()));
+                        let req = ToolRequest {
+                            call_id: "diag-slash-cmd".to_string(),
+                            name: "get_system_stats".to_string(),
+                            arguments: serde_json::json!({}),
+                            confidence: 1.0,
+                        };
+                        let (_, res, _) = tool_runtime.execute(
+                            req,
+                            app_config.dangerous_commands.clone(),
+                            app_config.require_confirmation,
+                            PolicyContext::default(),
+                            audit_store.clone(),
+                            "tui-session".to_string(),
+                            registry.clone(),
+                            None,
+                        ).await;
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Diagnostics Result]\n{}", res.output)));
+                    } else if c.starts_with("/status") {
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                            "[Helix Status]\nModel: {}\nBase URL: {}\nContext Size: {} tokens\nExec Mode: {}\nAudit Logging: {}\nSandbox Interpreters: {}",
+                            app_config.model_name,
+                            app_config.base_url,
+                            app_config.context_size,
+                            exec_mode,
+                            app_config.audit_enabled,
+                            app_config.sandbox_interpreters,
+                        )));
+                    } else if c.starts_with("/context") {
                         let parts: Vec<&str> = c.split_whitespace().collect();
-                        let cmd_raw = parts[0];
-
-                        if cmd_raw == "/gsd" {
-                            if parts.len() < 2 {
-                                 let _ = event_tx.send(tui::TuiEvent::SystemMessage("[GSD] Usage: /gsd <discover|discuss|plan|execute|verify|close> [goal]".to_string()));
-                            } else {
-                                let phase_str = parts[1];
-                                let goal = parts[2..].join(" ");
-                                let phase_goal = if goal.is_empty() { "General project refinement" } else { &goal };
-
-                                if phase_str == "status" {
-                                    let output = std::process::Command::new("gsd-sdk")
-                                        .arg("progress")
-                                        .arg("--model")
-                                        .arg(&app_config.model_name)
-                                        .output();
-                                    match output {
-                                        Ok(o) => {
-                                            let combined = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(combined));
-                                        }
-                                        Err(e) => {
-                                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD Error] Failed to run gsd-sdk: {}", e)));
-                                        }
-                                    }
-                                } else {
-                                    let phase = match phase_str {
-                                        "discover" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Discover),
-                                        "discuss" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Discuss),
-                                        "plan" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Plan),
-                                        "execute" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Execute),
-                                        "verify" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Verify),
-                                        "close" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Close),
-                                        _ => None,
-                                    };
-
-                                    if let Some(p) = phase {
-                                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD] Orchestrating {} phase...", phase_str)));
-                                        match agent_rs::agent_core::orchestration::advance_phase(
-                                            p,
-                                            1, // hardcoded phase number for MVP
-                                            "gsd-integration",
-                                            format!("User requested {} via slash command. Goal: {}", phase_str, phase_goal),
-                                            serde_json::json!({}),
-                                            Some(tool_runtime.clone()),
-                                            None,
-                                        ).await {
-                                            Ok(outcome) => {
-                                                let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD] Artifact: {}", outcome.artifact_path)));
-                                                let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD] {}", outcome.summary)));
-                                            }
-                                            Err(e) => {
-                                                let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD Error] {}", e)));
-                                            }
-                                        }
-                                    } else {
-                                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD] Unknown phase: {}", phase_str)));
-                                    }
+                        let subcmd = parts.get(1).copied().unwrap_or("inspect");
+                        if subcmd == "skeleton" {
+                            let query = agent_rs::context::ContextQuery {
+                                query: "".to_string(),
+                                token_budget: 4000,
+                                depth: 0,
+                                budget_tier: agent_rs::context::ContextBudgetTier::LocalStandard,
+                            };
+                            match ctx_engine.build_context(&query) {
+                                Ok(ctx) => {
+                                    let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Context Skeleton]\n{}", ctx)));
+                                }
+                                Err(e) => {
+                                    let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Context Error] {}", e)));
                                 }
                             }
-                        } else if cmd_raw.starts_with("/gsd-") {
-                            let subcmd = cmd_raw.trim_start_matches("/gsd-");
-                            match subcmd {
-                                "next" | "progress" | "stats" | "health" | "status" => {
-                                    let sdk_cmd = match subcmd {
-                                        "next" | "progress" | "stats" | "health" | "status" => "auto",
-                                        _ => subcmd,
-                                    };
-                                    let output = std::process::Command::new("gsd-sdk")
-                                        .arg(sdk_cmd)
-                                        .arg("--model")
-                                        .arg(&app_config.model_name)
-                                        .output();
-                                    match output {
-                                        Ok(o) => {
-                                            let combined = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(combined));
-                                        }
-                                        Err(e) => {
-                                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD Error] Failed to run gsd-sdk: {}", e)));
-                                        }
-                                    }
-                                }
-                                "plan-phase" | "execute-phase" | "discuss-phase" | "verify-work" | "ship" => {
-                                    let phase_num = parts.get(1).and_then(|s| s.parse::<u8>().ok()).unwrap_or(1);
-                                    let goal = parts.get(2..).map(|s| s.join(" ")).unwrap_or_else(|| "General project refinement".to_string());
-                                    
-                                    let phase = match subcmd {
-                                        "discuss-phase" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Discuss),
-                                        "plan-phase" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Plan),
-                                        "execute-phase" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Execute),
-                                        "verify-work" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Verify),
-                                        "ship" => Some(agent_rs::agent_core::orchestration::phase_state::Phase::Close),
-                                        _ => None,
-                                    };
-                                    
-                                    if let Some(p) = phase {
-                                         let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD] Orchestrating phase {} for phase number {}...", subcmd, phase_num)));
-                                         match agent_rs::agent_core::orchestration::advance_phase(
-                                            p,
-                                            phase_num,
-                                            "gsd-integration",
-                                            format!("User requested {} via slash command. Goal: {}", subcmd, goal),
-                                            serde_json::json!({}),
-                                            Some(tool_runtime.clone()),
-                                            None,
-                                        ).await {
-                                            Ok(outcome) => {
-                                                let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD] Artifact: {}", outcome.artifact_path)));
-                                                let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD] {}", outcome.summary)));
-                                            }
-                                            Err(e) => {
-                                                let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD Error] {}", e)));
-                                            }
-                                        }
-                                    }
-                                }
-                                "map-codebase" | "new-project" => {
-                                     let args: Vec<&str> = parts[1..].to_vec();
-                                     let sdk_cmd = match subcmd {
-                                         "new-project" => "init",
-                                         _ => "auto",
-                                     };
-                                     let output = std::process::Command::new("gsd-sdk")
-                                        .arg(sdk_cmd)
-                                        .args(&args)
-                                        .arg("--model")
-                                        .arg(&app_config.model_name)
-                                        .output();
-                                     match output {
-                                        Ok(o) => {
-                                            let combined = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(combined));
-                                        }
-                                        Err(e) => {
-                                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD Error] Failed to run gsd-sdk: {}", e)));
-                                        }
-                                     }
-                                }
-                                _ => {
-                                     let args: Vec<&str> = parts[1..].to_vec();
-                                     let sdk_cmd = match subcmd {
-                                         "new-project" => "init",
-                                         _ => "auto",
-                                     };
-                                     let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD] Running {}...", cmd_raw)));
-                                     let output = std::process::Command::new("gsd-sdk")
-                                        .arg(sdk_cmd)
-                                        .args(&args)
-                                        .arg("--model")
-                                        .arg(&app_config.model_name)
-                                        .output();
-                                     match output {
-                                        Ok(o) => {
-                                            let combined = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(combined));
-                                        }
-                                        Err(e) => {
-                                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[GSD Error] Failed to run gsd-sdk: {}", e)));
-                                        }
-                                     }
-                                }
-                            }
+                        } else {
+                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(
+                                "[Context Engine]\nIndexed Symbols in SQLite cache: active\nDurable Session Memory: active\nUsage: /context skeleton | /context inspect".to_string()
+                            ));
                         }
+                    } else if c.starts_with("/history") {
+                        let resume_text = if let Some(mem) = &ctx_engine.memory {
+                            mem.resume_session("tui-session")
+                        } else {
+                            "[Durable Memory] Memory engine not initialized.".to_string()
+                        };
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Durable Session Memory]\n{}", resume_text)));
+                    } else if c.starts_with("/research") {
+                        let parts: Vec<&str> = c.split_whitespace().collect();
+                        let query = if parts.len() > 1 { parts[1..].join(" ") } else { "rust latest best practices".to_string() };
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                            "[Web Research] Gathering external intelligence for: '{}'...",
+                            query
+                        )));
+                        if let Some(brief) = ctx_engine.enrich_with_research(&query, "tui-session").await {
+                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                                "[Research Brief]\n{}\nCitations: {}",
+                                brief.to_context_string(),
+                                brief.citations.len()
+                            )));
+                        } else {
+                            let _ = event_tx.send(tui::TuiEvent::SystemMessage("[Web Research] No fresh external sources required or pipeline returned empty.".to_string()));
+                        }
+                    } else if c.starts_with("/repair") {
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(
+                            "[Repair Guide] Available diagnostic tools: get_system_stats, list_processes, view_system_logs, check_path_permission.\nRun /diagnose first to inspect root causes.".to_string()
+                        ));
                     } else {
                         let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
                             "[Unknown command] {}",
@@ -1201,6 +1150,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         };
 
+        let is_online = is_model_server_reachable(&client, &app_config.base_url).await;
+        let model_capabilities = agent_rs::agent_core::routing::ModelCapabilities::from_backend(
+            &app_config.backend_capabilities,
+            is_online,
+        );
+        let routing_decision = routing_classifier.classify(&user_input, &hardware_capabilities, &model_capabilities);
+        match routing_decision {
+            agent_rs::agent_core::routing::RoutingDecision::Deterministic { tool_name, args } => {
+                println!("\u{001b}[36m[Routing] Executing deterministic tool '{}' directly...\u{001b}[0m", tool_name);
+                if let Some(tool) = registry.get(&tool_name) {
+                    let policy_ctx = agent_rs::security::policy::PolicyContext::default();
+                    let res = tool.execute(args, &app_config.dangerous_commands, app_config.require_confirmation, &policy_ctx);
+                    println!("{}", res.output);
+                }
+                continue;
+            }
+            agent_rs::agent_core::routing::RoutingDecision::ToolOnlyFallback { reason, .. } => {
+                println!("\u{001b}[33m[Tool-Only Mode] {} (model offline).\u{001b}[0m", reason);
+                println!("[Fallback] Use deterministic slash-commands (/diagnose, /status, /tools) or start the model backend.");
+                continue;
+            }
+            _ => {}
+        }
+
         messages.push(ChatMessage {
             role: "user".to_string(),
             content: Some(user_input),
@@ -1227,7 +1200,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("\n\u{001b}[2m[Round {}/20]\u{001b}[0m", round_trip_counter);
             }
 
-            let current_tokens = tokens::count_message_tokens(&messages);
+            let current_tokens = token_counter.count_message_tokens(&messages).await;
             if let Some(compacted) = agent_rs::context::compaction::compact_conversation_if_needed(
                 &messages,
                 &client,
@@ -1651,6 +1624,7 @@ async fn run_llm_loop_tui(
     registry: Arc<tools::ToolRegistry>,
     _diagnostic_engine: Arc<tokio::sync::Mutex<agent_rs::agent_core::diagnostics::reasoning::DiagnosticEngine>>,
     tool_runtime: Arc<ToolRuntime>,
+    token_counter: Arc<tokens::TokenCounter>,
 ) {
     let base_temperature: f64 = if server_flavor == ServerFlavor::KoboldCpp {
         0.05
@@ -1667,7 +1641,7 @@ async fn run_llm_loop_tui(
             break;
         }
 
-        let current_tokens = tokens::count_message_tokens(messages);
+        let current_tokens = token_counter.count_message_tokens(messages).await;
         let _ = event_tx.send(tui::TuiEvent::ContextUpdate(
             current_tokens,
             app_config.context_size,
@@ -1676,7 +1650,7 @@ async fn run_llm_loop_tui(
         // Context compaction check
         if let Some(compacted) = agent_rs::context::compaction::compact_conversation_if_needed(
             messages,
-            &client,
+            client,
             url,
             &app_config.model_name,
             app_config.context_size,

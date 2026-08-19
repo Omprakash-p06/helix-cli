@@ -7,7 +7,8 @@ pub enum CommandCategory {
     View,
     Session,
     Mode,
-    GSD,
+    Tool,
+    Diagnostic,
 }
 
 #[derive(Debug, Clone)]
@@ -23,7 +24,7 @@ pub struct Command {
 }
 
 pub fn default_commands() -> Vec<Command> {
-    let mut cmds = vec![
+    vec![
         Command {
             id: "help".into(),
             name: "/help".into(),
@@ -79,6 +80,69 @@ pub fn default_commands() -> Vec<Command> {
             immediate: false,
         },
         Command {
+            id: "diagnose".into(),
+            name: "/diagnose".into(),
+            description: "Run cross-platform OS & system health checks".into(),
+            example: "/diagnose".into(),
+            shortcut: None,
+            category: CommandCategory::Diagnostic,
+            immediate: true,
+        },
+        Command {
+            id: "repair".into(),
+            name: "/repair".into(),
+            description: "Run guided system diagnosis and repair flow".into(),
+            example: "/repair".into(),
+            shortcut: None,
+            category: CommandCategory::Diagnostic,
+            immediate: false,
+        },
+        Command {
+            id: "status".into(),
+            name: "/status".into(),
+            description: "Show backend status, model, and hardware profile".into(),
+            example: "/status".into(),
+            shortcut: None,
+            category: CommandCategory::Session,
+            immediate: true,
+        },
+        Command {
+            id: "context".into(),
+            name: "/context".into(),
+            description: "Inspect repository skeleton or symbol index".into(),
+            example: "/context skeleton".into(),
+            shortcut: None,
+            category: CommandCategory::Session,
+            immediate: false,
+        },
+        Command {
+            id: "history".into(),
+            name: "/history".into(),
+            description: "View durable session memories and recent edits".into(),
+            example: "/history".into(),
+            shortcut: None,
+            category: CommandCategory::Session,
+            immediate: true,
+        },
+        Command {
+            id: "research".into(),
+            name: "/research".into(),
+            description: "Gather external technical intelligence before coding".into(),
+            example: "/research axum 0.7 breaking changes".into(),
+            shortcut: None,
+            category: CommandCategory::Tool,
+            immediate: false,
+        },
+        Command {
+            id: "tools".into(),
+            name: "/tools".into(),
+            description: "List registered deterministic tools".into(),
+            example: "/tools".into(),
+            shortcut: None,
+            category: CommandCategory::Tool,
+            immediate: true,
+        },
+        Command {
             id: "quit".into(),
             name: "/quit".into(),
             description: "Exit the application".into(),
@@ -87,102 +151,7 @@ pub fn default_commands() -> Vec<Command> {
             category: CommandCategory::Session,
             immediate: true,
         },
-    ];
-
-    // ── GSD SDK Commands ─────────────────────────────────────────────────────
-    let gsd_cmds = vec![
-        ("/gsd-new-project", "Initialize a fresh GSD planning structure", "/gsd-new-project --auto"),
-        ("/gsd-map-codebase", "Scan and index your current codebase state", "/gsd-map-codebase tech"),
-        ("/gsd-discuss-phase", "Capture implementation decisions before planning", "/gsd-discuss-phase 1"),
-        ("/gsd-plan-phase", "Research + plan + verify for a phase", "/gsd-plan-phase 1"),
-        ("/gsd-execute-phase", "Execute all plans in parallel waves", "/gsd-execute-phase 1"),
-        ("/gsd-verify-work", "Manual user acceptance testing", "/gsd-verify-work 1"),
-        ("/gsd-ship", "Create PR from verified phase work", "/gsd-ship 1"),
-        ("/gsd-next", "Automatically advance to the next workflow step", "/gsd-next"),
-        ("/gsd-fast", "Inline trivial tasks (skip planning)", "/gsd-fast \"add readme\""),
-        ("/gsd-audit-milestone", "Verify milestone achieved definition of done", "/gsd-audit-milestone"),
-        ("/gsd-complete-milestone", "Archive milestone and tag release", "/gsd-complete-milestone"),
-        ("/gsd-new-milestone", "Start next version from existing codebase", "/gsd-new-milestone v2"),
-        ("/gsd-ui-phase", "Generate UI design contract (UI-SPEC.md)", "/gsd-ui-phase 1"),
-        ("/gsd-ui-review", "Retroactive visual audit of frontend code", "/gsd-ui-review 1"),
-        ("/gsd-progress", "Check project progress and next steps", "/gsd-progress"),
-        ("/gsd-settings", "Configure model profile and workflow agents", "/gsd-settings"),
-        ("/gsd-debug", "Systematic debugging with persistent state", "/gsd-debug \"fix test failure\""),
-        ("/gsd-health", "Validate .planning/ directory integrity", "/gsd-health --repair"),
-        ("/gsd-stats", "Display project statistics", "/gsd-stats"),
-        ("/gsd-quick", "Execute ad-hoc task with GSD guarantees", "/gsd-quick \"cleanup logs\""),
-    ];
-
-    for (name, desc, ex) in gsd_cmds {
-        cmds.push(Command {
-            id: name.to_lowercase().replace("-", "_").replace("/", ""),
-            name: name.into(),
-            description: desc.into(),
-            example: ex.into(),
-            shortcut: None,
-            category: CommandCategory::GSD,
-            immediate: name == "/gsd-next" || name == "/gsd-progress" || name == "/gsd-stats",
-        });
-    }
-
-    cmds.extend(vec![
-        Command {
-            id: "gsd_plan".into(),
-            name: "/gsd plan".into(),
-            description: "Plan the next GSD phase".into(),
-            example: "/gsd plan 5".into(),
-            shortcut: Some("/p".into()),
-            category: CommandCategory::GSD,
-            immediate: false,
-        },
-        Command {
-            id: "gsd_execute".into(),
-            name: "/gsd execute".into(),
-            description: "Execute the active GSD phase".into(),
-            example: "/gsd execute 5".into(),
-            shortcut: Some("/e".into()),
-            category: CommandCategory::GSD,
-            immediate: false,
-        },
-        Command {
-            id: "gsd_verify".into(),
-            name: "/gsd verify".into(),
-            description: "Verify work completed by the current phase".into(),
-            example: "/gsd verify 5".into(),
-            shortcut: Some("/v".into()),
-            category: CommandCategory::GSD,
-            immediate: false,
-        },
-        Command {
-            id: "gsd_discuss".into(),
-            name: "/gsd discuss".into(),
-            description: "Gather phase context before planning".into(),
-            example: "/gsd discuss 5".into(),
-            shortcut: Some("/d".into()),
-            category: CommandCategory::GSD,
-            immediate: false,
-        },
-        Command {
-            id: "gsd_next".into(),
-            name: "/gsd next".into(),
-            description: "Advance to the next GSD workflow step".into(),
-            example: "/gsd next".into(),
-            shortcut: Some("/n".into()),
-            category: CommandCategory::GSD,
-            immediate: true,
-        },
-        Command {
-            id: "gsd_status".into(),
-            name: "/gsd status".into(),
-            description: "Show the current GSD status".into(),
-            example: "/gsd status".into(),
-            shortcut: Some("/s".into()),
-            category: CommandCategory::GSD,
-            immediate: true,
-        },
-    ]);
-
-    cmds
+    ]
 }
 
 pub fn execute_command(cmd: &Command) -> Option<TuiAction> {
@@ -192,8 +161,13 @@ pub fn execute_command(cmd: &Command) -> Option<TuiAction> {
         "agent" => Some(TuiAction::SystemCommand("/mode agentic".into())),
         "chat" => Some(TuiAction::SystemCommand("/mode chat".into())),
         "quit" => Some(TuiAction::Quit),
-        // All GSD commands route to SystemCommand which main.rs handles
-        id if id.starts_with("gsd_") => Some(TuiAction::SystemCommand(cmd.name.clone())),
+        "diagnose" => Some(TuiAction::SystemCommand("/diagnose".into())),
+        "status" => Some(TuiAction::SystemCommand("/status".into())),
+        "history" => Some(TuiAction::SystemCommand("/history".into())),
+        "context" => Some(TuiAction::SystemCommand("/context".into())),
+        "research" => Some(TuiAction::SystemCommand("/research".into())),
+        "repair" => Some(TuiAction::SystemCommand("/repair".into())),
+        "tools" => Some(TuiAction::SystemCommand("/tools".into())),
         _ => None,
     }
 }
@@ -225,25 +199,6 @@ fn shortcut_matches(command: &Command, filter: &str) -> bool {
             return true;
         }
     }
-
-    if command.category == CommandCategory::GSD && filter.starts_with('/') {
-        let suffix = command.name.trim_start_matches('/');
-        let mut parts = suffix.split_whitespace();
-        if let Some(prefix) = parts.next() {
-            let initials = parts.filter_map(|part| part.chars().next()).collect::<String>();
-            let compact = if initials.is_empty() {
-                format!("/{}", prefix)
-            } else {
-                format!("/{} {}", prefix, initials)
-            };
-            if filter == format!("/{}", prefix.chars().next().unwrap_or_default())
-                || compact.starts_with(filter)
-            {
-                return true;
-            }
-        }
-    }
-
     false
 }
 

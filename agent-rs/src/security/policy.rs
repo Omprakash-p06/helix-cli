@@ -82,6 +82,18 @@ pub struct PolicyContext {
     pub sandbox_interpreters: bool,
 }
 
+impl Default for PolicyContext {
+    fn default() -> Self {
+        Self {
+            permission_tier: PermissionTier::WorkspaceWrite,
+            trust_level: TrustLevel::Auto,
+            exec_mode: "agentic".to_string(),
+            workspace_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            sandbox_interpreters: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyDecision {
     Allow,

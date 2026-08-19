@@ -2,7 +2,7 @@
 //!
 //! These tests validate the success metrics from the Phase 08 roadmap.
 
-use agent_rs::context::{ContextEngine, ContextQuery};
+use agent_rs::context::{ContextBudgetTier, ContextEngine, ContextQuery};
 
 /// Validates: "Agent can locate any symbol within 3 seconds"
 #[test]
@@ -18,6 +18,7 @@ fn integration_symbol_lookup_under_3s() {
         query: "ContextEngine".into(),
         token_budget: 40_000,
         depth: 0,
+        budget_tier: ContextBudgetTier::LocalStandard,
     };
     let ctx = engine.build_context(&query).unwrap();
     let elapsed = start.elapsed();
@@ -41,6 +42,7 @@ fn integration_context_budget_enforced() {
         query: "execute".into(),
         token_budget: 40_000,
         depth: 0,
+        budget_tier: ContextBudgetTier::LocalStandard,
     };
     let context = engine.build_context(&query).unwrap();
 

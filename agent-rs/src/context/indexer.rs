@@ -56,6 +56,8 @@ impl Indexer {
             to_path      TEXT NOT NULL
         );
 
+        CREATE INDEX IF NOT EXISTS idx_import_edges_from ON import_edges(from_file);
+
         PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
     "#;
@@ -134,6 +136,92 @@ impl Indexer {
         let mut stmt = match self.conn.prepare(
             "SELECT file_path, symbol_name, symbol_kind, signature, line_start, line_end, doc_comment
              FROM symbols WHERE symbol_name LIKE ?1 COLLATE NOCASE LIMIT 50"
+        ) {
+            Ok(s) => s,
+            Err(_) => return vec![],
+        };
+        stmt.query_map(params![pattern], |row| {
+            Ok(SymbolNode {
+                file_path: row.get(0)?,
+                symbol_name: row.get(1)?,
+                symbol_kind: row.get(2)?,
+                signature: row.get(3)?,
+                line_start: row.get(4)?,
+                line_end: row.get(5)?,
+                doc_comment: row.get(6)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// Find 1-hop dependency neighbor symbols of a file from `import_edges`.
+    /// Bounded by per-target limit (15) and total limit (45) before budget enforcement.
+    pub fn find_dependency_neighbors(&self, file_path: &str) -> Vec<SymbolNode> {
+        let mut stmt = match self.conn.prepare(
+            "SELECT to_path FROM import_edges WHERE from_file = ?1 LIMIT 10"
+        ) {
+            Ok(s) => s,
+            Err(_) => return vec![],
+        };
+        let target_imports: Vec<String> = stmt
+            .query_map(params![file_path], |row| row.get::<_, String>(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default();
+
+        let mut results = Vec::new();
+        let total_limit = 45;
+
+        for target in target_imports {
+            if results.len() >= total_limit {
+                break;
+            }
+            let module_fragment = target.replace("::", "/");
+            let leaf = module_fragment.split('/').next_back().unwrap_or(&target);
+            let pattern = format!("%{}%", leaf);
+
+            let mut sym_stmt = match self.conn.prepare(
+                "SELECT file_path, symbol_name, symbol_kind, signature, line_start, line_end, doc_comment
+                 FROM symbols WHERE file_path LIKE ?1 COLLATE NOCASE LIMIT 15"
+            ) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+
+            let syms: Vec<SymbolNode> = sym_stmt
+                .query_map(params![pattern], |row| {
+                    Ok(SymbolNode {
+                        file_path: row.get(0)?,
+                        symbol_name: row.get(1)?,
+                        symbol_kind: row.get(2)?,
+                        signature: row.get(3)?,
+                        line_start: row.get(4)?,
+                        line_end: row.get(5)?,
+                        doc_comment: row.get(6)?,
+                    })
+                })
+                .map(|rows| rows.flatten().collect())
+                .unwrap_or_default();
+
+            for s in syms {
+                if !results.iter().any(|existing: &SymbolNode| existing.file_path == s.file_path && existing.symbol_name == s.symbol_name) {
+                    results.push(s);
+                    if results.len() >= total_limit {
+                        break;
+                    }
+                }
+            }
+        }
+
+        results
+    }
+
+    /// Find symbols where doc comments contain `query_term` (case-insensitive LIKE query).
+    pub fn search_doc_comments(&self, query_term: &str) -> Vec<SymbolNode> {
+        let pattern = format!("%{}%", query_term);
+        let mut stmt = match self.conn.prepare(
+            "SELECT file_path, symbol_name, symbol_kind, signature, line_start, line_end, doc_comment
+             FROM symbols WHERE doc_comment LIKE ?1 COLLATE NOCASE LIMIT 20"
         ) {
             Ok(s) => s,
             Err(_) => return vec![],

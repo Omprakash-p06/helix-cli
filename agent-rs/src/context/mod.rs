@@ -7,7 +7,7 @@
 //! ```text
 //! ContextEngine
 //!   ├── Indexer     (Tree-sitter → SQLite symbol_cache)
-//!   ├── Retrieval   (Exact + FTS5 + Graph → Budget-bounded results)
+//!   ├── Retrieval   (Exact + Substring + Doc + Graph → Budget-bounded results)
 //!   ├── Memory      (SQLite sessions/memory/edit_ledger for durable state)
 //!   ├── Skeleton    (Signature extraction without function bodies)
 //!   └── Budget      (tiktoken-rs token counting + ceiling enforcement)
@@ -24,6 +24,37 @@ pub use compaction::compact_conversation_if_needed;
 
 use serde::{Deserialize, Serialize};
 
+/// Context budget tiers for hardware/model capacity adaptation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextBudgetTier {
+    LocalLite,     // 8k - 16k context window (default baseline 8k)
+    LocalStandard, // 32k - 40k context window (default baseline 32k)
+}
+
+impl ContextBudgetTier {
+    pub fn default_token_budget(&self) -> usize {
+        match self {
+            Self::LocalLite => 8_000,
+            Self::LocalStandard => 32_000,
+        }
+    }
+    pub fn skeleton_budget(&self) -> usize {
+        match self {
+            Self::LocalLite => 2_000,
+            Self::LocalStandard => 8_000,
+        }
+    }
+}
+
+/// Reason why a symbol or file was included in retrieval results.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum MatchReason {
+    ExactSymbol,
+    SubstringSymbol,
+    DocCommentMatch,
+    DependencyNeighbor { from_file: String },
+}
+
 /// A query issued to the context engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextQuery {
@@ -33,6 +64,8 @@ pub struct ContextQuery {
     pub token_budget: usize,
     /// 0 = signatures only (fast), 1 = full bodies (detailed).
     pub depth: u8,
+    /// Budget tier determining upper token constraints.
+    pub budget_tier: ContextBudgetTier,
 }
 
 impl Default for ContextQuery {
@@ -41,11 +74,12 @@ impl Default for ContextQuery {
             query: String::new(),
             token_budget: 40_000,
             depth: 0,
+            budget_tier: ContextBudgetTier::LocalStandard,
         }
     }
 }
 
-/// A single context result item — a symbol with its location and content.
+/// A single context result item — a symbol with its location, content, and match reasoning.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextResult {
     /// Relative path from workspace root.
@@ -56,12 +90,14 @@ pub struct ContextResult {
     pub symbol_kind: String,
     /// Signature without body (Level 0), or full source (Level 1).
     pub content: String,
-    /// Relevance rank (higher = more relevant). PageRank × match score.
+    /// Relevance rank (higher = more relevant).
     pub rank: f32,
     /// Line range in source file (start, end), 1-indexed.
     pub line_range: (u32, u32),
     /// Estimated token count of `content`.
     pub token_count: usize,
+    /// Why this symbol was included in the result set.
+    pub match_reason: MatchReason,
 }
 
 // Re-export IndexStats for public access
@@ -160,6 +196,23 @@ impl ContextEngine {
             }
             None => Ok("[Context engine not initialized. Call initialize() first.]".to_string()),
         }
+    }
+
+    /// Build context string for `query`, enriching with live web research evidence
+    /// enclosed in `<untrusted_web_content>` XML security boundary tags if research is triggered.
+    pub async fn build_context_with_research(
+        &self,
+        query: &ContextQuery,
+        session_id: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let mut context = self.build_context(query)?;
+        if let Some(brief) = self.enrich_with_research(&query.query, session_id).await {
+            context.push_str("\n\n<!-- BEGIN RESEARCH EVIDENCE: UNTRUSTED EXTERNAL WEB CONTENT -->\n");
+            context.push_str("<untrusted_web_content provenance=\"web_research\" security_boundary=\"strict\">\n");
+            context.push_str(&brief.to_context_string());
+            context.push_str("\n</untrusted_web_content>\n<!-- END RESEARCH EVIDENCE -->");
+        }
+        Ok(context)
     }
 
     /// Build a repo skeleton (all symbols, Level 0) for session-start injection.

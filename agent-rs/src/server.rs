@@ -32,6 +32,9 @@ pub struct AppState {
     pub audit_store: Option<Arc<AuditStore>>,
     pub tool_registry: Arc<ToolRegistry>,
     pub tool_runtime: Arc<ToolRuntime>,
+    pub token_counter: Arc<tokens::TokenCounter>,
+    pub routing_classifier: Arc<crate::agent_core::routing::classifier::RoutingClassifier>,
+    pub hardware_capabilities: crate::agent_core::routing::HardwareCapabilities,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +72,9 @@ pub async fn start_web_server(
     audit_store: Option<Arc<AuditStore>>,
     tool_registry: Arc<ToolRegistry>,
     tool_runtime: Arc<ToolRuntime>,
+    token_counter: Arc<tokens::TokenCounter>,
+    routing_classifier: Arc<crate::agent_core::routing::classifier::RoutingClassifier>,
+    hardware_capabilities: crate::agent_core::routing::HardwareCapabilities,
 ) {
     let client = Client::builder()
         .no_gzip()
@@ -85,6 +91,9 @@ pub async fn start_web_server(
         audit_store,
         tool_registry,
         tool_runtime,
+        token_counter,
+        routing_classifier,
+        hardware_capabilities,
     };
 
     let app = Router::new()
@@ -158,6 +167,29 @@ async fn chat_handler(
     let mut messages = payload.messages;
 
     tokio::spawn(async move {
+        let last_prompt = messages.last().and_then(|m| m.content.as_deref()).unwrap_or("");
+        let model_caps = crate::agent_core::routing::ModelCapabilities::from_backend(
+            &state.app_config.backend_capabilities,
+            true,
+        );
+        let decision = state.routing_classifier.classify(last_prompt, &state.hardware_capabilities, &model_caps);
+        if let crate::agent_core::routing::RoutingDecision::Deterministic { tool_name, args } = decision {
+            let tool_opt = state.tool_registry.get(&tool_name);
+            if let Some(tool) = tool_opt {
+                let policy_ctx = crate::security::policy::PolicyContext::default();
+                let res = tool.execute(args, &state.app_config.dangerous_commands, state.app_config.require_confirmation, &policy_ctx);
+                let _ = tx
+                    .send(Ok(Event::default()
+                        .json_data(AgentEventPayload {
+                            r#type: "system".to_string(),
+                            content: format!("[Deterministic Tool Result]\n{}", res.output),
+                        })
+                        .unwrap()))
+                    .await;
+                return;
+            }
+        }
+
         let url = format!(
             "{}/chat/completions",
             state.app_config.base_url.trim_end_matches('/')
@@ -184,7 +216,7 @@ async fn chat_handler(
             }
             round_trip_counter += 1;
 
-            let current_tokens = tokens::count_message_tokens(&messages);
+            let current_tokens = state.token_counter.count_message_tokens(&messages).await;
             if let Some(compacted) = crate::context::compaction::compact_conversation_if_needed(
                 &messages,
                 &state.client,

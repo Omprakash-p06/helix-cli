@@ -2,9 +2,7 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 mod security {
-    pub mod policy {
-        include!("../src/security/policy.rs");
-    }
+    pub use agent_rs::security::*;
 }
 
 pub use agent_rs::{types, ChatMessage, ChatResponse, Choice, ServerFlavor};
@@ -98,6 +96,7 @@ mod agent_core {
             include!("../src/agent_core/diagnostics/logs.rs");
         }
     }
+    pub use agent_rs::agent_core::routing;
 }
 
 mod context {
@@ -109,7 +108,7 @@ mod tools {
 }
 
 mod config {
-    include!("../src/config.rs");
+    pub use agent_rs::config::*;
 }
 
 pub fn expose_think_blocks(text: &str) -> String {
@@ -172,6 +171,9 @@ mod server {
                 server_flavor: ServerFlavor::LlamaCpp,
                 audit_store: None,
                 tool_registry: Arc::new(crate::tools::create_default_registry()),
+                token_counter: Arc::new(crate::tokens::TokenCounter::new("http://127.0.0.1:8080/v1")),
+                routing_classifier: Arc::new(crate::agent_core::routing::classifier::RoutingClassifier::new()),
+                hardware_capabilities: crate::agent_core::routing::HardwareCapabilities::from_environment(8.0, false, 8),
             }
         }
 

@@ -93,26 +93,22 @@ pub fn is_ssrf_safe(url_str: &str) -> bool {
                 return false;
             }
 
-            if let Ok(ip) = lower_domain.parse::<IpAddr>() {
-                if is_private_ip(ip) {
-                    return false;
-                }
+            if lower_domain.parse::<IpAddr>().map(is_private_ip).unwrap_or(false) {
+                return false;
             }
 
-            if let Ok(val) = lower_domain.parse::<u32>() {
-                let ip = Ipv4Addr::from(val);
-                if is_private_ipv4(ip) {
-                    return false;
-                }
+            if lower_domain.parse::<u32>().map(Ipv4Addr::from).map(is_private_ipv4).unwrap_or(false) {
+                return false;
             }
 
-            if lower_domain.starts_with("0x") || lower_domain.starts_with("0X") {
-                if let Ok(val) = u32::from_str_radix(&lower_domain[2..], 16) {
-                    let ip = Ipv4Addr::from(val);
-                    if is_private_ipv4(ip) {
-                        return false;
-                    }
-                }
+            let hex_str = lower_domain.strip_prefix("0x").or_else(|| lower_domain.strip_prefix("0X"));
+            if hex_str
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .map(Ipv4Addr::from)
+                .map(is_private_ipv4)
+                .unwrap_or(false)
+            {
+                return false;
             }
         }
     }

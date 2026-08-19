@@ -32,7 +32,7 @@ use tui_input::backend::crossterm::EventHandler;
 // ── Slash commands for autocomplete ──────────────────────────────────────────
 
 const SLASH_COMMANDS: &[&str] = &[
-    "/help", "/quit", "/exit", "/clear", "/save", "/load", "/resume", "/history", "/model", "/mode",
+    "/help", "/quit", "/exit", "/clear", "/diagnose", "/repair", "/status", "/context", "/history", "/research", "/tools", "/model", "/mode", "/agent", "/chat", "/theme",
 ];
 
 // ── Application state ────────────────────────────────────────────────────────
@@ -204,8 +204,8 @@ pub struct TuiApp {
     connection_label: String,
     current_theme: state::ThemeName,
     settings: state::SettingsState,
-    // GSD state tracking
-    last_gsd_command: Option<String>,
+    // Helix state tracking
+    last_helix_command: Option<String>,
     suppress_ghost_suggestion: bool,
     command_palette: state::CommandPaletteState,
 }
@@ -246,7 +246,7 @@ impl TuiApp {
             connection_label: String::from("connecting"),
             current_theme: state::ThemeName::Dark,
             settings: state::SettingsState::new(),
-            last_gsd_command: None,
+            last_helix_command: None,
             suppress_ghost_suggestion: false,
             command_palette: state::CommandPaletteState {
                 visible: false,
@@ -279,17 +279,15 @@ impl TuiApp {
 
         let current = self.input.value();
         
-        // GSD Autofill logic: suggest next phase based on last command
+        // Helix Autofill logic: suggest next workflow step based on last command
         if current.is_empty() {
-            if let Some(last) = &self.last_gsd_command {
-                let next = if last.starts_with("/gsd-discuss-phase") {
-                     "/gsd-plan-phase"
-                } else if last.starts_with("/gsd-plan-phase") {
-                     "/gsd-execute-phase"
-                } else if last.starts_with("/gsd-execute-phase") {
-                     "/gsd-verify-work"
-                } else if last.starts_with("/gsd-verify-work") {
-                     "/gsd-ship"
+            if let Some(last) = &self.last_helix_command {
+                let next = if last.starts_with("/diagnose") {
+                     "/repair"
+                } else if last.starts_with("/repair") {
+                     "/status"
+                } else if last.starts_with("/research") {
+                     "/agent"
                 } else {
                      return None;
                 };
@@ -342,9 +340,9 @@ impl TuiApp {
             return None;
         }
 
-        // Track GSD commands for autofill
-        if trimmed.starts_with("/gsd-") {
-            self.last_gsd_command = Some(trimmed.clone());
+        // Track native commands for autofill
+        if trimmed.starts_with('/') {
+            self.last_helix_command = Some(trimmed.clone());
         }
 
         self.command_history.push(trimmed.clone());

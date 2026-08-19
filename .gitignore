@@ -49,3 +49,4 @@ koboldcpp-linux-x64
 init_map.json
 .codex
 misc/
+.helix/
