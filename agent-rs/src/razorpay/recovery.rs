@@ -156,15 +156,10 @@ impl RecoveryWorkflow {
     }
 
     pub async fn process_batch(&self, batch: &PaymentBatch) -> Vec<RecoveryResult> {
+        let diagnosis_engine = crate::razorpay::diagnosis::DiagnosisEngine::new(self.policy_engine.clone());
         let mut results = Vec::with_capacity(batch.events.len());
         for event in &batch.events {
-            let diagnosis = Diagnosis {
-                diagnosis: event.reason,
-                confidence: 0.9,
-                evidence: vec![format!("Failure reason: {:?}", event.reason)],
-                recommended_action: None,
-                timestamp: Utc::now().timestamp(),
-            };
+            let diagnosis = diagnosis_engine.diagnose(event);
             let result = self.process_payment(event, &diagnosis).await;
             results.push(result);
         }
