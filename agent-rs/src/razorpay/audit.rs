@@ -125,8 +125,10 @@ impl FinancialAuditLedger {
             let ts_str: String = row.get(5)?;
             let meta_str: String = row.get(6)?;
 
-            let action: AuditAction = serde_json::from_str(&action_str).unwrap_or(AuditAction::Failed {
-                error: "deserialization_failed".to_string(),
+            let action: AuditAction = serde_json::from_str(&action_str).unwrap_or_else(|e| {
+                AuditAction::Failed {
+                    error: format!("deserialization_failed: {}", e),
+                }
             });
             let timestamp = DateTime::parse_from_rfc3339(&ts_str)
                 .map(|dt| dt.with_timezone(&Utc))
