@@ -40,7 +40,7 @@ impl SimpleRng {
         if min >= max {
             return min;
         }
-        let range = (max - min + 1) as u64;
+        let range = (max as u64) - (min as u64) + 1;
         min + (self.next_u64() % range) as u32
     }
 
