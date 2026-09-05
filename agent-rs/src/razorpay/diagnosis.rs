@@ -135,8 +135,19 @@ impl DiagnosisEngine {
         Ok(self.diagnose_from_llm_output(event, simulated_output))
     }
 
-    fn classify(&self, event: &PaymentEvent) -> FailureCategory {
-        event.reason
+    /// Classifies the payment event failure category, applying heuristics if the reason is unknown.
+    pub fn classify(&self, event: &PaymentEvent) -> FailureCategory {
+        if event.reason == FailureCategory::UNKNOWN_FAILURE {
+            if event.status.eq_ignore_ascii_case("EXPIRED") {
+                FailureCategory::EXPIRED_PAYMENT
+            } else if event.attempts > 3 {
+                FailureCategory::NETWORK_TIMEOUT
+            } else {
+                FailureCategory::UNKNOWN_FAILURE
+            }
+        } else {
+            event.reason
+        }
     }
 
     fn score_confidence(&self, event: &PaymentEvent, category: &FailureCategory) -> f64 {
