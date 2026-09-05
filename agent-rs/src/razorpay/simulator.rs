@@ -329,6 +329,17 @@ impl DatasetMetrics {
             0
         };
 
+        let correct_decisions = results
+            .iter()
+            .zip(outcomes.iter())
+            .filter(|(r, o)| r.action_taken == o.expected_decision)
+            .count();
+        let llm_diagnosis_accuracy = if !outcomes.is_empty() {
+            correct_decisions as f64 / outcomes.len() as f64
+        } else {
+            1.0
+        };
+
         Self {
             total_events,
             total_revenue_at_risk,
@@ -339,7 +350,7 @@ impl DatasetMetrics {
             unsafe_intervention_count,
             escalation_rate,
             duplicate_action_count,
-            llm_diagnosis_accuracy: 1.0,
+            llm_diagnosis_accuracy,
             policy_violation_count,
             revenue_recovered_without_violation,
         }
