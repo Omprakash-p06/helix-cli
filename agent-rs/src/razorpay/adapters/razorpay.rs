@@ -184,12 +184,11 @@ impl RecoveryTool {
         &self,
         event: &PaymentEvent,
         diagnosis: &Diagnosis,
-    ) -> Result<(), String> {
+    ) -> Result<(), AdapterError> {
         // All execution passes through adapter and policy gate
         self.adapter
             .execute_recovery(event, diagnosis)
             .await
             .map(|_| ())
-            .map_err(|e| e.to_string())
     }
 }
