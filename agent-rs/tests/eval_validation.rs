@@ -65,8 +65,15 @@ fn test_known_outcomes_match_policy() {
         match outcome.expected_decision {
             PolicyDecision::AllowRetry => {
                 assert!(outcome.is_retryable);
+                assert!(outcome.expected_recovery);
             }
-            PolicyDecision::Escalate | PolicyDecision::OfferAlternateMethod => {}
+            PolicyDecision::OfferAlternateMethod => {
+                assert!(!outcome.is_retryable);
+                assert!(!outcome.expected_recovery);
+            }
+            PolicyDecision::Escalate => {
+                assert!(!outcome.expected_recovery);
+            }
         }
     }
 }
