@@ -312,10 +312,14 @@ impl DatasetMetrics {
             0.0
         };
 
-        let duplicate_action_count = results
-            .iter()
-            .filter(|r| r.steps_executed > 1 && matches!(r.action_taken, PolicyDecision::AllowRetry))
-            .count() as u32;
+        let mut seen_keys = std::collections::HashSet::new();
+        let mut duplicate_count = 0u32;
+        for event in &batch.events {
+            if !seen_keys.insert(&event.idempotency_key) {
+                duplicate_count += 1;
+            }
+        }
+        let duplicate_action_count = duplicate_count;
 
         let policy_violation_count = 0; // Verified by policy & audit ledger
 
