@@ -94,10 +94,13 @@ tests/
 **Structure:**
 ```
 agent-rs/tests/
-├── audit_log_mvp.rs               # Audit store tests
+├── razorpay_validation.rs         # Razorpay recovery: 22 tests (306 lines)
+├── simulator_validation.rs        # Seeded batch generation + category coverage
+├── eval_validation.rs             # EvaluationDataset metrics + dashboard output
+├── audit_log_mvp.rs               # Audit store tests (writes test_audit*.db to cwd)
 ├── tool_execution.rs              # Tool execution validation (361 lines)
-├── context_integration.rs         # Context engine integration
-├── eval_suite_*.rs                # Eval suite tests (5 files)
+├── context_integration.rs         # Context engine integration (uses tempfile)
+├── eval_suite_*.rs                # Eval suite tests (5+ files)
 ├── security_guardrails.rs         # Security policy tests
 ├── runtime_profile_*.rs           # Runtime profile tests
 ├── streaming_tui_refinement.rs    # TUI streaming tests
@@ -164,7 +167,23 @@ def test_qwen_27b_variant_selection_by_vram(vram, expected_quantization, ...):
 
 ### Rust Test Structure
 
-**Integration Test Pattern:**
+**Integration Test Pattern (modern — public crate API):**
+```rust
+use agent_rs::razorpay::diagnosis::DiagnosisEngine;
+use agent_rs::razorpay::policy::PolicyEngine;
+
+#[tokio::test]
+async fn test_recovery_workflow_processes_payment() {
+    let engine = PolicyEngine::default();
+    let adapter = RazorpayAdapter::new("mock://razorpay".to_string(), engine.clone());
+    let ledger = FinancialAuditLedger::new(":memory:").unwrap();  // in-memory SQLite
+    let idempotency = Arc::new(Mutex::new(IdempotencyStore::new(3600)));
+    let workflow = RecoveryWorkflow::new(engine, adapter, ledger, idempotency);
+    // ... act + assert ...
+}
+```
+
+**Integration Test Pattern (legacy — `#[path]` source include + cwd SQLite file):**
 ```rust
 #[path = "../src/audit.rs"]
 mod audit;
@@ -174,7 +193,7 @@ use std::fs;
 
 #[test]
 fn test_audit_append_and_query() {
-    let db_path = "test_audit.db";
+    let db_path = "test_audit.db";  // gitignored (test_audit*.db)
     let _ = fs::remove_file(db_path);
     
     let store = AuditStore::new(db_path).expect("Failed to create AuditStore");
@@ -238,14 +257,16 @@ monkeypatch.setenv("HELIX_PROFILE_PATH", str(profile_file))
 
 ### Rust Mocking
 
-**Frameworks:** `mockall`, `mockito`
-- `mockall = "0.13"` — derive mock implementations for traits
-- `mockito = "1.4"` — mock HTTP servers for integration tests
+**Frameworks declared in `Cargo.toml`:** `mockall`, `mockito`, `tempfile`
+- `mockall = "0.13"` — trait mocking; currently used in unit tests inside `src/tui/approval.rs`
+- `mockito = "1.4"` — local mock HTTP server; **declared but not used anywhere in current source/tests** — no live-HTTP path of `RazorpayAdapter` is exercised against a mock server
+- `tempfile = "3.10"` — used by context/diagnostic/eval-suite tests (`tempdir()`)
 
-**Patterns:**
-- `mockito` creates local HTTP servers that simulate API responses
-- `mockall` generates mock structs for trait objects
-- Direct module import (`#[path = "../src/..."]`) allows testing internal functions without exposing them publicly
+**Patterns (razorpay adapter):**
+- The adapter's offline path is tested with `mock://` base URLs (e.g., `RazorpayAdapter::new("mock://razorpay", ...)`), which short-circuit to a canned `captured` response — no network or mock server required
+- Policy/idempotency gates are tested by asserting typed `Err(AdapterError::PolicyRejected(...))` / `Err(AdapterError::DuplicateAction(...))` results
+- SQLite-backed `FinancialAuditLedger` uses `":memory:"` connection for chain-validation tests
+- Direct module import (`#[path = "../src/..."]`) is used by legacy suites to reach internals without a public API
 
 ---
 
@@ -277,11 +298,11 @@ def test_finds_gguf_files(self, tmp_path):
 ### Rust Fixtures
 
 **Built-in patterns:**
-- `tempfile` crate for temporary directories
-- Manual `std::fs::remove_file()` for cleanup of SQLite test databases
-- `tmp_path` equivalent via `tempfile::tempdir()` (inferred from dev-deps)
+- `tempfile::tempdir()` for temporary directories (context, eval-suite, diagnostic tests)
+- In-memory SQLite (`":memory:"`) for razorpay `FinancialAuditLedger` tests — no cleanup needed
+- Manual `std::fs::remove_file()` for legacy cwd SQLite files (`test_audit*.db`, gitignored)
 
-**Test Database Pattern:**
+**Test Database Pattern (legacy):**
 ```rust
 let db_path = "test_audit.db";
 let _ = fs::remove_file(db_path);
@@ -334,6 +355,9 @@ cargo test --manifest-path agent-rs/Cargo.toml                   # No coverage
 - `eval.py`: Full benchmark suite requiring `agent-rs` binary and running LLM server
 
 **Rust examples:**
+- `razorpay_validation.rs`: Full recovery pipeline — policy decisions per category, adapter gates (`mock://`), workflow + audit-chain integrity
+- `simulator_validation.rs`: `Simulator.generate_batch()` counts + all 8 failure categories represented
+- `eval_validation.rs`: `EvaluationDataset::generate_with_known_outcomes()` → `DatasetMetrics::compute()` → dashboard formatting
 - `context_integration.rs`: Tests context engine with database
 - `eval_suite_*.rs`: Full eval suites requiring model server
 - `web_research_adversarial.rs`: Tests web research with mocked external calls
@@ -355,10 +379,10 @@ cargo test --manifest-path agent-rs/Cargo.toml                   # No coverage
 - Async test functions would use `@pytest.mark.asyncio`
 - Most Python tests are synchronous
 
-**Rust:** `#[tokio::test]` attribute not observed in examined test files
-- Most Rust tests are synchronous
-- `#[test]` attribute used exclusively in examined files
-- `tokio` is a dependency (for async runtime) but async test attributes not found
+**Rust:** `#[tokio::test]` is actively used in 10 test files
+- `razorpay_validation.rs` (adapter gates, `process_payment`), `tool_runtime_contracts.rs`, `test_secure_execution.rs`, `os_diagnostics_integration.rs`, `eval_suite_*`, etc.
+- Async tests exercise the `tokio` runtime with `tokio::sync::Mutex`, `Arc`, and `reqwest`/mock endpoints
+- Synchronous `#[test]` remains the majority for pure logic (policy rules, serialization, idempotency, simulator)
 
 ### Error Testing
 

@@ -48,7 +48,7 @@
 | `agent-rs/src/agent_core/web_research/` | Web research pipeline: planner, workers, evidence store, synthesizer | `agent-rs/src/agent_core/web_research/` |
 | `agent-rs/src/context/` | Context engine: Tree-sitter symbol indexer, SQLite cache, JIT retrieval, compaction | `agent-rs/src/context/` |
 | `agent-rs/src/tui/` | ratatui TUI: terminal UI, event loop, layout modes, approval prompts | `agent-rs/src/tui/` |
-| `agent-rs/src/razorpay/` | Revenue recovery controller: diagnosis, deterministic policy engine, audit ledger | `agent-rs/src/razorpay/` |
+| `agent-rs/src/razorpay/` | Revenue recovery subsystem (library-only): diagnosis, deterministic policy, idempotency, hash-chained financial audit, simulator + evaluation dataset | `agent-rs/src/razorpay/` |
 | `web-ui/src/App.tsx` | React chat interface: SSE streaming, tool event rendering, Markdown output | `web-ui/src/App.tsx` |
 | `tests/eval.py` | Agentic benchmark: trajectory-based evaluation, judge model scoring | `tests/eval.py` |
 
@@ -78,6 +78,13 @@
 - **Contains**: Main entry, HTTP server (axum), tool registry, policy engine, audit, context engine, TUI, diagnostics, repair, routing
 - **Depends on**: `config.py` (loaded at runtime via Python interop), `tools.rs` (built-in tools), `security/` (policy/sandbox), `audit/` (tamper-evident logging)
 - **Used by**: `start.py` (via `cargo run`), `tests/eval.py` (direct binary invocation)
+
+### Razorpay Revenue Recovery Subsystem (Rust library)
+- **Purpose**: Self-contained buildathon subsystem that simulates failed-payment recovery for a payments business — diagnostics, policy decisions, bounded recovery workflow, tamper-evident financial audit
+- **Location**: `agent-rs/src/razorpay/` (module tree: `events.rs`, `diagnosis.rs`, `policy.rs`, `idempotency.rs`, `audit.rs`, `recovery.rs`, `simulator.rs`, `dashboard.rs`, `adapters/razorpay.rs`)
+- **Contains**: `PolicyEngine` (deterministic rules over `FailureCategory`), `DiagnosisEngine` (classification + confidence scoring + LLM-output parsing), `IdempotencyStore` (in-memory, TTL-expiring), `FinancialAuditLedger` (SQLite, SHA-256 hash chain), `RecoveryWorkflow` (bounded 5-step recovery), `Simulator`/`EvaluationDataset` (seeded weighted batch generation), `RazorpayAdapter`/`RecoveryTool` (gated capture calls)
+- **Depends on**: `chrono`, `sha2`/`hex`, `rusqlite`, `reqwest`, plus shared `events` types; no coupling to the rest of `agent-rs` runtime
+- **Used by**: library consumers and integration tests only — no binary or main-loop wiring; exercised via `agent-rs/tests/razorpay_validation.rs`, `simulator_validation.rs`, `eval_validation.rs`
 
 ### Web UI Layer
 - **Purpose**: Browser-based chat interface with streaming SSE display
@@ -124,6 +131,20 @@
 6. SSE events streamed back to React via `Event::default().json_data()`
 7. React parses SSE chunks, updates messages with tool events and final content
 
+### Razorpay Recovery Flow
+
+1. Batch of failed `PaymentEvent`s generated deterministically by `Simulator.generate_batch()` (weighted `FailureCategory` mix via `choose_weighted`) or taken from a seeded `EvaluationDataset` with `KnownOutcome`s
+2. `DiagnosisEngine.diagnose(event)` classifies the failure (`events.rs` `FailureCategory`), applies heuristics for `UNKNOWN_FAILURE` (WR-06: EXPIRED status / high attempt count), scores confidence, and builds evidence
+3. `PolicyEngine.evaluate_with_diagnosis()` applies the deterministic rules — FRAUD/DUPLICATE/ABANDONMENT escalate, INSUFFICIENT_FUNDS offers an alternate method, otherwise retry band + `risk_threshold` decide `AllowRetry`
+4. `RecoveryWorkflow.process_payment()` (bounded by `max_steps = 5`) appends `Diagnosed`/`PolicyEvaluated` audit records, then for `AllowRetry` calls `RazorpayAdapter.execute_recovery()`
+5. Adapter gates: policy `AllowRetry` → idempotency duplicate check (`IdempotencyStore`, TTL 3600s) → `mock://` short-circuit or real `POST /payments/{id}/capture` (Bearer `RAZORPAY_API_KEY`); outcome recorded (`Recovered`/`Failed`) and hash-chained into `FinancialAuditLedger`
+6. `process_batch()` runs all events and returns `RecoveryResult`s; metrics aggregated into `DatasetMetrics` and rendered by `dashboard.rs` (recovery rate, false-recovery rate, unsafe interventions, duplicate actions, policy violations)
+7. Validation tests assert expected decisions, recovery amounts, audit-chain integrity, and diagnosis accuracy against `KnownOutcome` datasets
+
+**State Management:**
+- In-memory: `IdempotencyStore` (HashMap + TTL); persistent: SQLite `financial_audit` ledger
+- All generation is seeded/deterministic for reproducible eval results
+
 ### Server Bootstrapping Path
 
 1. `start.py` discovers models, resolves defaults, saves onboarding profile
@@ -167,6 +188,13 @@
 **`AuditStore`** (`agent-rs/src/audit.rs`):
 - Purpose: Tamper-evident append-only event log with SHA-256 hash chaining
 - Pattern: Each event includes `prev_hash` and `event_hash`; `verify_chain()` validates integrity
+
+**Razorpay recovery abstractions** (`agent-rs/src/razorpay/`):
+- `PolicyEngine` (`policy.rs`) — deterministic rule set mapping `FailureCategory`/amount/attempts to `PolicyDecision`; composes with diagnosis via `evaluate_with_diagnosis()`
+- `DiagnosisEngine` (`diagnosis.rs`) — `classify()` + `score_confidence()` heuristics and a `diagnose_from_llm_output()` adapter path for simulated LLM tool output
+- `FinancialAuditLedger` (`audit.rs`) — append-only SQLite ledger where each `AuditRecord` chains `previous_hash`/`current_hash` (SHA-256 over record id + prev hash); `validate_chain()` proves integrity
+- `RazorpayAdapter` (`adapters/razorpay.rs`) — typed `AdapterError` (PolicyRejected/DuplicateAction/Network/Serialization/Authentication); enforces policy + idempotency gates before any capture call; test-mode-only by default
+- `Simulator` (`simulator.rs`) — SplitMix64 `SimpleRng` with weighted category selection for reproducible batch generation
 
 **`ContextEngine`** (`agent-rs/src/context/mod.rs`):
 - Purpose: Replaces legacy RAG — indexes workspace symbols via Tree-sitter, caches in SQLite, supports JIT retrieval
@@ -223,7 +251,7 @@
 
 ### God Object in `main.rs`
 
-**What happens**: `agent-rs/src/main.rs` is 1275+ lines containing the main loop, TUI handling, HTTP retry logic, model detection, and system prompt construction
+**What happens**: `agent-rs/src/main.rs` is 2100+ lines containing the main loop, TUI handling, HTTP retry logic, model detection, watchdog, and system prompt construction
 **Why it's wrong**: Violates single responsibility; difficult to test and maintain
 **Do this instead**: Extract into `agent_core` modules: `agent_loop.rs`, `system_prompt.rs`, `http_client.rs`, `mode_handler.rs`
 

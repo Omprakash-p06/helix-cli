@@ -143,11 +143,13 @@ Helix CLI is a polyglot project combining Python (scripts/tests), Rust (agent-rs
 **Attributes:**
 - `#[derive(Debug, Clone, Serialize, Deserialize)]` on structs
 - `#[derive(Serialize, Deserialize, Debug, Clone)]` with serde derives
+- `#[derive(..., PartialEq, Eq, Hash)]` + `#[allow(non_camel_case_types)]` on domain enums (e.g., razorpay `FailureCategory` in `src/razorpay/events.rs`)
 - `#[async_trait::async_trait]` for async trait methods
 - `#[allow(clippy::too_many_arguments)]` for functions with many parameters
 - `#[cfg(test)] mod tests` for inline test modules
 - `#[tokio::main]` for async main functions
-- `#[path = "../src/audit.rs"] mod audit;` in test files to import source modules directly
+- `#[tokio::test]` for async integration tests (10 test files in `agent-rs/tests/`)
+- `#[path = "../src/audit.rs"] mod audit;` in legacy integration test files to import source modules directly (newer suites import the public `agent_rs::` library API instead)
 
 **Ownership & Borrowing:**
 - `&str` for string references, `String` for owned strings
@@ -178,7 +180,17 @@ Helix CLI is a polyglot project combining Python (scripts/tests), Rust (agent-rs
 - `src/main.rs` is the binary entry point using `use agent_rs::{...}`
 - Feature modules in subdirectories: `agent_core/`, `context/`, `security/`, `tui/`, `razorpay/`
 - Each subdirectory has `mod.rs` for module declarations
-- Re-exports in `lib.rs` for public API: `pub use types::{ChatMessage, ChatResponse, ...}`
+- Re-exports in `lib.rs` for public API: `pub use types::{ChatMessage, ChatResponse, ...}`, `pub use razorpay::{...}` via `src/razorpay/mod.rs`
+
+### Razorpay Subsystem Conventions (`agent-rs/src/razorpay/`)
+
+- **Domain types first**: all shared models live in `events.rs` (`PaymentEvent`, `PaymentBatch`, `FailureCategory`, `PolicyDecision`, `Diagnosis`, …) and are re-exported from `mod.rs`; consumers depend on types, not on each other
+- **Money as integer paise** (`u64`) with inline `// in paise` comments; currency is `"INR"`
+- **Typed errors**: `AdapterError` enum with `Display` + `std::error::Error` impls; returned as `Result<_, AdapterError>` from adapter/tool boundaries (`adapters/razorpay.rs`)
+- **Deterministic rules**: `PolicyEngine` encodes policy as ordered if-else rule chain over `FailureCategory`; no magic numbers outside `PolicyConfig::default()`
+- **Hash-chained records**: `AuditRecord`s derive `previous_hash`/`current_hash` via `Sha256(record_id + previous_hash)`; append-only writes to SQLite `FinancialAuditLedger`
+- **Builder-style test fixtures**: `default_payment_event()` + `payment_event_with_reason(reason)` (struct-update `..default()`), `create_test_audit_record()` in `tests/razorpay_validation.rs`
+- **Seeded determinism in simulators**: `Simulator`/`EvaluationDataset` accept a seed and use SplitMix64 (`SimpleRng`) so eval results reproduce
 
 ---
 

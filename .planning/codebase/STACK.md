@@ -5,158 +5,120 @@
 ## Languages
 
 **Primary:**
-- **Python 3.10+** — Main orchestration, setup, server launcher, model installation, system detection
-- **Rust (2024 Edition)** — Agent orchestrator, TUI, tool runtime, server, security, context engine
+- **Python 3.10+** — Setup/launcher, model-server launcher, hardware detection, model install, onboarding profile
+- **Rust (2024 Edition)** — Agent orchestrator (`agent-rs`): TUI, tool runtime, HTTP server, security layer, context engine, audit, and the Razorpay revenue-recovery subsystem
+- **TypeScript / React** — `web-ui` browser frontend (currently a minimal Vite scaffold)
 
 **Secondary:**
-- **TypeScript (React)** — Web UI interface (optional browser-based frontend)
-- **C/C++** — llama.cpp inference engine (built from source)
+- **C/C++** — llama.cpp inference engine (built from source, gitignored local build)
+- **SQL** — SQLite DDL embedded in Rust (`src/audit.rs`, `src/razorpay/audit.rs`)
 
 ## Runtime
 
 **Environment:**
-- Python 3.10+ (required by setup.py and scripts)
-- Rust toolchain (rustup/cargo) — required for building and running agent-rs
-- Node.js 18+ (required for web-ui dev server)
+- Python 3.10+ (used by `setup.py`, `start.py`, `scripts/`); CI runs 3.11
+- Rust toolchain (rustup/cargo, edition 2024) — required to build/run `agent-rs`
+- Node.js 18+ (dev server for `web-ui`)
 
 **Package Manager:**
-- `pip` — Python dependencies (requests, tqdm, openai, huggingface_hub, cmake, openvino)
-- `cargo` — Rust dependencies (managed via Cargo.toml/Cargo.lock)
-- `npm` — Web UI dependencies (managed via package.json)
-- Lockfile: `agent-rs/Cargo.lock` present, `web-ui/package-lock.json` present
+- `pip` — Python deps (requests, tqdm, openai, huggingface_hub, cmake)
+- `cargo` — Rust deps (locked in `agent-rs/Cargo.lock`)
+- `npm` — Web UI deps (locked in `web-ui/package-lock.json`)
 
 ## Frameworks
 
 **Core (Python):**
-- `requests` — HTTP client for model downloads, server health checks, benchmark calls
-- `tqdm` — Progress bars for model downloads
-- `openai` — OpenAI-compatible API client for LLM server communication
-- `huggingface_hub` — HuggingFace model discovery and download
-- `cmake` (Python package) — Build system for llama.cpp
+- `requests` — HTTP for model downloads, server health checks
+- `openai` — OpenAI-compatible chat client
+- `huggingface_hub` — model discovery/download
+- `tqdm`, `cmake` (via pip) — progress bars, llama.cpp build bootstrap
 
-**Core (Rust — agent-rs):**
-- `axum` 0.7 — HTTP web server for the agent API and web interface backend
-- `tokio` 1.43 — Async runtime with full feature set
-- `reqwest` 0.12.9 — Async HTTP client (json + stream features)
-- `rustyline` 15 — Terminal readline for TUI input
-- `ratatui` 0.26 — Terminal UI rendering framework
-- `crossterm` 0.27 — Cross-platform terminal manipulation
-- `tui-input` 0.8 — TUI input handling
-- `serde` / `serde_json` — Serialization/deserialization
-- `schemars` — JSON schema generation for tool definitions
+**Core (Rust — agent):**
+- `tokio` 1.43 (full) — async runtime
+- `axum` 0.7 + `tower-http` 0.5 (cors) — HTTP server (`src/server.rs`) for web/API mode
+- `reqwest` 0.12.9 (json, stream) — HTTP client to the local LLM server and Razorpay adapter
+- `rustyline` 15 + `rustyline-derive` — terminal REPL
+- `ratatui` 0.26 + `crossterm` 0.27 + `tui-input` 0.8 — TUI
+- `serde`/`serde_json` 1.x, `schemars` 1.2 — serialization + JSON-schema tool payloads
+- `async-openai` 0.33.1 — OpenAI protocol types/client
+- `tiktoken-rs` 0.9.1 — token counting; `sysinfo` 0.38.4 — hardware detection
 
-**Core (Rust — AI/ML/System):**
-- `async-openai` 0.33.1 — Async OpenAI-compatible client
-- `tiktoken-rs` 0.9.1 — Token counting for context management
-- `sysinfo` 0.38.4 — System info detection (CPU, memory, GPU)
-- `bollard` 0.20.2 — Docker client (sandboxing support)
-- `petgraph` 0.6 — Graph data structure for routing/classification
-- `tree-sitter` / `tree-sitter-rust` — Code parsing and syntax analysis
-- `tokio-stream` / `futures-util` — Stream processing for SSE events
+**Core (Rust — context/intelligence):**
+- `tree-sitter` 0.24 + `tree-sitter-rust` 0.23 — symbol indexing (context engine)
+- `petgraph` 0.6 — dependency graph for repo skeleton/routing
+- `rusqlite` 0.39 (bundled) — SQLite for audit DBs and context index
+- `scraper` 0.21 + `htmd` 0.1 — web research pipeline (Planner/Worker/Synthesizer)
+- `governor` 0.6 — rate limiting; `evtx` 0.8.1 — Windows Event Log parsing
 
-**Core (Rust — TUI/UX):**
-- `tachyonfx` 0.11.1 — Terminal animation effects
-- `throbber-widgets-tui` 0.4.0 — Loading spinner widgets
-- `evtx` 0.8.1 — Windows Event Log parsing
-- `inquire` 0.9 — Interactive prompts
+**Core (Rust — security):**
+- `bollard` 0.20.2 — Docker sandbox client
+- `shell-sanitize` 0.1.0, `path-security` 0.2.0, `soft-canonicalize` 0.5.6 — command/path safety
+- `windows-service` 0.8.0 / `service-manager` 0.11 — OS service support
 
-**Core (Rust — Security/Path):**
-- `path-security` 0.2.0 — Path traversal protection
-- `shell-sanitize` 0.1.0 — Shell command sanitization
-- `soft-canonicalize` 0.5.6 — Safe path canonicalization
-- `governor` 0.6 — Rate limiting
-- `windows-service` 0.8.0 / `service-manager` 0.11 — Windows service support
+**Razorpay revenue-recovery subsystem (Rust):**
+- `chrono` 0.4.44 — UTC timestamps on events/audit records
+- `sha2` 0.11.0 + `hex` 0.4.3 — SHA-256 hash chaining for the financial audit ledger
+- `rusqlite` 0.39 — `FinancialAuditLedger` persistence (`financial_audit` table)
+- `reqwest` — HTTP capture calls through `RazorpayAdapter`
 
-**Web UI (React/TypeScript):**
-- `react` ^19.2.4 — UI framework
-- `react-dom` ^19.2.4 — DOM rendering
-- `react-markdown` ^10.1.0 — Markdown rendering
-- `rehype-raw` ^7.0.0 — Raw HTML in markdown
-- `lucide-react` ^0.577.0 — Icon library
-- `vite` ^8.0.1 — Build tool and dev server
-- `tailwindcss` ^3.4.19 — CSS styling
-- `typescript` ~5.9.3 — TypeScript compiler
-- `@vitejs/plugin-react` ^6.0.1 — Vite React plugin
-- `eslint` ^9.39.4 — Linting
+**Testing (Rust dev-dependencies):**
+- `mockall` 0.13 — trait mocking
+- `mockito` 1.4 — local mock HTTP server (adapter/validation tests)
+- `tempfile` 3.10 — temp SQLite DBs for audit/idempotency tests
+
+**Web UI (`web-ui/`):**
+- `react` ^19.2.4, `react-dom`, `react-markdown` ^10.1.0, `rehype-raw` ^7.0.0, `lucide-react` ^0.577.0
+- `vite` ^8.0.1, `typescript` ~5.9.3, `tailwindcss` ^3.4.19, `eslint` ^9.39.4
 
 **Build/Dev:**
-- `cmake` — Build system for llama.cpp (C++ compilation)
-- `ninja` (via cmake) — Build backend
-- `git` — Repository management and llama.cpp cloning
-- GitHub Actions — CI pipeline (`.github/workflows/ci.yml`)
+- `cmake`/`ninja` — llama.cpp builds (CUDA/Vulkan/OpenVINO/CPU backends)
+- GitHub Actions — CI (`.github/workflows/ci.yml`)
 
 ## Key Dependencies
 
-**Critical (LLM Inference):**
-- `llama.cpp` (gerganov/llama.cpp) — Core LLM inference engine, built with CUDA/Vulkan/OpenVINO/CPU backends
-- `KoboldCPP` (LostRuins/koboldcpp) — Fallback inference binary (downloaded via setup.py)
-- GGUF model format — All models are quantized GGUF files (Q4_K_M, Q5_K_M, Q8_0, IQ4_NL)
+**Critical (LLM inference):**
+- `llama.cpp` — inference engine (source cloned at repo root, gitignored); GGUF quantized models in `models/`
+- `KoboldCPP` — fallback binary; detected via `/v1/models` response ("kobold" vs "llama")
 
-**Critical (Python):**
-- `requests` — All HTTP communication (model downloads, server health, benchmarks)
-- `openai` — OpenAI-compatible chat/completions API client
-- `huggingface_hub` — Model registry interaction
+**Critical (agent-rs):**
+- `tokio` + `axum` + `reqwest` — async runtime, HTTP server, LLM client
+- `rusqlite` (bundled) — audit store (`logs/audit.db`) and context index (`.helix/helix_context.db`)
+- `tiktoken-rs` — token budgeting; `tree-sitter` — symbol index
 
-**Critical (Rust):**
-- `axum` + `tokio` — Web server and async runtime
-- `reqwest` — HTTP client for LLM server communication
-- `rusqlite` 0.39 — Audit database storage (bundled SQLite)
-- `async-openai` — Async OpenAI protocol client
-
-**Infrastructure:**
-- `bollard` — Docker client for sandboxing (SEC-01)
-- `tiktoken-rs` — Token counting
+**Critical (razorpay subsystem):**
+- `chrono`, `sha2`, `hex` — timestamped, hash-chained financial audit trail
+- `rusqlite` — append-only `financial_audit` ledger
 
 ## Configuration
 
 **Environment:**
-- `scripts/config.py` — Central Python configuration (server host/port, model paths, GPU layers, context size, batch sizes)
-- `agent-rs/src/config.rs` — Rust AppConfig struct (deserialized from TOML/JSON)
-- `scripts/onboarding_profile.py` — User profile persistence at `~/.helix/onboarding_profile.json`
-- Environment variable overrides: `HELIX_MODEL_NAME`, `HELIX_MODEL_PATH`, `HELIX_SERVER_PORT`, `HELIX_BACKEND_HINT`, `HELIX_GPU_LAYERS`, `HELIX_CONTEXT_SIZE`, `HELIX_CPU_THREADS`, `HELIX_EXEC_MODE`, `HELIX_UI_MODE`, `HELIX_JUDGE_URL`, `HELIX_EVAL_MAX_TASKS`, `HELIX_RUN_AGENTIC_PREFLIGHT`, `HELIX_LOW_END_MODE`, `HELIX_GPU_VRAM_GB`
-
-**Build:**
-- `agent-rs/Cargo.toml` — Rust package manifest (edition 2024, all dependencies pinned)
-- `web-ui/package.json` — Node.js package manifest
-- `setup.py` — Unified installer (detects hardware, builds llama.cpp, installs Rust toolchain, generates config)
-- `llama.cpp/CMakeLists.txt` — CMake build configuration (built with backend flags: GGML_CUDA, GGML_VULKAN, GGML_OPENVINO)
+- `scripts/config.py` — central Python config (host/port, model path, GPU layers, context size)
+- `agent-rs/src/config.rs` — Rust `AppConfig` (loaded from Python runtime + `HELIX_*` env overrides)
+- Env overrides: `HELIX_MODEL_NAME`, `HELIX_MODEL_PATH`, `HELIX_SERVER_PORT`, `HELIX_BACKEND_HINT`, `HELIX_GPU_LAYERS`, `HELIX_CONTEXT_SIZE`, `HELIX_CPU_THREADS`, `HELIX_EXEC_MODE`, `HELIX_UI_MODE`, `HELIX_RUNTIME_PROFILE`, `HELIX_CHAT_MAX_TOKENS`, `HELIX_HTTP_RETRY_DELAY_MS`, `HELIX_RECOVERY_RETRY_ATTEMPTS`, `HELIX_SERVER_STARTUP_TIMEOUT_S`, `HELIX_FORCE_TOOL_GRAMMAR`, `AGENT_PERSONA`
+- Razorpay: `RAZORPAY_API_KEY` (only consulted for real HTTP capture calls; adapter defaults to `test_mode: true` and `mock://` short-circuits)
+- `~/.helix/onboarding_profile.json` — persisted user profile
 
 **Key Config Values:**
-- `SERVER_HOST = "127.0.0.1"` (localhost only)
-- `SERVER_PORT = 8080` (configurable via `HELIX_SERVER_PORT`)
-- `BASE_URL = f"http://{SERVER_HOST}:{SERVER_PORT}/v1"` (OpenAI-compatible API)
-- Models stored in `models/` directory as `.gguf` files
-- Logs stored in `logs/` directory
-- Audit database at `logs/audit.db`
+- `SERVER_HOST = "127.0.0.1"`, `SERVER_PORT = 8080`, `BASE_URL = http://127.0.0.1:8080/v1`
+- Audit DB: `logs/audit.db`; context DB: `.helix/helix_context.db`; backups: `.helix/backups`
+- `PolicyConfig` defaults (razorpay): `max_retries: 3`, recovery band ₹1–₹1,000, `risk_threshold: 0.7`
 
 ## Platform Requirements
 
 **Development:**
-- Python 3.10+ with pip
-- Rust toolchain (rustup)
-- CMake 3.x+
-- Git
-- Node.js 18+ (for web-ui development)
-- C++ build tools (MSVC on Windows, GCC/Clang on Linux)
-- NVIDIA CUDA toolkit (optional, for CUDA backend)
-- Vulkan SDK (optional, for Vulkan/iGPU backend)
-- OpenVINO (optional, for Intel backend)
+- Python 3.10+, Rust toolchain, CMake 3.x+, Git, Node.js 18+
+- Optional GPU toolkits: CUDA, Vulkan SDK, OpenVINO
 
 **Production:**
-- Deploy target: local machine (Linux, Windows, or macOS)
-- Architecture: x86_64 (AMD64), ARM64 supported via llama.cpp
-- GPU: NVIDIA CUDA GPU (recommended), AMD Vulkan iGPU, Intel OpenVINO, or CPU-only
-- Minimum RAM: 8 GB (Tier 2), 16 GB recommended (Tier 3+)
-- Models: GGUF quantized models in `models/` directory
+- Local-first: Linux/Windows/macOS, x86_64/ARM64, CPU-only or CUDA/Vulkan/OpenVINO GPU
+- Min RAM 8 GB (tiered runtime profiles in `src/runtime_profile.rs`)
+- No cloud deployment; packaging via `scripts/build_zip.py`
 
-**Backend Support Matrix:**
-| Backend | GPU | Platform | Build Flag |
-|---------|-----|----------|------------|
-| CUDA | NVIDIA dGPU | Linux/Windows | `GGML_CUDA=ON` |
-| Vulkan | AMD iGPU | Linux/Windows | `GGML_VULKAN=ON` |
-| OpenVINO | Intel iGPU | Linux/Windows | `GGML_OPENVINO=ON` |
-| CPU | None | All | Default |
+**Rust CI (`.github/workflows/ci.yml`):**
+- `test-python`: pytest on `tests/` (Python 3.11)
+- `test-rust`: `cargo test --manifest-path agent-rs/Cargo.toml` + `rustsec/audit-check` (continue-on-error)
 
 ---
 
 *Stack analysis: 2026-09-05*
+*Update after major dependency changes*

@@ -25,17 +25,33 @@ helix-cli/
 ## Directory Purposes
 
 ### `agent-rs/`
-- **Purpose**: Rust core engine — agent loop, tool execution, HTTP server, security
-- **Contains**: 21 source files across 6 submodules; `Cargo.toml` with 40+ dependencies
+- **Purpose**: Rust core engine — agent loop, tool execution, HTTP server, security, context engine, plus the Razorpay revenue-recovery subsystem
+- **Contains**: ~75 source files across 18 top-level modules (incl. subdirectories with `mod.rs`); `Cargo.toml` with 40+ dependencies; 31 integration-test files in `tests/`
 - **Key files**:
-  - `src/main.rs` — Binary entry point (~1275 lines)
-  - `src/lib.rs` — Library root, module re-exports
+  - `src/main.rs` — Binary entry point (~2,100 lines; `helix-agent`)
+  - `src/lib.rs` — Library root, module re-exports (incl. `pub mod razorpay`)
   - `src/server.rs` — Axum HTTP server with SSE streaming (453 lines)
   - `src/tools.rs` — Tool registry and built-in tool implementations (998 lines)
-  - `src/security/policy.rs` — Policy engine with permission tiers (764 lines)
+  - `src/security/` — policy, sandbox, capabilities modules
   - `src/audit.rs` — Hash-chained audit store (280 lines)
-  - `src/agent_core/` — Core submodules: tool_runtime, routing, diagnostics, repair, web_research
-- **Build output**: `target/debug/agent-rs` (or `agent-rs.exe` on Windows)
+  - `src/agent_core/` — tool_runtime, routing, diagnostics, repair, web_research
+  - `src/context/` — Tree-sitter symbol index, SQLite cache, memory, compaction
+  - `src/razorpay/` — events, diagnosis, policy, idempotency, audit, recovery, simulator, dashboard, adapters
+- **Build output**: `target/` (gitignored)
+
+### `agent-rs/src/razorpay/`
+- **Purpose**: Buildathon revenue-recovery subsystem (library-only; no binary)
+- **Contains**: 11 source files (plus `adapters/`)
+- **Key files**:
+  - `events.rs` — domain types: `PaymentEvent`, `PaymentBatch`, `FailureCategory`, `PolicyConfig`, `PolicyDecision`
+  - `policy.rs` — deterministic `PolicyEngine` (114 lines)
+  - `diagnosis.rs` — `DiagnosisEngine`: classification + confidence + LLM-output parsing (216 lines)
+  - `idempotency.rs` — in-memory TTL `IdempotencyStore` (82 lines)
+  - `audit.rs` — SQLite hash-chained `FinancialAuditLedger` (152 lines)
+  - `recovery.rs` — bounded `RecoveryWorkflow` (197 lines)
+  - `simulator.rs` — `Simulator` + `EvaluationDataset`/`KnownOutcome` (357 lines)
+  - `adapters/razorpay.rs` — `RazorpayAdapter` + `RecoveryTool` + typed `AdapterError` (194 lines)
+  - `dashboard.rs` — text dashboard formatter (25 lines)
 
 ### `llama.cpp/`
 - **Purpose**: Local LLM inference backend — provides `llama-server` binary
@@ -126,7 +142,8 @@ helix-cli/
 **Testing:**
 - `tests/eval.py`: Agentic benchmark with judge model evaluation
 - `tests/test_*.py`: Unit tests for configuration, model discovery, onboarding
-- `agent-rs/src/**/*.rs`: Built-in Rust tests (e.g., policy engine tests in `security/policy.rs`)
+- `agent-rs/tests/*.rs`: 31 Rust integration-test files — validation suites per subsystem (`razorpay_validation.rs`, `simulator_validation.rs`, `eval_validation.rs`, `security_guardrails.rs`, `diagnostic_validation.rs`, context/eval suites, etc.)
+- `agent-rs/src/**/*.rs`: Unit tests in `#[cfg(test)]` modules (e.g., policy engine tests in `security/policy.rs`)
 
 ## Naming Conventions
 
