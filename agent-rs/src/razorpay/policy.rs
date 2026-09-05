@@ -1,6 +1,7 @@
 use crate::razorpay::events::{
-    Diagnosis, FailureCategory, PaymentEvent, PolicyConfig, PolicyDecision,
+    Diagnosis, FailureCategory, PaymentEvent,
 };
+pub use crate::razorpay::events::{PolicyConfig, PolicyDecision};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone)]

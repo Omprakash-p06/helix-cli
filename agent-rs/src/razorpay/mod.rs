@@ -1,5 +1,6 @@
 pub mod diagnosis;
 pub mod events;
+pub mod idempotency;
 pub mod policy;
 pub mod simulator;
 
@@ -8,5 +9,6 @@ pub use events::{
     CustomerType, Diagnosis, FailureCategory, PaymentBatch, PaymentEvent, PaymentMethod,
     PolicyConfig, PolicyDecision, RecommendedAction,
 };
+pub use idempotency::IdempotencyStore;
 pub use policy::PolicyEngine;
 pub use simulator::Simulator;

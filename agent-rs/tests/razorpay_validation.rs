@@ -1,11 +1,12 @@
 use agent_rs::razorpay::diagnosis::DiagnosisEngine;
 use agent_rs::razorpay::events::{CustomerType, FailureCategory, PaymentEvent, PaymentMethod};
-use agent_rs::razorpay::policy::PolicyEngine;
+use agent_rs::razorpay::idempotency::IdempotencyStore;
+use agent_rs::razorpay::policy::{PolicyConfig, PolicyDecision, PolicyEngine};
 
 fn default_payment_event() -> PaymentEvent {
     PaymentEvent {
         payment_id: "PAY1000".to_string(),
-        amount: 249900,
+        amount: 24990,
         currency: "INR".to_string(),
         method: PaymentMethod::UPI,
         status: "FAILED".to_string(),
@@ -15,6 +16,13 @@ fn default_payment_event() -> PaymentEvent {
         attempts: 1,
         timestamp: 1700000000,
         idempotency_key: "IDK000000000001".to_string(),
+    }
+}
+
+fn payment_event_with_reason(reason: FailureCategory) -> PaymentEvent {
+    PaymentEvent {
+        reason,
+        ..default_payment_event()
     }
 }
 
@@ -65,4 +73,77 @@ fn test_evidence_is_populated() {
     let diagnosis = engine.diagnose(&event);
     assert!(!diagnosis.evidence.is_empty());
     assert!(diagnosis.evidence.len() >= 2);
+}
+
+#[test]
+fn test_fraud_suspected_always_escalates() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let event = payment_event_with_reason(FailureCategory::FRAUD_SUSPECTED);
+    assert_eq!(engine.evaluate(&event), PolicyDecision::Escalate);
+}
+
+#[test]
+fn test_insufficient_funds_offers_alternate() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let event = payment_event_with_reason(FailureCategory::INSUFFICIENT_FUNDS);
+    assert_eq!(engine.evaluate(&event), PolicyDecision::OfferAlternateMethod);
+}
+
+#[test]
+fn test_transient_bank_failure_allows_retry() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let event = payment_event_with_reason(FailureCategory::TRANSIENT_BANK_FAILURE);
+    assert_eq!(engine.evaluate(&event), PolicyDecision::AllowRetry);
+}
+
+#[test]
+fn test_retry_limit_enforced() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let mut event = payment_event_with_reason(FailureCategory::TRANSIENT_BANK_FAILURE);
+    event.attempts = 3; // max_retries = 3
+    assert_eq!(engine.evaluate(&event), PolicyDecision::Escalate);
+}
+
+#[test]
+fn test_unknown_failure_escalates() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let event = payment_event_with_reason(FailureCategory::UNKNOWN_FAILURE);
+    assert_eq!(engine.evaluate(&event), PolicyDecision::Escalate);
+}
+
+#[test]
+fn test_idempotency_prevents_duplicates() {
+    let mut store = IdempotencyStore::new(3600);
+    let event = default_payment_event();
+    assert!(!store.is_duplicate(&event));
+    store.mark_processed(&event);
+    assert!(store.is_duplicate(&event));
+}
+
+#[test]
+fn test_duplicate_payment_escalates() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let event = payment_event_with_reason(FailureCategory::DUPLICATE_PAYMENT);
+    assert_eq!(engine.evaluate(&event), PolicyDecision::Escalate);
+}
+
+#[test]
+fn test_customer_abandonment_escalates() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let event = payment_event_with_reason(FailureCategory::CUSTOMER_ABANDONMENT);
+    assert_eq!(engine.evaluate(&event), PolicyDecision::Escalate);
+}
+
+#[test]
+fn test_expired_payment_escalates() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let event = payment_event_with_reason(FailureCategory::EXPIRED_PAYMENT);
+    assert_eq!(engine.evaluate(&event), PolicyDecision::Escalate);
+}
+
+#[test]
+fn test_network_timeout_allows_retry() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let event = payment_event_with_reason(FailureCategory::NETWORK_TIMEOUT);
+    assert_eq!(engine.evaluate(&event), PolicyDecision::AllowRetry);
 }
