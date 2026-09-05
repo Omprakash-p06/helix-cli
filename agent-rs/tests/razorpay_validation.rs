@@ -304,3 +304,35 @@ fn test_audit_records_all_action_types() {
     ];
     assert_eq!(actions.len(), 8);
 }
+
+#[tokio::test]
+async fn test_live_mode_kill_switch() {
+    let policy_engine = PolicyEngine::new(PolicyConfig::default());
+    let adapter = RazorpayAdapter::new("https://api.razorpay.com/v1".to_string(), policy_engine);
+    let event = default_payment_event();
+    let diagnosis = Diagnosis {
+        diagnosis: FailureCategory::TRANSIENT_BANK_FAILURE,
+        confidence: 0.95,
+        evidence: vec!["Gateway timeout".to_string()],
+        recommended_action: None,
+        timestamp: 0,
+    };
+
+    // Without HELIX_PAYMENT_LIVE_MODE set, live endpoint must be strictly blocked
+    unsafe {
+        std::env::remove_var("HELIX_PAYMENT_LIVE_MODE");
+    }
+    let result = adapter.execute_recovery(&event, &diagnosis).await;
+    assert!(matches!(result, Err(AdapterError::LiveModeDisabled(_))));
+
+    // With HELIX_PAYMENT_LIVE_MODE=true, non-mock URL passes kill switch and proceeds to auth validation
+    unsafe {
+        std::env::set_var("HELIX_PAYMENT_LIVE_MODE", "true");
+        std::env::remove_var("RAZORPAY_API_KEY");
+    }
+    let result_live = adapter.execute_recovery(&event, &diagnosis).await;
+    assert!(matches!(result_live, Err(AdapterError::Authentication(_))));
+    unsafe {
+        std::env::remove_var("HELIX_PAYMENT_LIVE_MODE");
+    }
+}

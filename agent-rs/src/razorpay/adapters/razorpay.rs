@@ -28,6 +28,7 @@ pub enum AdapterError {
     Network(String),
     Serialization(String),
     Authentication(String),
+    LiveModeDisabled(String),
 }
 
 impl std::fmt::Display for AdapterError {
@@ -40,6 +41,7 @@ impl std::fmt::Display for AdapterError {
             AdapterError::Network(e) => write!(f, "Network error: {}", e),
             AdapterError::Serialization(e) => write!(f, "Serialization error: {}", e),
             AdapterError::Authentication(e) => write!(f, "Authentication error: {}", e),
+            AdapterError::LiveModeDisabled(e) => write!(f, "Live payment execution blocked: {}", e),
         }
     }
 }
@@ -136,6 +138,17 @@ impl RazorpayAdapter {
                 amount: event.amount,
                 error: None,
             });
+        }
+
+        // Gate 4: Explicit Live Payment Kill Switch
+        // Non-mock endpoints require explicit opt-in via HELIX_PAYMENT_LIVE_MODE=true
+        let live_mode_enabled = std::env::var("HELIX_PAYMENT_LIVE_MODE")
+            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+            .unwrap_or(false);
+        if !live_mode_enabled {
+            return Err(AdapterError::LiveModeDisabled(
+                "Non-mock endpoint requires HELIX_PAYMENT_LIVE_MODE=true".to_string(),
+            ));
         }
 
         if self.api_key.is_empty() {

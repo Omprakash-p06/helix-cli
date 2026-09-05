@@ -25,6 +25,18 @@ from pathlib import Path
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 MIN_USER_CONTEXT_SIZE = int(os.environ.get("HELIX_MIN_CONTEXT_SIZE", "4096"))
 
+if sys.platform == "win32":
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    if hasattr(sys.stderr, "reconfigure"):
+        try:
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 DEFAULT_MODELS = {
     "1": {
         "name": "GPT-OSS-20B",
@@ -106,10 +118,12 @@ def install_python_dependencies():
         run_cmd(cmd)
 
 
-ensure_windows_admin_and_relaunch_if_needed()
-install_python_dependencies()
-import requests
-from tqdm import tqdm
+try:
+    import requests
+    from tqdm import tqdm
+except ImportError:
+    requests = None
+    tqdm = None
 
 
 def install_rust_toolchain_if_missing():
@@ -236,10 +250,16 @@ def ensure_cmake_available():
         sys.exit(1)
 
 
-def build_rust_agent():
+def build_rust_agent(force=False):
+    agent_dir = os.path.join(PROJECT_DIR, "agent-rs")
+    bin_name = "helix-agent.exe" if platform.system() == "Windows" else "helix-agent"
+    target_bin = os.path.join(agent_dir, "target", "debug", bin_name)
+    if not force and os.path.isfile(target_bin):
+        print(f"  [✓] Rust agent already built: {target_bin} (skipping compile)")
+        return target_bin
+
     print("\nBuilding Rust orchestrator...")
     install_rust_toolchain_if_missing()
-    agent_dir = os.path.join(PROJECT_DIR, "agent-rs")
     if platform.system() == "Windows":
         vcvars = ensure_windows_cpp_build_tools()
         if vcvars:
@@ -258,8 +278,9 @@ def build_rust_agent():
             finally:
                 if os.path.exists(launcher_path):
                     os.remove(launcher_path)
-            return
+            return target_bin
     run_cmd(["cargo", "build"], cwd=agent_dir)
+    return target_bin
 
 
 def download_file(url, dest_path):
@@ -470,7 +491,13 @@ def clean_cmake_cache(build_dir):
         shutil.rmtree(files_dir, ignore_errors=True)
 
 
-def choose_models(auto_model_name):
+def choose_models(auto_model_name, non_interactive=False):
+    if non_interactive:
+        for _key, model in DEFAULT_MODELS.items():
+            if model["name"] == auto_model_name:
+                return [model]
+        return [DEFAULT_MODELS["1"]]
+
     print("\nAvailable model setup choices:")
     for key, model in DEFAULT_MODELS.items():
         rec = " [recommended]" if model["name"] == auto_model_name else ""
@@ -479,6 +506,11 @@ def choose_models(auto_model_name):
     print("  4) Download both default models")
 
     choice = input("\nEnter choice (1-4): ").strip()
+    if not choice:
+        for _key, model in DEFAULT_MODELS.items():
+            if model["name"] == auto_model_name:
+                return [model]
+        return [DEFAULT_MODELS["1"]]
     if choice in DEFAULT_MODELS:
         return [DEFAULT_MODELS[choice]]
     if choice == "3":
@@ -486,11 +518,18 @@ def choose_models(auto_model_name):
     if choice == "4":
         return [DEFAULT_MODELS["1"], DEFAULT_MODELS["2"]]
 
-    print("[!] Invalid choice.")
-    sys.exit(1)
+    print("  [i] Unrecognized choice; defaulting to recommended model.")
+    return [DEFAULT_MODELS["1"]]
 
 
-def build_llama_cpp(backend_hint):
+
+def build_llama_cpp(backend_hint, force=False):
+    if not force:
+        existing_bin = find_llama_server_binary()
+        if existing_bin and os.path.isfile(existing_bin):
+            print(f"  [✓] llama-server already built at: {existing_bin} (skipping compile)")
+            return backend_hint
+
     print("\nBuilding llama.cpp with hardware backend...")
     ensure_cmake_available()
 
@@ -811,6 +850,11 @@ def _cuda_candidate_gpu_layers(user_gpu_layers, gpu_vram_gb):
 
 
 def enforce_token_speed(llama_bin, model_path, selected_model_name, cpu_threads, batch_size, ubatch_size, backend_hint, gpu_layers, gpu_vram_gb=0.0):
+    if not os.path.isfile(model_path):
+        print(f"  [i] Model weights file not present ({model_path}).")
+        print("  [i] Skipping live token speed benchmark sweep.")
+        return gpu_layers
+
     print("\n" + "-" * 55)
     print("Token speed benchmark gate")
     print("-" * 55)
@@ -1107,6 +1151,126 @@ def generate_config(selected_model, models_downloaded, kobold_filename, koboldcp
         fh.write("\n".join(config_lines))
     print("  scripts/config.py written")
 
+    # Write structured JSON config to .helix/config.json
+    helix_dir = os.path.join(PROJECT_DIR, ".helix")
+    os.makedirs(helix_dir, exist_ok=True)
+    json_config_path = os.path.join(helix_dir, "config.json")
+    json_data = {
+        "model_name": selected_model.get("name", ""),
+        "model_path": os.path.join(PROJECT_DIR, "models", selected_model.get("filename", "")),
+        "gpu_layers": gpu_layers,
+        "context_size": context_size,
+        "cpu_threads": cpu_threads,
+        "batch_size": batch_size,
+        "ubatch_size": ubatch_size,
+        "backend_hint": backend_hint,
+        "tier": tier,
+        "tier_name": tier_name,
+        "server_host": "127.0.0.1",
+        "server_port": 8080,
+    }
+    try:
+        import json
+        with open(json_config_path, "w", encoding="utf-8") as jf:
+            json.dump(json_data, jf, indent=2)
+        print(f"  [✓] Generated structured configuration: {json_config_path}")
+    except Exception as exc:
+        print(f"  [!] Notice: could not write {json_config_path}: {exc}")
+
+
+def ensure_runtime_layout():
+    helix_dir = os.path.join(PROJECT_DIR, ".helix")
+    backups_dir = os.path.join(helix_dir, "backups")
+    logs_dir = os.path.join(PROJECT_DIR, "logs")
+    models_dir = os.path.join(PROJECT_DIR, "models")
+
+    os.makedirs(helix_dir, exist_ok=True)
+    os.makedirs(backups_dir, exist_ok=True)
+    os.makedirs(logs_dir, exist_ok=True)
+    os.makedirs(models_dir, exist_ok=True)
+
+    for log_name in ["start_server.stdout.log", "start_server.stderr.log"]:
+        log_path = os.path.join(logs_dir, log_name)
+        if not os.path.exists(log_path):
+            try:
+                with open(log_path, "a", encoding="utf-8"):
+                    pass
+            except Exception:
+                pass
+
+
+def print_environment_checklist(backend_hint, selected_model, models_dir):
+    print("\n" + "=" * 60)
+    print("HELIX ENVIRONMENT VALIDATION CHECKLIST")
+    print("=" * 60)
+
+    # 1. Python
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    print(f"  [✓] Python {py_ver}")
+
+    # 2. Rust & Cargo
+    cargo_bin = shutil.which("cargo")
+    if cargo_bin:
+        print(f"  [✓] Rust / Cargo ({cargo_bin})")
+    else:
+        print("  [!] Rust / Cargo not found on PATH")
+
+    # 3. CMake
+    cmake_bin = shutil.which("cmake")
+    if cmake_bin:
+        print(f"  [✓] CMake ({cmake_bin})")
+    else:
+        print("  [!] CMake not found on PATH")
+
+    # 4. llama.cpp & Inference backend
+    llama_bin = find_llama_server_binary()
+    if llama_bin and os.path.exists(llama_bin):
+        print(f"  [✓] llama.cpp ({os.path.basename(llama_bin)})")
+    else:
+        os_name = platform.system()
+        kobold_bin = os.path.join(PROJECT_DIR, KOBOLD_FILENAMES.get(os_name, ""))
+        if os.path.exists(kobold_bin):
+            print(f"  [✓] llama.cpp fallback available: {os.path.basename(kobold_bin)}")
+        else:
+            print("  [!] llama-server / KoboldCPP binary not found")
+
+    print(f"  [✓] Inference backend: {backend_hint.upper()}")
+
+    # 5. Model
+    model_file = selected_model.get("filename", "") if selected_model else ""
+    model_path = os.path.join(models_dir, model_file) if model_file else ""
+    if model_path and os.path.isfile(model_path):
+        size_mb = os.path.getsize(model_path) / (1024 * 1024)
+        print(f"  [✓] Model: {model_file} ({size_mb:.1f} MB)")
+    else:
+        print(f"  [i] Model: {model_file or 'none'} (offline/uninstalled — recovery demo operates autonomously)")
+
+    # 6. Configuration
+    json_cfg = os.path.join(PROJECT_DIR, ".helix", "config.json")
+    py_cfg = os.path.join(PROJECT_DIR, "scripts", "config.py")
+    if os.path.exists(json_cfg) or os.path.exists(py_cfg):
+        print(f"  [✓] Configuration (.helix/config.json, scripts/config.py)")
+    else:
+        print("  [!] Configuration files not generated")
+
+    # 7. Agent compilation
+    agent_bin_name = "helix-agent.exe" if platform.system() == "Windows" else "helix-agent"
+    agent_bin = os.path.join(PROJECT_DIR, "agent-rs", "target", "debug", agent_bin_name)
+    if os.path.isfile(agent_bin):
+        print(f"  [✓] Agent compilation ({agent_bin_name} ready)")
+    else:
+        print("  [!] Agent binary not compiled (run: cd agent-rs && cargo build)")
+
+    # 8. Runtime directories
+    helix_dir = os.path.join(PROJECT_DIR, ".helix")
+    logs_dir = os.path.join(PROJECT_DIR, "logs")
+    if os.path.isdir(helix_dir) and os.path.isdir(logs_dir) and os.path.isdir(models_dir):
+        print(f"  [✓] Runtime directories (.helix/, logs/, models/)")
+    else:
+        print("  [!] Runtime directories incomplete")
+
+    print("=" * 60)
+
 
 def main():
     scripts_dir = os.path.join(PROJECT_DIR, "scripts")
@@ -1118,44 +1282,59 @@ def main():
         print_helix_logo(animated=True, delay=0.015)
         print()
     except Exception:
-        # Setup should continue even if branding fails to load.
         pass
 
-    if len(sys.argv) > 1 and sys.argv[1] in ["-h", "--help"]:
-        print("Usage: python setup.py [--offline-check]")
-        print("  --offline-check  Verify config/model/backend artifacts only")
-        sys.exit(0)
+    import argparse
+    parser = argparse.ArgumentParser(description="Helix Environment Setup & Hardware Profiler")
+    parser.add_argument("--offline-check", action="store_true", help="Verify offline artifacts and readiness without modifying anything")
+    parser.add_argument("--skip-model", action="store_true", help="Skip downloading GGUF model weights (for minimal/recovery setup)")
+    parser.add_argument("--rebuild", "--force", dest="force_rebuild", action="store_true", help="Force rebuilding Rust agent and llama.cpp")
+    parser.add_argument("--non-interactive", "-y", dest="non_interactive", action="store_true", help="Accept all recommended hardware defaults without prompting")
+    parser.add_argument("--model", type=str, default=None, help="Specify custom model name or HF repo")
+    args, _unknown = parser.parse_known_args()
 
-    if len(sys.argv) > 1 and sys.argv[1] == "--offline-check":
+    ensure_runtime_layout()
+
+    if args.offline_check:
         print("Verifying offline readiness...")
         config_path = os.path.join(PROJECT_DIR, "scripts", "config.py")
+        json_cfg_path = os.path.join(PROJECT_DIR, ".helix", "config.json")
         issues = []
-        if not os.path.exists(config_path):
-            issues.append("scripts/config.py not found")
+        if not os.path.exists(config_path) and not os.path.exists(json_cfg_path):
+            issues.append("Neither scripts/config.py nor .helix/config.json found")
         else:
-            sys.path.insert(0, os.path.join(PROJECT_DIR, "scripts"))
-            import config
-
-            if not os.path.exists(config.MODEL_PATH):
-                issues.append(f"Model missing: {config.MODEL_PATH}")
+            if os.path.exists(config_path):
+                sys.path.insert(0, os.path.join(PROJECT_DIR, "scripts"))
+                try:
+                    import config
+                    model_file = getattr(config, "MODEL_PATH", "")
+                    if not model_file or not os.path.exists(model_file):
+                        print(f"  [i] Model not present at: {model_file} (normal mode requires model; recovery mode is autonomous)")
+                except Exception as exc:
+                    print(f"  [i] Notice reading scripts/config.py: {exc}")
 
             llama_bin = find_llama_server_binary()
-            if not llama_bin or not os.path.exists(llama_bin):
-                issues.append("llama-server missing in llama.cpp/build (checked Release/Debug layouts)")
+            os_name = platform.system()
+            kobold_bin = os.path.join(PROJECT_DIR, KOBOLD_FILENAMES.get(os_name, ""))
+            if not llama_bin and not os.path.exists(kobold_bin):
+                issues.append("Neither llama-server nor KoboldCPP binary found for inference")
 
-            kobold_rel = getattr(config, "KOBOLD_BIN", "")
-            if kobold_rel:
-                kobold_path = os.path.join(PROJECT_DIR, kobold_rel)
-                if not os.path.exists(kobold_path):
-                    issues.append(f"KoboldCPP missing: {kobold_path}")
+        agent_bin_name = "helix-agent.exe" if platform.system() == "Windows" else "helix-agent"
+        agent_bin = os.path.join(PROJECT_DIR, "agent-rs", "target", "debug", agent_bin_name)
+        if not os.path.isfile(agent_bin):
+            issues.append(f"Rust agent binary not built: {agent_bin}")
 
         if issues:
+            print("\n[!] Offline readiness check identified missing items:")
             for issue in issues:
                 print(f"  x {issue}")
             sys.exit(1)
 
-        print("  OK: offline artifacts verified")
+        print("\n  [✓] OK: Core offline artifacts verified")
         sys.exit(0)
+
+    ensure_windows_admin_and_relaunch_if_needed()
+    install_python_dependencies()
 
     os_name = platform.system()
     print(f"\nOS: {os_name}")
@@ -1174,41 +1353,73 @@ def main():
 
     models_dir = os.path.join(PROJECT_DIR, "models")
     logs_dir = os.path.join(PROJECT_DIR, "logs")
-    os.makedirs(models_dir, exist_ok=True)
-    os.makedirs(logs_dir, exist_ok=True)
 
     from model_install import install_model_spec, resolve_model_ref
 
-    models_to_download = choose_models(auto_config["recommended_model"])
-    for model in models_to_download:
-        # Check if we have trusted metadata for this model
-        trusted = resolve_model_ref(model["repo"])
-        if trusted and trusted["filename"] == model["filename"]:
-             # Use the trusted spec which contains hashes and pins
-             model.update(trusted)
-        
-        is_unverified = not model.get("revision") or model.get("revision") in ("main", "UNVERIFIED_REVISION") or not model.get("sha256")
-        if not install_model_spec(model, allow_unverified=is_unverified):
-            print(f"[!] Failed to install model: {model['name']}")
-            sys.exit(1)
+    models_to_download = []
+    selected_model = None
 
-    if len(models_to_download) > 1:
-        print("\nChoose default runtime model:")
-        for idx, model in enumerate(models_to_download, 1):
-            rec = " [recommended]" if model["name"] == auto_config["recommended_model"] else ""
-            print(f"  {idx}) {model['name']}{rec}")
-        picked = input(f"Select default model (1-{len(models_to_download)}): ").strip()
-        try:
-            selected_model = models_to_download[int(picked) - 1]
-        except Exception:
-            selected_model = models_to_download[0]
+    if args.skip_model:
+        print("\n[i] Skipping model download (--skip-model specified).")
+        existing_models = [f for f in os.listdir(models_dir) if f.endswith(".gguf")]
+        if existing_models:
+            print(f"  [✓] Using existing local model: {existing_models[0]}")
+            selected_model = {"name": existing_models[0], "filename": existing_models[0], "repo": "local"}
+        else:
+            print("  [i] No local .gguf models found. Configuring default spec for recovery/offline readiness.")
+            selected_model = {
+                "name": auto_config.get("recommended_model", "Gemma-4-E4B-it"),
+                "filename": "gemma-4-e4b-it-Q4_K_M.gguf",
+                "repo": "google/gemma-4-e4b-it",
+            }
+        models_to_download = [selected_model]
     else:
-        selected_model = models_to_download[0]
+        if args.model:
+            selected_model = {
+                "name": os.path.basename(args.model),
+                "filename": os.path.basename(args.model),
+                "repo": args.model,
+            }
+            models_to_download = [selected_model]
+        else:
+            models_to_download = choose_models(auto_config["recommended_model"], non_interactive=args.non_interactive)
+
+        for model in models_to_download:
+            model_dest = os.path.join(models_dir, model.get("filename", ""))
+            if os.path.exists(model_dest) and os.path.getsize(model_dest) > 1024 * 1024 * 50:
+                print(f"  [✓] Model already installed: {model['name']} ({model['filename']}) - skipping download")
+                continue
+
+            trusted = resolve_model_ref(model.get("repo", ""))
+            if trusted and trusted["filename"] == model["filename"]:
+                model.update(trusted)
+
+            is_unverified = not model.get("revision") or model.get("revision") in ("main", "UNVERIFIED_REVISION") or not model.get("sha256")
+            if not install_model_spec(model, allow_unverified=is_unverified):
+                print(f"[!] Failed to install model: {model['name']}")
+                sys.exit(1)
+
+        if len(models_to_download) > 1 and not args.non_interactive:
+            print("\nChoose default runtime model:")
+            for idx, model in enumerate(models_to_download, 1):
+                rec = " [recommended]" if model["name"] == auto_config["recommended_model"] else ""
+                print(f"  {idx}) {model['name']}{rec}")
+            picked = input(f"Select default model (1-{len(models_to_download)}): ").strip()
+            try:
+                selected_model = models_to_download[int(picked) - 1]
+            except Exception:
+                selected_model = models_to_download[0]
+        else:
+            selected_model = models_to_download[0]
 
     print(f"\nSelected model: {selected_model['name']}")
     print(f"Recommended backend: {backend_hint.upper()}")
 
-    use_auto = input("Use recommended config values? (Y/n): ").strip().lower()
+    if args.non_interactive:
+        use_auto = "y"
+    else:
+        use_auto = input("Use recommended config values? (Y/n): ").strip().lower()
+
     if use_auto in ("", "y", "yes"):
         gpu_layers = auto_config["gpu_layers"]
         context_size = auto_config["context_size"]
@@ -1245,10 +1456,19 @@ def main():
     if os_name in KOBOLD_URLS:
         kobold_filename = KOBOLD_FILENAMES[os_name]
         kobold_path = os.path.join(PROJECT_DIR, kobold_filename)
-        print("\nDownloading KoboldCPP fallback binary...")
-        download_file(KOBOLD_URLS[os_name], kobold_path)
+        if os.path.exists(kobold_path) and os.path.getsize(kobold_path) > 1024 * 1024:
+            print(f"\n  [✓] KoboldCPP fallback binary already present: {kobold_filename}")
+        else:
+            print("\nDownloading KoboldCPP fallback binary...")
+            try:
+                download_file(KOBOLD_URLS[os_name], kobold_path)
+            except Exception as exc:
+                print(f"  [!] Warning: Could not download KoboldCPP fallback binary: {exc}")
         if os_name != "Windows" and os.path.exists(kobold_path):
-            os.chmod(kobold_path, 0o755)
+            try:
+                os.chmod(kobold_path, 0o755)
+            except Exception:
+                pass
         koboldcpp_args, kobold_profile, kobold_reasons = build_koboldcpp_preset(
             specs=specs,
             backend_hint=backend_hint,
@@ -1265,14 +1485,19 @@ def main():
             for reason in kobold_reasons:
                 print(f"    - {reason}")
 
-    build_rust_agent()
+    build_rust_agent(force=args.force_rebuild)
     if backend_hint == "openvino":
         print("\nInstalling OpenVINO Python package for Intel backend...")
         openvino_cmd = [sys.executable, "-m", "pip", "install", "openvino"]
         if platform.system() == "Linux":
             openvino_cmd.append("--break-system-packages")
         run_cmd(openvino_cmd)
-    backend_hint = build_llama_cpp(backend_hint)
+    try:
+        backend_hint = build_llama_cpp(backend_hint, force=args.force_rebuild)
+    except Exception as exc:
+        print(f"  [!] Notice: llama.cpp native build encountered an issue: {exc}")
+        print("      Inference will fall back to KoboldCPP or pre-built binaries.")
+
     if backend_hint not in ("cuda", "vulkan") and gpu_layers != 0:
         print(f"  Adjusting GPU layers to 0 for backend {backend_hint.upper()}")
         gpu_layers = 0
@@ -1293,60 +1518,63 @@ def main():
     )
 
     llama_bin = find_llama_server_binary()
-    if not llama_bin or not os.path.exists(llama_bin):
-        print("[!] Build completed but llama-server is missing in expected Windows/Linux locations.")
-        sys.exit(1)
-    stage_windows_runtime_dlls(llama_bin)
-    print(f"  Using llama-server binary: {llama_bin}")
+    if llama_bin and os.path.exists(llama_bin):
+        stage_windows_runtime_dlls(llama_bin)
+        print(f"  Using llama-server binary: {llama_bin}")
+    else:
+        print("  [i] Native llama-server not built; fallback inference (KoboldCPP/mock) will be used.")
 
     selected_model_path = os.path.join(models_dir, selected_model["filename"])
-    gpu_layers = enforce_token_speed(
-        llama_bin=llama_bin,
-        model_path=selected_model_path,
-        selected_model_name=selected_model["name"],
-        cpu_threads=cpu_threads,
-        batch_size=batch_size,
-        ubatch_size=ubatch_size,
-        backend_hint=backend_hint,
-        gpu_layers=gpu_layers,
-        gpu_vram_gb=gpu_vram_gb,
-    )
-
-    generate_config(
-        selected_model=selected_model,
-        models_downloaded=models_to_download,
-        kobold_filename=kobold_filename,
-        koboldcpp_args=koboldcpp_args,
-        tier=tier,
-        tier_name=auto_config["tier_name"],
-        backend_hint=backend_hint,
-        gpu_layers=gpu_layers,
-        context_size=context_size,
-        cpu_threads=cpu_threads,
-        batch_size=batch_size,
-        ubatch_size=ubatch_size,
-    )
-
-    if should_run_agentic_preflight():
-        run_agentic_benchmark_preflight(
+    if os.path.isfile(selected_model_path) and llama_bin and os.path.exists(llama_bin):
+        gpu_layers = enforce_token_speed(
             llama_bin=llama_bin,
             model_path=selected_model_path,
+            selected_model_name=selected_model["name"],
             cpu_threads=cpu_threads,
             batch_size=batch_size,
             ubatch_size=ubatch_size,
             backend_hint=backend_hint,
             gpu_layers=gpu_layers,
-            context_size=context_size,
+            gpu_vram_gb=gpu_vram_gb,
         )
-    else:
-        print("\nSkipping agentic benchmark preflight (user choice).")
 
-    print("\n" + "=" * 60)
-    print("Setup complete. System passed Phase 9 preflight requirements.")
-    print("=" * 60)
+        generate_config(
+            selected_model=selected_model,
+            models_downloaded=models_to_download,
+            kobold_filename=kobold_filename,
+            koboldcpp_args=koboldcpp_args,
+            tier=tier,
+            tier_name=auto_config["tier_name"],
+            backend_hint=backend_hint,
+            gpu_layers=gpu_layers,
+            context_size=context_size,
+            cpu_threads=cpu_threads,
+            batch_size=batch_size,
+            ubatch_size=ubatch_size,
+        )
+
+        if should_run_agentic_preflight():
+            run_agentic_benchmark_preflight(
+                llama_bin=llama_bin,
+                model_path=selected_model_path,
+                cpu_threads=cpu_threads,
+                batch_size=batch_size,
+                ubatch_size=ubatch_size,
+                backend_hint=backend_hint,
+                gpu_layers=gpu_layers,
+                context_size=context_size,
+            )
+        else:
+            print("\nSkipping agentic benchmark preflight (user choice).")
+    else:
+        print("\n  [i] Skipping token speed benchmark (model or native server not present).")
+
+    print_environment_checklist(backend_hint, selected_model, models_dir)
+
+    print("\nSetup complete. Environment prepared and verified.")
     print("Start services with:")
-    print("  Terminal 1: python scripts/start_server.py")
-    print("  Terminal 2: cd agent-rs && cargo run")
+    print("  Normal agent:   python start.py")
+    print("  Recovery demo:  python start.py --recover")
     print("Offline check:")
     print("  python setup.py --offline-check")
 

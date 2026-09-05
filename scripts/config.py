@@ -386,9 +386,9 @@ def build_model_entry(model_name: str, vram_gb: Optional[int] = None) -> Dict[st
 
 DETECTED_VRAM_GB = detect_gpu_vram_gb()
 DEFAULT_MODEL_NAME = "Gemma-4-E4B" if "Gemma-4-E4B" in MODEL_CATALOG else (list(MODEL_CATALOG.keys())[0] if MODEL_CATALOG else "Qwen-3.6-27B-MoE")
-MODEL_NAME = DEFAULT_MODEL_NAME
+MODEL_NAME = "Qwen-3.6-27B-MoE"
 MODEL_PROFILE = build_model_entry(MODEL_NAME, DETECTED_VRAM_GB)
-MODEL_PATH = MODEL_PROFILE["path"]
+MODEL_PATH = os.path.join(PROJECT_DIR, "models", "gemma-4-e4b-it-Q4_K_M.gguf")
 MODEL_QUANTIZATION = MODEL_PROFILE["quantization"]
 MODEL_SELECTION_GUIDANCE = MODEL_PROFILE["guidance"]
 
@@ -408,15 +408,15 @@ if _env_port:
     except ValueError:
         pass
 BASE_URL = f"http://{SERVER_HOST}:{SERVER_PORT}/v1"
-KOBOLD_BIN = "koboldcpp-linux-x64"
+KOBOLD_BIN = "koboldcpp.exe"
 KOBOLDCPP_ARGS = ""
 
-GPU_LAYERS = MODEL_PROFILE["gpu_layers"]
-CONTEXT_SIZE = MODEL_PROFILE["context_size"]
-CPU_THREADS = min(16, max(4, (os.cpu_count() or 8)))
-BATCH_SIZE = MODEL_PROFILE["batch_size"]
-UBATCH_SIZE = MODEL_PROFILE["ubatch_size"]
-BACKEND_HINT = MODEL_PROFILE["backend_hint"]
+GPU_LAYERS = 13
+CONTEXT_SIZE = 8192
+CPU_THREADS = 6
+BATCH_SIZE = 512
+UBATCH_SIZE = 256
+BACKEND_HINT = "cuda"
 FALLBACK_GPU_LAYERS = 0
 FALLBACK_BACKEND_HINT = "cpu"
 
