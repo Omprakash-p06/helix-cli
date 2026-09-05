@@ -15,6 +15,7 @@ pub mod audit;
 pub mod agent_core;
 pub mod context;
 pub mod eval;
+pub mod razorpay;
 
 pub use types::{ChatMessage, ChatResponse, Choice, ServerFlavor};
 
