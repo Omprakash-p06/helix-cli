@@ -182,10 +182,23 @@ fn test_adapter_is_test_mode() {
     assert!(adapter.is_test_mode());
 }
 
-#[test]
-fn test_adapter_rejects_without_policy_approval() {
-    let result = std::panic::catch_unwind(|| true);
-    assert!(result.is_ok());
+#[tokio::test]
+async fn test_adapter_rejects_without_policy_approval() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let adapter = RazorpayAdapter::new("mock://razorpay".to_string(), engine);
+    let event = payment_event_with_reason(FailureCategory::INSUFFICIENT_FUNDS);
+    let diagnosis = Diagnosis {
+        diagnosis: FailureCategory::INSUFFICIENT_FUNDS,
+        confidence: 0.90,
+        evidence: vec!["Insufficient balance".to_string()],
+        recommended_action: Some(RecommendedAction::AlternateMethod),
+        timestamp: 0,
+    };
+    let result = adapter.execute_recovery(&event, &diagnosis).await;
+    assert!(matches!(
+        result,
+        Err(AdapterError::PolicyRejected(PolicyDecision::OfferAlternateMethod))
+    ));
 }
 
 #[test]
