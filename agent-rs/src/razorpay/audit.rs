@@ -53,6 +53,8 @@ impl FinancialAuditLedger {
     }
 
     pub fn append(&self, record: &AuditRecord) -> Result<()> {
+        let action_json = serde_json::to_string(&record.action)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO financial_audit (record_id, payment_id, action, previous_hash, current_hash, timestamp, metadata)
@@ -60,7 +62,7 @@ impl FinancialAuditLedger {
             rusqlite::params![
                 record.record_id,
                 record.payment_id,
-                serde_json::to_string(&record.action).unwrap(),
+                action_json,
                 record.previous_hash,
                 record.current_hash,
                 record.timestamp.to_rfc3339(),
