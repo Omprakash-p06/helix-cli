@@ -112,11 +112,10 @@ impl Simulator {
         let weights = [30, 20, 15, 5, 5, 10, 10, 5];
 
         for i in 0..count {
-            let category = if i < categories.len() && i < count {
-                categories[i]
-            } else {
-                *self.rng.choose_weighted(categories, &weights).unwrap_or(&FailureCategory::TRANSIENT_BANK_FAILURE)
-            };
+            let category = *self
+                .rng
+                .choose_weighted(categories, &weights)
+                .unwrap_or(&FailureCategory::TRANSIENT_BANK_FAILURE);
 
             let event = self.generate_event(i, category, now);
             events.push(event);
