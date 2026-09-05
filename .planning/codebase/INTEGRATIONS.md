@@ -1,94 +1,146 @@
 # External Integrations
 
-**Analysis Date:** 2026-08-19
+**Analysis Date:** 2026-09-05
 
 ## APIs & External Services
 
-**Model Distribution (Hugging Face Hub):**
-- Used for GGUF model downloads and repo discovery.
-  - Client: `huggingface_hub` Python package (`hf_hub_download`) with `requests` + `tqdm` fallback (`scripts/model_install.py:105-145`, `scripts/download_model.py`)
-  - REST endpoints hit directly: search `https://huggingface.co/api/models` and tree `https://huggingface.co/api/models/{repo}/tree/main` (`setup.py:295-321`)
-  - Auth: none (public repos). No HF token used anywhere.
-  - Trusted registry pins revision + SHA256 for integrity verification: GPT-OSS-20B (`DavidAU/OpenAi-GPT-oss-20b-abliterated-uncensored-NEO-Imatrix-gguf`), Qwen3.5-9B-Uncensored (`HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive`), Qwen-3.6-27B/35B-MoE (`Qwen/Qwen3.6-27B-Instruct-GGUF`, `Qwen/Qwen3.6-35B-Instruct-GGUF`), Gemma-4-E4B (`unsloth/gemma-4-E4B-it-GGUF`) — see `scripts/model_install.py:11-46` and `scripts/download_model.py:36-55`
+**HuggingFace Hub:**
+- **Purpose:** Model discovery, search, and download for GGUF model files
+- **SDK/Client:** `huggingface_hub` (Python), `requests` (fallback)
+- **Endpoints:** `https://huggingface.co/api/models` (search), `https://huggingface.co/api/models/{repo_id}/tree/main` (file tree), `https://huggingface.co/{repo_id}/resolve/{revision}/{filename}` (download)
+- **Auth:** No persistent auth; models downloaded publicly or via `HF_TOKEN` env var (not coded)
+- **Used in:** `scripts/setup.py` (model selection), `scripts/model_install.py` (download), `scripts/download_model.py`
 
-**Local LLM Inference Endpoint (primary integration point):**
-- The Rust agent talks exclusively to an OpenAI-compatible REST API served locally by `llama-server` (llama.cpp) or KoboldCPP.
-  - Base URL: `http://127.0.0.1:8080/v1` (from `scripts/config.py:399-410`; overridable via `HELIX_SERVER_PORT`)
-  - Endpoints used: `/v1/models`, `/v1/chat/completions` (streaming + tool calls), `/v1/completions` (token-speed benchmark), `/v1/tokenize`, plus llama.cpp `/props` for capability probing (`agent-rs/src/config.rs:168-235`)
-  - Client: raw `reqwest` (`agent-rs/src/main.rs:352`, `agent-rs/src/server.rs:254`, `agent-rs/src/context/compaction.rs:47`). The `async-openai` crate is declared in `agent-rs/Cargo.toml` but never used.
-  - Request building: `agent-rs/src/main.rs:396-402` (chat probe), `agent-rs/src/server.rs:239-251` (grammar + tools payload injection)
-  - Server flavor detection (llama.cpp vs KoboldCPP) via `/v1/models` body sniffing (`agent-rs/src/main.rs:19-39`)
+**OpenAI-Compatible LLM API:**
+- **Purpose:** Chat completions and token generation via local llama.cpp/KoboldCPP server
+- **SDK/Client:** `openai` (Python), `async-openai` (Rust), `reqwest` (Rust direct HTTP)
+- **Endpoints:** `http://127.0.0.1:8080/v1/chat/completions`, `http://127.0.0.1:8080/v1/completions`, `http://127.0.0.1:8080/v1/models`
+- **Auth:** None (localhost-only server)
+- **Used in:** `scripts/start_server.py`, `agent-rs/src/server.rs`, `agent-rs/src/stream.rs`, `agent-rs/src/eval.rs`, `tests/eval.py`
 
-**KoboldCPP GitHub Releases:**
-- Fallback inference binary downloaded at setup: `koboldcpp.exe` (Windows), `koboldcpp-linux-x64`, `koboldcpp-mac-x64` from `https://github.com/LostRuins/koboldcpp/releases/latest/download/...` (`setup.py:41-45`)
+**GitHub:**
+- **Purpose:** Repository hosting, CI pipeline, llama.cpp source clone
+- **SDK/Client:** `git clone` for llama.cpp, GitHub Actions for CI
+- **Endpoints:** `https://github.com/ggerganov/llama.git` (llama.cpp source), `https://github.com/LostRuins/koboldcpp/releases` (fallback binary)
+- **Used in:** `scripts/setup.py` (clone llama.cpp), `.github/workflows/ci.yml`
 
-**llama.cpp GitHub Repository:**
-- Source cloned from `https://github.com/ggerganov/llama.cpp.git` at setup when absent (`setup.py:497-503`); directory is gitignored.
-
-**Web Search / Research (direct HTTP, no API keys):**
-- DuckDuckGo HTML search: `https://html.duckduckgo.com/html/?q=...` (`agent-rs/src/agent_core/web_research/planner.rs:51`)
-- docs.rs and crates.io for crate documentation lookups (`agent-rs/src/agent_core/web_research/planner.rs:39-45`)
-- Fetch worker: `reqwest` GET with 30s timeout, 1MB body cap, SSRF guard (`is_ssrf_safe` in `agent-rs/src/agent_core/web_research/sanitize.rs`), 2 req/s rate limit, HTML→Markdown via `scraper` + `htmd` (`agent-rs/src/agent_core/web_research/worker.rs`)
-
-**Docker Daemon (local socket):**
-- Sandboxed interpreter execution via `bollard` (`Docker::connect_with_local_defaults()`), creates containers from `alpine:3.20` image, bind-mounts the workspace with target `/workspace`, restricted to workspace paths (`agent-rs/src/security/sandbox.rs:77-200`)
-
-**CI:**
-- GitHub Actions `.github/workflows/ci.yml` — `actions/checkout@v4`, `actions/setup-python@v5` (3.11), `dtolnay/rust-toolchain@stable`; runs `pytest tests/` and `cargo test --manifest-path agent-rs/Cargo.toml` on `ubuntu-latest`; installs `ripgrep` for Rust tests.
+**KoboldCPP Releases:**
+- **Purpose:** Fallback inference binary when llama.cpp build fails or for quick deployment
+- **Download URL:** Platform-specific releases from `https://github.com/LostRuins/koboldcpp/releases/latest/download/`
+- **Platforms:** Windows (`koboldcpp.exe`), Linux (`koboldcpp-linux-x64`), macOS (`koboldcpp-mac-x64`)
+- **Used in:** `scripts/setup.py` (download), `scripts/config.py` (config), `scripts/start_server.py` (launch)
 
 ## Data Storage
 
 **Databases:**
-- SQLite via `rusqlite` (bundled, no server) — three distinct stores:
-  - `logs/audit.db` — tamper-evident audit trail of policy decisions and tool executions, hash-chained rows (`agent-rs/src/audit.rs:32-60`; configured at `scripts/config.py:437`)
-  - `.helix/helix_context.db` — context engine: code index, memory, web-research evidence in one file (`agent-rs/src/context/mod.rs:129-157`, path set at `agent-rs/src/main.rs:646-649`); SQLite files `.helix/helix_context.db{,-shm,-wal}` present at runtime
-  - `~/.helix/sessions/` — session state files (`agent-rs/src/session.rs:123`)
-- Connection: `rusqlite::Connection::open` (file path), `open_in_memory` in tests.
+- **SQLite** (via `rusqlite` 0.39, bundled) — Agent audit trail at `logs/audit.db`
+- **SQLite** (via `helix_context.db`) — Agent context data at `.helix/helix_context.db`
+- **File-based** — Model metadata, onboarding profile (`~/.helix/onboarding_profile.json`), benchmark results (`tests/benchmark_results.md`)
+
+**Model Storage:**
+- **Local filesystem** — All models stored as `.gguf` files in `models/` directory
+- **Staging** — Downloads staged in `models/.staging/` before activation
+- **No cloud storage** — Everything is local-first
 
 **File Storage:**
-- Local filesystem only. `models/` (GGUF weights, gitignored), `logs/` (server stdout/stderr, benchmark logs, token-benchmark reports), `.helix/` (runtime DB, backups at `.helix/backups` via `agent-rs/src/agent_core/repair/snapshots.rs`, PID file), REPL history at `~/.helix_history` (`agent-rs/src/input.rs:61`).
+- **Local filesystem only** — Models, logs, config, and audit data all stored locally
+- **Logs directory:** `logs/` — stdout/stderr logs, PID files, audit DB
 
 **Caching:**
-- In-process only: LRU token-count cache (`agent-rs/src/tokens.rs:28`). No external cache/Redis.
+- **None detected** — No Redis, Memcached, or similar caching layer
+- Model files are not cached externally; downloaded once to local `models/`
 
 ## Authentication & Identity
 
 **Auth Provider:**
-- None. The system is explicitly local-first: "no cloud APIs, no data leaving your computer" (`README.md:3`). No API keys, OAuth, or cloud accounts are used anywhere. All endpoints bind to `127.0.0.1`.
-  - Implementation: OpenAI-compatible endpoint on loopback with no auth; web API uses `CorsLayer::permissive()` (`agent-rs/src/server.rs:105`).
+- **Custom/Local** — No external OAuth, SAML, or identity provider
+- All access is localhost-only; no authentication tokens required
+- User profile stored at `~/.helix/onboarding_profile.json` (preferred model, interface, exec mode)
+
+**Implementation:**
+- Onboarding profile persists user preferences (model, interface, mode)
+- `scripts/onboarding_profile.py` handles profile loading/saving
+- No password, API key, or token-based authentication in the codebase
+- Security is handled via path traversal protection (`path-security`), command blocklisting (`config.py` BLOCKLIST), and permission tiers (`shell-sanitize`, `governor` rate limiting)
 
 ## Monitoring & Observability
 
 **Error Tracking:**
-- None (no Sentry/DataDog/etc.).
+- **None** — No external error tracking service (Sentry, Datadog, etc.)
+- Error output captured to `logs/start_server.stderr.log` and `logs/{tag}_{timestamp}.stderr.log`
+- Agent audit trail in `logs/audit.db` (SQLite)
 
 **Logs:**
-- File-based: `logs/start_server.stdout.log`, `logs/start_server.stderr.log` (redirected by `start.py:261-264`); timestamped per-run logs for llama-server and token benchmarks (`setup.py:607-619`); `logs/audit.db` SQLite audit trail; watchdog state in `agent-rs/src/watchdog.rs`. Benchmarks write `tests/benchmark_results.md` (`tests/eval.py:15`).
+- **Approach:** File-based logging to `logs/` directory
+- Server logs: `logs/start_server.stdout.log`, `logs/start_server.stderr.log`
+- Benchmark logs: `logs/token_benchmark_*.stdout.log`, `logs/phase7_preflight.*.log`
+- Runtime logs: PID file at `logs/server.pid`
+- Audit database: `logs/audit.db` with SQLite backend
+
+**Metrics:**
+- Token speed benchmark: measured via `setup.py` (`_measure_token_speed_once`)
+- System scoring: 8-factor weighted scoring in `scripts/system_check.py`
+- Eval results: `tests/benchmark_results.md` and `agent-rs/eval-results.json`
 
 ## CI/CD & Deployment
 
 **Hosting:**
-- None — local desktop application; no cloud deployment target.
+- **Local machine** — No cloud hosting; runs entirely on user's hardware
+- Deployed via `python setup.py` (first-time setup) and `python start.py` (launcher)
+- Packaged via `scripts/build_zip.py` into `gpt-oss-agent-release.zip`
 
 **CI Pipeline:**
-- GitHub Actions (`.github/workflows/ci.yml`): Python tests (pytest) + Rust tests (cargo test). No publish/deploy steps.
+- **GitHub Actions** (`.github/workflows/ci.yml`)
+  - `test-python` job: Ubuntu latest, Python 3.11, runs `pytest tests/`
+  - `test-rust` job: Ubuntu latest, stable Rust toolchain, runs `cargo test --manifest-path agent-rs/Cargo.toml`
+  - Branches: `main`, `razorpay-buildathon`
+
+**Build:**
+- llama.cpp built via CMake with backend-specific flags (CUDA/Vulkan/OpenVINO/CPU)
+- Rust agent built via `cargo build` / `cargo run`
+- Web UI built via `npm run build` (Vite + TypeScript)
+
+**Deployment Target:**
+- Local Linux, Windows, or macOS machine
+- No Docker deployment (Docker checked as optional sandbox via `bollard`, but not primary deployment)
 
 ## Environment Configuration
 
 **Required env vars:**
-- None strictly required — `scripts/config.py` supplies defaults and `setup.py` generates tuned values. Optional overrides are listed in STACK.md (the `HELIX_*` family).
+- `HELIX_MODEL_NAME` — Default model name override
+- `HELIX_MODEL_PATH` — Path to GGUF model file
+- `HELIX_SERVER_PORT` — Port for LLM server (default 8080)
+- `HELIX_BACKEND_HINT` — Backend override (cuda/vulkan/openvino/cpu)
+- `HELIX_GPU_LAYERS` — GPU offload layer count
+- `HELIX_CONTEXT_SIZE` — Context window size
+- `HELIX_CPU_THREADS` — CPU thread count
+- `HELIX_EXEC_MODE` — Agent execution mode (agentic/chat)
+- `HELIX_UI_MODE` — Interface mode (terminal/tui/web)
+- `HELIX_JUDGE_URL` — URL for benchmark judge endpoint
+- `HELIX_EVAL_MAX_TASKS` — Max eval tasks
+- `HELIX_RUN_AGENTIC_PREFLIGHT` — Run agentic benchmark (y/N)
+- `HELIX_LOW_END_MODE` — Enable low-end optimizations
+- `HELIX_GPU_VRAM_GB` — Override GPU VRAM detection
+- `HELIX_PROFILE_PATH` — Override onboarding profile path
+- `HELIX_SESSION_DIR` — Override session directory
+- `HELIX_RUNTIME_PROFILE` — Apply runtime profile override
 
 **Secrets location:**
-- No secrets file exists. No `.env` files present. Model registry hashes are committed in plain Python (`scripts/model_install.py`). HF access tokens are never configured.
+- No secrets stored in the repository
+- No `.env` files present
+- Model downloads are public (HuggingFace)
+- Docker sandboxing may require Docker daemon credentials (external)
 
 ## Webhooks & Callbacks
 
 **Incoming:**
-- None external. The Rust agent exposes a loopback web API in web mode (not a webhook receiver): `POST /chat` (SSE stream), `GET /health`, `GET /v1/status`, `GET /v1/tools`, `GET /v1/context` on `http://127.0.0.1:3000` (`agent-rs/src/server.rs:99-112`). The web UI consumes it via `fetch` on `http://127.0.0.1:{port}/chat` (`web-ui/src/App.tsx:38`).
+- **None** — No webhook endpoints configured
+- The local LLM server exposes an OpenAI-compatible HTTP API on `127.0.0.1:8080` but is not a webhook receiver
 
 **Outgoing:**
-- None. All outbound HTTP is request/response: Hugging Face downloads, DuckDuckGo/docs.rs/crates.io research fetches, and the local LLM endpoint. No callbacks are registered with third parties.
+- **None** — No outgoing webhook calls to external services
+- All communication is localhost-only between Python scripts, Rust agent, and LLM server
 
 ---
 
-*Integration audit: 2026-08-19*
+*Integration audit: 2026-09-05*

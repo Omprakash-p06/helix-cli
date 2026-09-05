@@ -1,263 +1,241 @@
 # Codebase Structure
 
-**Analysis Date:** 2026-08-19
+**Analysis Date:** 2026-09-05
 
 ## Directory Layout
 
-```
+```text
 helix-cli/
-├── start.py                # One-command launcher (Python bootstrap)
-├── setup.py                # First-time setup installer (hardware detect, llama.cpp build, config gen)
-├── 03-VALIDATION.md        # Validation checklist doc
-├── README.md               # Project overview, quick start, modes
-├── .gitignore
-├── .github/
-│   └── workflows/ci.yml    # CI: pytest tests/ + cargo test agent-rs
-├── .helix/                 # Runtime SQLite context DB (gitignored)
-│   ├── helix_context.db
-│   ├── helix_context.db-shm
-│   └── helix_context.db-wal
-├── .planning/              # GSD planning state (codebase docs, phases, milestones, research)
-├── scripts/                # Python helpers (config, server launcher, model install, branding)
-├── agent-rs/               # Rust agent (orchestrator, tools, TUI, context engine)
-│   ├── Cargo.toml          # Crate manifest (edition 2024, bin helix-agent + lib agent_rs)
-│   ├── src/                # Rust source (see below)
-│   └── tests/              # 27 Rust integration test files (eval_suite_* etc.)
-├── web-ui/                 # React 19 + Vite + Tailwind web interface
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── index.html
-│   └── src/                # App.tsx (chat UI), main.tsx (entry), CSS
-├── llama.cpp/              # Vendored llama.cpp build tree (gitignored, built by setup.py)
-├── models/                 # GGUF model files (gitignored)
-├── logs/                   # Runtime logs + server.pid + audit.db (gitignored)
-├── misc/                   # Exported architecture graphs (architecture_YYYY-MM-DD.dot) (gitignored)
-├── tests/                  # Python pytest suite + eval dataset
-└── .pytest_cache/          # pytest cache (gitignored)
+├── agent-rs/                  # Rust agent core (binary + library)
+├── llama.cpp/                 # LLM inference backend (cloned during setup)
+├── web-ui/                    # React + Vite browser interface
+├── scripts/                   # Python orchestration and configuration
+├── tests/                     # Evaluation suite and unit tests
+├── .helix/                    # SQLite context DB, session data
+├── .planning/                 # GSD planning, roadmaps, research
+├── logs/                      # Runtime logs (server, audit, benchmarks)
+├── models/                    # Downloaded GGUF model files
+├── misc/                      # Architecture diagrams, build artifacts
+├── setup.py                   # Phase 9 unified installer
+├── start.py                   # Primary runtime bootstrap
+├── README.md                  # Project documentation
+└── .gitignore                 # Git exclusions
 ```
 
 ## Directory Purposes
 
-**Root (`/`):**
-- Purpose: Python bootstrap + top-level docs + cross-language glue
-- Contains: `start.py`, `setup.py`, `README.md`, `03-VALIDATION.md`
-- Key files: `start.py` (full-stack launcher), `setup.py` (installer)
+### `agent-rs/`
+- **Purpose**: Rust core engine — agent loop, tool execution, HTTP server, security
+- **Contains**: 21 source files across 6 submodules; `Cargo.toml` with 40+ dependencies
+- **Key files**:
+  - `src/main.rs` — Binary entry point (~1275 lines)
+  - `src/lib.rs` — Library root, module re-exports
+  - `src/server.rs` — Axum HTTP server with SSE streaming (453 lines)
+  - `src/tools.rs` — Tool registry and built-in tool implementations (998 lines)
+  - `src/security/policy.rs` — Policy engine with permission tiers (764 lines)
+  - `src/audit.rs` — Hash-chained audit store (280 lines)
+  - `src/agent_core/` — Core submodules: tool_runtime, routing, diagnostics, repair, web_research
+- **Build output**: `target/debug/agent-rs` (or `agent-rs.exe` on Windows)
 
-**`scripts/`:**
-- Purpose: Python runtime helpers imported by `start.py`/`setup.py` and executed by the Rust agent via config bridge
-- Contains: Configuration, server launcher, model management, onboarding, branding
-- Key files:
-  - `scripts/config.py` — single source of truth for runtime constants (ports, GPU layers, model catalog, prompts, blocklist). Also the target of the Rust `AppConfig` bridge
-  - `scripts/start_server.py` — launches `llama-server` (primary) or KoboldCPP (fallback)
-  - `scripts/download_model.py`, `scripts/model_install.py` — GGUF acquisition
-  - `scripts/system_check.py` — preflight hardware/software checks
-  - `scripts/onboarding_profile.py` — persisted user preference profile
-  - `scripts/helix_branding.py` — ASCII logo
-  - `scripts/helix.py` — small CLI entry (`python scripts/helix.py`)
-  - `scripts/build_zip.py` — packaging
-  - `scripts/start_server.sh`, `scripts/start_agent.sh` — shell launchers
+### `llama.cpp/`
+- **Purpose**: Local LLM inference backend — provides `llama-server` binary
+- **Contains**: Clone of https://github.com/ggerganov/llama.cpp; built via CMake
+- **Key files**: `CMakeLists.txt` (build config), `build/bin/llama-server` (output binary)
+- **Generated**: Yes — cloned by `setup.py` if not present; built via CMake
+- **Committed**: No — `.gitignore` excludes this
 
-**`agent-rs/`:**
-- Purpose: The Rust agent — all orchestration, tools, security, context, UIs
-- Contains: `src/` (library + binary), `tests/` (integration tests), `Cargo.toml`, `eval-results.json` (gitignored)
-- Key files: `Cargo.toml` (bin `helix-agent` + lib `agent_rs`), `src/main.rs`
+### `web-ui/`
+- **Purpose**: Browser-based chat interface with real-time SSE streaming
+- **Contains**: React 19 + TypeScript + Vite + Tailwind CSS + lucide-react
+- **Key files**:
+  - `src/App.tsx` — Main chat UI component (211 lines)
+  - `src/main.tsx` — React entry point (10 lines)
+  - `vite.config.ts` — Vite configuration
+  - `package.json` — 36 dependencies including React, Vite, Tailwind
+- **Build output**: `dist/` (via `npm run build`)
 
-**`agent-rs/src/` (core flat modules):**
-- Purpose: Top-level orchestration modules
-- Contains:
-  - `main.rs` — binary entry; config bridge usage, mode dispatch, LLM loops (terminal + TUI), tool dispatch, slash commands (2123 lines)
-  - `lib.rs` — library root; re-exports all modules + shared helpers `critic_message`, `expose_think_blocks`
-  - `config.rs` — `AppConfig`, `BackendCapabilities`, Python bridge
-  - `tools.rs` — `Tool` trait, `ToolRegistry`, 13 built-in tools
-  - `types.rs` — `ChatMessage`, `ChatResponse`, `Choice`, `ServerFlavor`, `PermissionRequester`, `Provenance`
-  - `server.rs` — axum web API (`/chat` SSE, `/health`, `/v1/*`)
-  - `tui.rs` — ratatui renderer + `TuiAction`/`TuiEvent` + `run_tui` (2075 lines)
-  - `input.rs` — rustyline REPL editor
-  - `stream.rs` — SSE parser
-  - `tokens.rs` — `TokenCounter`
-  - `audit.rs` — hash-chained SQLite `AuditStore`
-  - `watchdog.rs` — server restart policy + PID ownership
-  - `runtime_profile.rs` — CPU-first runtime profiles
-  - `session.rs` — conversation save/load (JSON)
-  - `utils.rs` — output cleanup helpers
-  - `eval.rs` — `EvalResult` type for eval scenarios
+### `scripts/`
+- **Purpose**: Python orchestration layer — configuration, system checks, model management
+- **Contains**: 12 Python modules
+- **Key files**:
+  - `config.py` — Runtime config: model catalog, server params, security blocklists (439 lines)
+  - `start_server.py` — LLM server launcher (304 lines)
+  - `system_check.py` — 8-factor hardware scoring (853 lines)
+  - `onboarding_profile.py` — User preference persistence (87 lines)
+  - `download_model.py` — Hugging Face model downloader (282 lines)
+  - `helix.py` — CLI subcommand interface (45 lines)
+  - `build_zip.py` — Release packaging (101 lines)
+  - `helix_branding.py` — ASCII logo renderer
 
-**`agent-rs/src/agent_core/`:**
-- Purpose: Sub-agent subsystems (the "brain" modules)
-- Contains:
-  - `mod.rs` — declares submodules
-  - `tool_runtime.rs` — `ToolRuntime` (async execution envelope), `ToolResult`, `ToolRequest`, `ToolLifecycle`
-  - `guardian.rs` — multi-agent voting (`Guardian`, `GuardianVote`, quorum)
-  - `routing/` — `classifier.rs` (regex `RoutingClassifier`), `mod.rs` (capability structs + `RoutingDecision`)
-  - `diagnostics/` — `system.rs` (OS stats), `logs.rs` (log collection incl. EVTX), `reasoning.rs` (hypothesis-based `DiagnosticEngine`)
-  - `repair/` — `workflow.rs` (`SafetyLoop`), `snapshots.rs` (`SnapshotManager`), `tools.rs` (repair tools), `scoring.rs`
-  - `web_research/` — `classifier.rs`, `planner.rs`, `worker.rs`, `store.rs` (SQLite evidence), `sanitize.rs` (SSRF guard), `synthesizer.rs`, `mod.rs` (`WebResearchPipeline`)
+### `tests/`
+- **Purpose**: Agentic benchmark evaluation and unit tests
+- **Contains**: 10 test files + benchmark dataset
+- **Key files**:
+  - `eval.py` — Trajectory-based benchmark with judge model (193 lines)
+  - `dataset.json` — Benchmark task dataset
+  - `test_*.py` — Unit tests for config, model discovery, onboarding, server runtime
+  - `benchmark_results.md` — Generated benchmark report
 
-**`agent-rs/src/context/`:**
-- Purpose: Context engineering layer (indexer → SQLite, retrieval, durable memory, skeleton, budget)
-- Contains:
-  - `mod.rs` — `ContextEngine` facade, `ContextQuery`, `ContextResult`, `MatchReason`, `ContextBudgetTier`
-  - `indexer.rs` — tree-sitter symbol extraction into SQLite `symbol_cache`
-  - `retrieval.rs` — `RetrievalEngine` with exact/substring/doc/graph matching
-  - `memory.rs` — `MemoryEngine` (sessions, durable memory, edit ledger)
-  - `skeleton.rs` — repo skeleton builder (signatures, budget-bounded)
-  - `budget.rs` — token budget enforcement
-  - `compaction.rs` — `compact_conversation_if_needed`
+### `.helix/`
+- **Purpose**: Runtime data directory — SQLite databases and session state
+- **Contains**: `helix_context.db` (context index), `helix_context.db-shm`, `helix_context.db-wal`
+- **Generated**: Yes — by `ContextEngine::new()` at runtime
 
-**`agent-rs/src/security/`:**
-- Purpose: Security boundary
-- Contains:
-  - `mod.rs` — declares submodules
-  - `policy.rs` — `PolicyContext`, `evaluate_tool_call`, permission tiers, command blocklist
-  - `sandbox.rs` — `DockerSandbox` (containerized interpreters via bollard)
-  - `capabilities.rs` — `Capability`, `CapabilitySet`
+### `.planning/`
+- **Purpose**: GSD project management — roadmaps, phases, research, state tracking
+- **Contains**: `ROADMAP.md`, `PROJECT.md`, `REQUIREMENTS.md`, `STATE.md`, `config.json`, phase directories
+- **Key files**:
+  - `ROADMAP.md` — Phase roadmap from v01 through Phase 12
+  - `PROJECT.md` — Project vision, milestones, decisions
+  - `phases/` — Individual phase specifications
 
-**`agent-rs/src/tui/`:**
-- Purpose: TUI sub-modules
-- Contains: `api.rs` (layout modes/state types), `approval.rs` (`InquirePermissionRequester`), `commands.rs` (palette commands), `events.rs` (key handling), `state.rs` (`TuiState`), `themes.rs`
+### `logs/`
+- **Purpose**: Runtime log output — server stdout/stderr, audit DB, process PIDs
+- **Contains**: `start_server.stdout.log`, `start_server.stderr.log`, `server.pid`, `audit.db`
+- **Generated**: Yes — by `start.py` and `setup.py`
 
-**`agent-rs/tests/`:**
-- Purpose: Rust integration tests (all named `<topic>.rs`, run with `cargo test`)
-- Contains: `eval_suite_*.rs` (deterministic_first, e2e, research, retention, rollback, security, tool_call, reporting, comprehension), `security_guardrails.rs`, `tool_execution.rs`, `tool_runtime_contracts.rs`, `test_secure_execution.rs`, `test_session_persistence.rs`, `context_*.rs`, `diagnostic_validation.rs`, `os_diagnostics_integration.rs`, `routing_capability_validation.rs`, `runtime_profile_watchdog*.rs`, `streaming_tui_refinement.rs`, `token_counter_validation.rs`, `audit_log_mvp.rs`, `correctness_fixes_validation.rs`, `plugin_sdk_ide_bridge_validation.rs`, `web_research_adversarial.rs`, `gsd_removal_validation.rs`
-
-**`web-ui/`:**
-- Purpose: Optional browser frontend
-- Contains: `src/App.tsx` (entire chat UI), `src/main.tsx` (entry), `src/App.css`, `src/index.css`, `src/assets/`, `public/`
-- Config: `package.json`, `vite.config.ts`, `tailwind.config.js`, `postcss.config.js`, `eslint.config.js`, `tsconfig*.json`, `index.html`
-
-**`tests/`:**
-- Purpose: Python pytest suite + eval data
-- Contains: `test_*.py` mirroring `scripts/` modules, `eval.py`, `dataset.json`
-
-**`misc/`:**
-- Purpose: Exported artifacts (gitignored)
-- Contains: `architecture_*.dot` graphs exported by the context indexer at startup, older `*.svg` diagrams
+### `models/`
+- **Purpose**: Downloaded GGUF model files for local inference
+- **Contains**: `.gguf` files (e.g., `Qwen3.6-27B-Instruct-Q4_K_M.gguf`, `gemma-4-E4B-it-Q4_K_M.gguf`)
+- **Generated**: Yes — by `setup.py` and `download_model.py`
+- **Committed**: No — `.gitignore` excludes large model files
 
 ## Key File Locations
 
 **Entry Points:**
-- `start.py`: Full-stack launcher (Python)
-- `setup.py`: First-time setup (Python)
-- `scripts/start_server.py`: Model server only (Python)
-- `agent-rs/src/main.rs`: Agent binary entry (Rust, `cargo run` / `cargo run -- --audit-query` / `--prompt`)
-- `agent-rs/src/lib.rs`: Library entry (Rust)
-- `web-ui/src/main.tsx`: React entry (via Vite)
+- `start.py`: Primary runtime bootstrap — discovers models, boots LLM server, launches agent
+- `setup.py`: One-time installer — hardware detection, model download, Rust build, preflight
+- `agent-rs/src/main.rs`: Rust binary entry point — config loading, agent loop, TUI/Web dispatch
+- `web-ui/src/main.tsx`: Web UI React entry point
+- `scripts/start_server.py`: LLM server launcher subprocess
 
 **Configuration:**
-- `scripts/config.py`: All runtime constants (ports, model catalog, VRAM detection, GPU layers, prompts, danger list)
-- `agent-rs/src/config.rs`: Rust-side typed config + Python bridge
-- `web-ui/package.json`, `web-ui/vite.config.ts`, `web-ui/tailwind.config.js`: Frontend build config
-- `.github/workflows/ci.yml`: CI pipeline
+- `scripts/config.py`: Single source of truth for runtime parameters (model catalog, server port, security blocklists, GPU settings)
+- `scripts/onboarding_profile.py`: User preferences persisted to `~/.helix/onboarding_profile.json`
+- `.planning/config.json`: GSD planning configuration
 
 **Core Logic:**
-- `agent-rs/src/main.rs`: LLM loops (terminal + TUI), tool dispatch, slash commands, watchdog recovery
-- `agent-rs/src/server.rs`: Web-mode LLM loop + axum routes
-- `agent-rs/src/tools.rs`: Tool registry and built-in tool implementations
-- `agent-rs/src/agent_core/tool_runtime.rs`: Async tool execution pipeline
-- `agent-rs/src/security/policy.rs`: Permission/command policy engine
-- `agent-rs/src/context/mod.rs`: ContextEngine facade
-- `agent-rs/src/audit.rs`: Audit trail
+- `agent-rs/src/tools.rs`: All built-in tool implementations and tool registry
+- `agent-rs/src/security/policy.rs`: Security policy engine, permission tiers, command validation
+- `agent-rs/src/agent_core/tool_runtime.rs`: Tool execution gateway with sandboxing
+- `agent-rs/src/agent_core/routing/classifier.rs`: Deterministic vs. LLM routing decision
+- `agent-rs/src/context/`: Context engine (Tree-sitter indexer, SQLite cache, retrieval)
+- `agent-rs/src/audit.rs`: Tamper-evident audit logging with SHA-256 hash chaining
+- `scripts/system_check.py`: Hardware detection and 8-factor system scoring
 
 **Testing:**
-- `agent-rs/tests/`: Rust integration tests
-- `tests/`: Python pytest tests
+- `tests/eval.py`: Agentic benchmark with judge model evaluation
+- `tests/test_*.py`: Unit tests for configuration, model discovery, onboarding
+- `agent-rs/src/**/*.rs`: Built-in Rust tests (e.g., policy engine tests in `security/policy.rs`)
 
 ## Naming Conventions
 
 **Files:**
-- Rust source: `snake_case.rs` — top-level modules single words (`config.rs`, `tools.rs`, `tui.rs`); submodules folder + `mod.rs` facade (e.g., `src/agent_core/tool_runtime.rs`, `src/context/mod.rs`)
-- Rust tests: descriptive `snake_case.rs` in `agent-rs/tests/` — `tool_runtime_contracts.rs`, `security_guardrails.rs`, `eval_suite_e2e.rs`; older ones prefixed `test_` (`test_secure_execution.rs`)
-- Python: `snake_case.py` — `start_server.py`, `download_model.py`, `onboarding_profile.py`; tests `test_<module>.py`
-- Web: `PascalCase.tsx` for components (`App.tsx`), `camelCase.ts` for config (`vite.config.ts`, `tailwind.config.js`), `main.tsx` entry
+- Rust source files: `snake_case.rs` (e.g., `agent_core.rs`, `tools.rs`, `server.rs`)
+- Rust modules: `mod.rs` for module roots, `snake_case.rs` for individual modules
+- Python files: `snake_case.py` (e.g., `config.py`, `start_server.py`, `system_check.py`)
+- TypeScript files: `PascalCase.tsx` for components, `camelCase.ts` for utilities
+- Shell scripts: `snake_case.sh` (e.g., `start_agent.sh`)
+- Config files: `snake_case.py` (e.g., `config.py`, `onboarding_profile.py`)
 
 **Directories:**
-- `snake_case` throughout (`agent_core`, `web_research`, `runtime_profile`)
-- Crate/module directory mirrors module tree: `src/<module>/` for nested modules (`src/context/`, `src/security/`, `src/tui/`, `src/agent_core/`)
+- Rust module directories: `snake_case` (e.g., `agent_core/`, `security/`, `tui/`, `context/`)
+- Rust sub-submodule directories: `snake_case` (e.g., `diagnostics/`, `repair/`, `routing/`, `web_research/`)
+- Python package: `scripts/` (flat structure)
+- Test files: `test_*.py` prefix pattern
 
-**Rust items:**
-- Types/structs/enums: `PascalCase` (`ToolRuntime`, `ContextEngine`, `AuditStore`, `ServerFlavor`, `RoutingDecision`)
-- Traits: `PascalCase` (`Tool`, `PermissionRequester`, `LogProvider`)
-- Functions/methods: `snake_case` (`build_tools_payload`, `compact_conversation_if_needed`, `maybe_boot_model_server`)
-- Constants: `SCREAMING_SNAKE_CASE` (`INTERPRETER_COMMANDS`, `READ_FILE_MAX_CHARS`, `SLASH_COMMANDS`)
-- Env vars: `HELIX_*` prefix (`HELIX_UI_MODE`, `HELIX_SERVER_PORT`, `HELIX_MODEL_NAME`, `HELIX_CONTEXT_SIZE`, `HELIX_EXEC_MODE`, `HELIX_RUNTIME_PROFILE`)
+**Variables:**
+- Python config: `UPPER_SNAKE_CASE` (e.g., `SERVER_PORT`, `GPU_LAYERS`, `MODEL_NAME`)
+- Rust structs: `PascalCase` (e.g., `AppConfig`, `ToolRequest`, `PolicyContext`)
+- Rust enums: `PascalCase` (e.g., `PermissionTier`, `ServerFlavor`, `PolicyDecision`)
+- Rust functions: `snake_case` (e.g., `execute_tool_call`, `validate_command`)
+- Environment variables: `UPPER_SNAKE_CASE` (e.g., `HELIX_MODEL_NAME`, `HELIX_SERVER_PORT`)
 
-**Python items:**
-- Module-level constants: `UPPER_SNAKE_CASE` (`SERVER_PORT`, `GPU_LAYERS`, `MODEL_CATALOG`, `DANGEROUS_COMMANDS`)
-- Functions: `snake_case` (`build_model_entry`, `scan_models_directory`, `detect_gpu_vram_gb`)
+**Rust Module Organization:**
+- `agent-rs/src/lib.rs` re-exports all modules as `pub mod`
+- `agent-rs/src/main.rs` imports from `agent_rs::*` and submodules
+- Each subdirectory has a `mod.rs` that re-exports its children
 
 ## Where to Add New Code
 
-**New Feature (agent capability):**
-- Tool implementation: `agent-rs/src/tools.rs` (struct + `impl Tool`) or a new file under `agent-rs/src/agent_core/` if it's a subsystem; register in `create_default_registry()` (`agent-rs/src/tools.rs:157`)
-- Tool execution/security wiring: `agent-rs/src/agent_core/tool_runtime.rs` (if lifecycle/audit hooks needed)
-- Tests: `agent-rs/tests/<feature>_validation.rs` or `agent-rs/tests/eval_suite_<feature>.rs`
+**New Feature (Python):**
+- Implementation: `scripts/<feature>.py`
+- Tests: `tests/test_<feature>.py`
+- Configuration: Add to `scripts/config.py` if runtime parameters needed
 
-**New Subsystem (e.g., new agent_core module):**
-- Create `agent-rs/src/agent_core/<name>/` with `mod.rs` facade + submodules
-- Add `pub mod <name>;` to `agent-rs/src/agent_core/mod.rs`
-- Re-export key types in the facade `mod.rs` (follow `web_research/mod.rs` pattern)
+**New Feature (Rust — Tool):**
+- Implementation: `agent-rs/src/tools.rs` (add struct implementing `Tool` trait)
+- Registration: Add to `create_default_registry()` in same file
+- Schema: Define input struct with `serde_json::JsonSchema` derive
 
-**New Config Setting:**
-- Add constant to `scripts/config.py` (Python side is authoritative)
-- Optionally surface in `AppConfig` in `agent-rs/src/config.rs` (extend the inline bridge script's `data` dict)
-- Overridable via a `HELIX_*` env var read in `scripts/config.py` or `scripts/start_server.py` `apply_runtime_overrides()`
+**New Feature (Rust — Module):**
+- Implementation: Create `agent-rs/src/<module>/mod.rs`
+- Re-export: Add `pub mod <module>` to `agent-rs/src/lib.rs`
+- Import: Use `crate::<module>::` in consuming files
 
-**New Slash Command (TUI):**
-- Add to `SLASH_COMMANDS` list in `agent-rs/src/tui.rs:34`
-- Handle in the `SystemCommand` match arm in `agent-rs/src/main.rs:902-1089` (terminal) and mirrored in the TUI loop
+**New Web UI Component:**
+- Implementation: `web-ui/src/components/<Component>.tsx`
+- State management: `web-ui/src/App.tsx` or new context hook
+- Styling: Tailwind CSS classes in component file
 
-**New HTTP Endpoint (web mode):**
-- Add route in `agent-rs/src/server.rs` `Router::new()` chain (`server.rs:99-106`); handler pattern follows `status_handler`/`tools_handler`
+**New Test:**
+- Python: `tests/test_<feature>.py` with `assert` patterns
+- Rust: `#[cfg(test)] mod tests` at bottom of relevant `.rs` file
 
-**New UI Mode:**
-- Add mode branch in `agent-rs/src/main.rs` mode dispatch (currently web at `main.rs:704`, tui at `main.rs:772`, terminal default); wire `HELIX_UI_MODE` value in `start.py`
-
-**New Python Helper Script:**
-- `scripts/<snake_case>.py`, importable as `from scripts import <name>` from `start.py`/`setup.py`; add pytest file `tests/test_<name>.py`
-
-**New Model Profile:**
-- Add entry to `_static_model_catalog()` in `scripts/config.py` (`variants` with min_vram_gb ladder)
-
-**New Architecture Doc / Graph:**
-- Architecture graphs are auto-exported to `misc/architecture_YYYY-MM-DD.dot` by the context indexer (`agent-rs/src/main.rs:661-667`); no manual edits
+**New Configuration:**
+- Runtime params: Add to `scripts/config.py` with `UPPER_SNAKE_CASE` naming
+- Env var overrides: Use `os.environ.get()` with fallback in `config.py`
 
 ## Special Directories
 
-**`.helix/`:**
-- Purpose: Runtime SQLite databases (context index, durable memory) + backups
-- Generated: Yes (by `ContextEngine` at startup)
-- Committed: No (gitignored)
+**`.helix/`**:
+- Purpose: Runtime data directory
+- Generated: Yes
+- Committed: No (in `.gitignore`)
+- Contents: SQLite databases, session files
 
-**`llama.cpp/`:**
-- Purpose: Vendored C++ inference engine build tree
-- Generated: Yes (cloned/built by `setup.py`)
-- Committed: No (gitignored)
+**`llama.cpp/`**:
+- Purpose: LLM inference backend (cloned at setup time)
+- Generated: Yes
+- Committed: No (in `.gitignore`)
+- Contents: CMake build, `build/bin/llama-server`
 
-**`models/`:**
+**`.planning/`**:
+- Purpose: GSD project management artifacts
+- Generated: Yes (by GSD commands)
+- Committed: Yes (planning documents)
+- Contents: Roadmaps, phase specs, research notes
+
+**`models/`**:
 - Purpose: Downloaded GGUF model files
-- Generated: Yes (via `setup.py`/`scripts/download_model.py` or manual)
-- Committed: No (gitignored)
-
-**`logs/`:**
-- Purpose: Runtime logs (`start_server.stdout.log`, `start_server.stderr.log`), `server.pid`, `audit.db`
 - Generated: Yes
-- Committed: No (gitignored)
+- Committed: No (in `.gitignore`, large binary files)
+- Contents: `.gguf` files, `.staging/` subdirectory
 
-**`misc/`:**
-- Purpose: Auto-exported architecture graphs + historical diagrams
-- Generated: Yes (exported by context indexer at startup)
-- Committed: No (gitignored)
-
-**`.planning/`:**
-- Purpose: GSD planning state (codebase maps, phases, milestones, research, requirements)
-- Generated: Yes (by GSD workflow)
-- Committed: Yes (except `.planning/debug/*.md`)
-
-**`.pytest_cache/`:**
-- Purpose: Python test cache
+**`logs/`**:
+- Purpose: Runtime log output
 - Generated: Yes
-- Committed: No (gitignored)
+- Committed: No (in `.gitignore`)
+- Contents: Server logs, audit DB, PID files, benchmark reports
+
+**`target/`**:
+- Purpose: Rust build artifacts
+- Generated: Yes
+- Committed: No (in `.gitignore`)
+- Contents: Compiled binaries, dependency artifacts
+
+**`__pycache__/`**:
+- Purpose: Python bytecode cache
+- Generated: Yes
+- Committed: No (in `.gitignore`)
+- Contents: `.pyc` files
+
+**`web-ui/dist/`**:
+- Purpose: Built web assets
+- Generated: Yes
+- Committed: No
+- Contents: Minified JS/CSS bundles
 
 ---
 
-*Structure analysis: 2026-08-19*
+*Structure analysis: 2026-09-05*

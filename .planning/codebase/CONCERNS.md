@@ -1,253 +1,293 @@
 # Codebase Concerns
 
-**Analysis Date:** 2026-08-19
+**Analysis Date:** 2026-09-05
 
 ## Tech Debt
 
-**[Monolith files — orchestration, TUI, setup]:** 
-- Issue: The agent entry point, terminal REPL, TUI orchestration glue, and tool loop all live in a few oversized files with mixed responsibilities:
-  - `agent-rs/src/main.rs` — 1930 lines (CLI parsing, retry logic, watchdog boot, terminal REPL, streaming parser, tool dispatch, TUI event loop, slash commands)
-  - `agent-rs/src/tui.rs` — 1920 lines with `#![allow(dead_code)]` at module top (line 1)
-  - `agent-rs/src/tools.rs` — 897 lines of tool registrations + execution
-  - `setup.py` — 1169 lines (dependency install, Rust toolchain, llama.cpp build, CUDA detection, config generation)
-  - `scripts/system_check.py` — 734 lines (hardware detection, tier mapping, config writing)
-- Impact: Any change to the REPL/streaming/tool loop risks touching unrelated logic; review difficulty scales with file size; the `#![allow(dead_code)]` in `tui.rs` hides genuinely unused code paths (confirmed still present).
-- Fix approach: Split `main.rs`'s terminal loop into a `terminal.rs` module; merge the two LLM loops (see Fragile Areas); split `setup.py` by concern (deps/build/config).
+### Compilation Error Blocks Rust Agent Build
 
-**[Two parallel LLM loop implementations]:** 
-- Issue: The agentic conversation loop exists twice: the terminal REPL loop in `agent-rs/src/main.rs:1193` (default `HELIX_UI_MODE=terminal`) and `run_llm_loop_tui` in `agent-rs/src/main.rs:1610-1628` (`HELIX_UI_MODE=tui`, 17 parameters including the unused `_diagnostic_engine` at line 1625). Each has its own action-round guard (lines 1194 and 1636), its own compaction call site (1204, 1651), and its own streaming/tool-dispatch code.
-- Impact: Behavior drift between terminal and TUI modes; a fix applied to one loop (e.g. temperature handling, error recovery) silently misses the other. The unused `_diagnostic_engine` parameter is passed at both call sites (`main.rs:827`, `main.rs:888`) but never read inside.
-- Fix approach: Extract one shared `run_agentic_round(...)` used by both loops; drop `_diagnostic_engine`.
+**Issue:** The `agent-rs` binary fails to compile due to `reqwest::Response::bytes_stream()` method not found. The `error.txt` file documents 5 compilation errors all originating from `src/main.rs` (lines 299-351) where `res.bytes_stream()` is called but the method doesn't exist on the `reqwest::Response` type with the current dependency configuration.
 
-**[Near-duplicate retry functions]:** 
-- Issue: `send_with_retry` (`agent-rs/src/main.rs:338`) and `send_with_forced_retry` (`agent-rs/src/main.rs:521`) are identical except for the retryable check; the retry policy env `HELIX_HTTP_RETRY_DELAY_MS` is parsed twice (lines 345 and 528).
-- Impact: Behavior drift risk; a retry-policy change must be made in two places.
-- Fix approach: Collapse into one function with a `retry_filter: fn(&Error) -> bool` argument.
+- **Files:** `agent-rs/src/main.rs:299`, `agent-rs/error.txt`
+- **Impact:** The entire Rust orchestrator cannot be built. `cargo run` and `cargo test` both fail.
+- **Fix approach:** Add `bytes` feature to `reqwest` in `Cargo.toml` (`reqwest = { version = "0.12.9", features = ["json", "stream", "bytes"] }`) or replace `bytes_stream()` with `chunk()` stream pattern. Verify the `tokio-stream` and `futures-util` dependencies are properly wired.
 
-**[Duplicated security policy across Python and Rust]:** 
-- Issue: Destructive-command blacklists are maintained twice: `BLOCKLIST`/`is_blocked_command`/`DANGEROUS_COMMANDS` in `scripts/config.py` (lines 147-188, 439) vs `BLOCKED_COMMAND_PATTERNS`/`DANGEROUS_COMMANDS`/`blocked_command_reason` in `agent-rs/src/security/policy.rs` (lines 154-239). `setup.py:1101` writes a third copy into generated config.
-- Impact: A block added to one side silently doesn't apply to the other.
-- Fix approach: Single source of truth (shared JSON/policy file consumed by both), or documented ownership with a drift test.
+### Duplicate and Contradictory DANGEROUS_COMMANDS Definitions
 
-**[Config-as-code bridge]:** 
-- Issue: `AppConfig::load_from_python()` in `agent-rs/src/config.rs:64-131` embeds a Python script as a raw string and shells out to `python -c` at every agent startup; `scripts/config.py` is a generated, user-editable file whose code executes with full user privileges.
-- Impact: Requires `python` on PATH at runtime (fails with confusing error if absent); a tampered/generated config executes arbitrary code at startup; no JSON schema contract between the Python side and the Rust `AppConfig` struct (silent defaults on mismatch).
-- Fix approach: Generate a `runtime_config.json` from Python at launch instead of executing Python from Rust, or vendor a `config.json` loader.
+**Issue:** The `DANGEROUS_COMMANDS` list is defined in at least three places with inconsistencies:
 
-**[Generated config dual-path fragility]:** 
-- Issue: `setup.py:1025-1108` (`generate_config`) has two code paths — regex in-place edits when `scan_models_directory` exists in the file, full rewrite otherwise. A user-edited line that fails to match `^VAR\s*=.*$` (e.g. leading whitespace, comments) silently appends a duplicate variable; last-definition-wins in Python.
-- Fix approach: Move runtime-tunable values into a separate `runtime_settings.json` merged at load, leaving `config.py` read-only.
+1. `scripts/config.py` line 439: `DANGEROUS_COMMANDS = ["rm", "mv", "chmod", "dd", "mkfs", "fdisk", "systemctl", "reboot", "shutdown"]`
+2. `agent-rs/src/security/policy.rs` line 155: `DANGEROUS_COMMANDS: &[&str] = &["rm", "mv", "chmod", "dd", "mkfs", "fdisk", "systemctl", "reboot", "shutdown", "sudo"]`
+3. `agent-rs/src/tools.rs` line 410: `DIAGNOSTIC_PATH_ALLOWLIST` has a separate hardcoded list
 
-**[Stale/incorrect comments and dead params]:** 
-- Issue: `start.py:378` claims "Using shell=True for npm command wrapper" but the code passes a list with no `shell=True`; `run_llm_loop_tui` carries the unused `_diagnostic_engine` param; `agent-rs/src/tui.rs:1` has `#![allow(dead_code)]`.
-- Impact: Misleads future maintainers; dead parameters invite misuse.
-- Fix approach: Delete or correct the comment; drop unused params; remove the allow or enumerate the dead items.
+Critically, `chmod` and `systemctl` appear in BOTH `DANGEROUS_COMMANDS` (line 155, policy.rs) and `ALLOWLIST` (line 150, policy.rs), creating a policy contradiction where these commands are simultaneously allowed and blocked. The `validate_command` function checks `ALLOWLIST` first, then `DANGEROUS_COMMANDS`, so the allowlist wins — making the dangerous list ineffective for those entries.
 
-**[Test artifacts left in the working tree]:** 
-- Issue: `agent-rs/test_audit.db`, `agent-rs/test_audit_filters.db`, `agent-rs/test_audit_tamper.db` are gitignored but present in the working tree (written to cwd by cargo test).
-- Impact: Repo hygiene; harmless but indicates tests write to cwd rather than a temp dir.
-- Fix approach: Point tests at `std::env::temp_dir()` (the memory.rs tests already do this).
+- **Files:** `scripts/config.py:439`, `agent-rs/src/security/policy.rs:150-156`, `agent-rs/src/tools.rs:410-418`
+- **Impact:** Security policy is contradictory. `chmod` and `systemctl` can be executed despite being listed as dangerous.
+- **Fix approach:** Remove `chmod` and `systemctl` from `DANGEROUS_COMMANDS` in policy.rs, or remove them from `ALLOWLIST`. Synchronize `scripts/config.py` with the Rust policy engine. Consider a single source of truth for command lists.
+
+### Rust-Python Cross-Language Configuration Bridge
+
+**Issue:** `agent-rs/src/config.rs` `load_from_python()` spawns a Python subprocess to execute `config.py` and parse JSON output. This creates:
+- A fragile dependency on Python being available at runtime
+- Arbitrary code execution via `Command::new("python")` with an inline script string
+- A circular dependency where Rust depends on Python configuration, which itself depends on `setup.py` having generated `config.py`
+
+- **Files:** `agent-rs/src/config.rs:64-158`, `scripts/config.py`
+- **Impact:** If Python is missing, `config.py` is malformed, or the `config.py` generation step was skipped, the Rust agent fails to start entirely.
+- **Fix approach:** Consider a JSON-based config file that both Python and Rust can read/write, eliminating the subprocess bridge.
+
+### Razorpay Module — Scope Creep / Buildathon Artifact
+
+**Issue:** The `agent-rs/src/razorpay/` directory contains a full payment recovery system (policy engine, adapters, idempotency, audit ledger, recovery workflow, dashboard, events, diagnosis) that appears to be a buildathon project. This is not core to the Helix agent's purpose and adds:
+- 10+ source files (~1500+ lines) unrelated to the agent's primary function
+- External API integration code (Razorpay) with financial transaction logic
+- Security-critical monetary action logic
+
+- **Files:** `agent-rs/src/razorpay/` (9 modules), `agent-rs/Cargo.toml` dependencies include `reqwest`, `tokio`, `chrono`, `sha2`, `hex`, `network-interface`
+- **Impact:** Significant scope creep. Adds attack surface and maintenance burden for non-core functionality.
+- **Fix approach:** Extract to a separate crate or repository. If kept, gate behind feature flags and remove from the default build.
+
+### Main.rs Monolith (1275+ lines)
+
+**Issue:** `agent-rs/src/main.rs` contains the entire application logic including: server detection, logo printing, TUI event loop, terminal REPL loop, LLM loop, audit query path, mode switching, context commands, research commands, routing, and streaming handling. This single file exceeds 1200 lines and contains 10+ async functions and the `#[tokio::main]` entry point.
+
+- **Files:** `agent-rs/src/main.rs`
+- **Impact:** Difficult to test, maintain, and reason about. Changes to one feature (e.g., TUI) risk breaking another (e.g., terminal mode). The `run_llm_loop_tui` function signature likely has 10+ parameters.
+- **Fix approach:** Split into modules: `cli.rs` (argument parsing), `tui_loop.rs` (TUI event handling), `terminal_loop.rs` (rustyline REPL), `llm_loop.rs` (core LLM interaction), `audit_cmd.rs` (audit query path).
+
+### Hardcoded Magic Numbers and Constants
+
+**Issue:** Multiple hardcoded values appear throughout the codebase without centralized definition:
+- `20` action-round limit in `main.rs` (line 1194) and `server.rs` (line 206)
+- `1024` default chat max tokens in `main.rs` (line 335)
+- `40_000` token budget in `context/budget.rs`
+- `30` second tool timeout in `tool_runtime.rs` (line 86)
+- `12_000` read file max chars and `8_000` cmd output max chars in `tools.rs`
+- `256` LRU cache capacity in `tokens.rs`
+- `0.70` compaction threshold in `context/compaction.rs`
+
+- **Files:** `agent-rs/src/main.rs`, `agent-rs/src/server.rs`, `agent-rs/src/tools.rs`, `agent-rs/src/tokens.rs`, `agent-rs/src/context/compaction.rs`, `agent-rs/src/agent_core/tool_runtime.rs`
+- **Impact:** Changing any value requires finding all occurrences. No single source of truth.
+- **Fix approach:** Create a `constants.rs` module with named constants.
 
 ## Known Bugs
 
-**[`HELIX_SERVER_PORT` non-numeric crashes the launcher]:** 
-- Symptoms: `ValueError` traceback at startup.
-- Files: `start.py:158` — `int(os.environ.get("HELIX_SERVER_PORT", str(config.SERVER_PORT)))`
-- Trigger: `HELIX_SERVER_PORT=abc python start.py`.
-- Fix: Parse defensively and fall back to `config.SERVER_PORT`.
+### Compilation Failure (Blocking)
 
-**[Eval harness points at a nonexistent binary]:** 
-- Symptoms: `tests/eval.py` silently runs a binary that does not exist; the agentic eval suite never actually executes the agent unless `AGENT_BIN` is set.
-- Files: `tests/eval.py:39-49` looks for `agent-rs/target/debug/agent-rs(.exe)`, but the crate's only binary is named `helix-agent` (`agent-rs/Cargo.toml:10-12`) and the built artifact is `agent-rs/target/debug/helix-agent.exe`.
-- Trigger: `python tests/eval.py` after a normal `cargo build`.
-- Fix: Update candidate names to `helix-agent`/`helix-agent.exe`.
+- **Symptoms:** `cargo build` fails with 5 errors in `main.rs` around `bytes_stream()` usage
+- **Files:** `agent-rs/src/main.rs:299`, `agent-rs/error.txt`
+- **Trigger:** Any `cargo build` or `cargo run` invocation
+- **Workaround:** Add `bytes` feature to `reqwest` dependency or refactor streaming code to use `chunk()` instead of `bytes_stream()`
 
-**[Orphaned-server cleanup can kill an unrelated process]:** 
-- Symptoms: `logs/server.pid` holds a stale PID that the OS has reused by another process; `clean_orphaned_servers()` in `start.py:236-252` runs `taskkill /F /PID` / `os.kill(pid, 9)` on it without ownership verification.
-- Files: `start.py:236-252`
-- Impact: Data loss or corruption of an unrelated application on startup.
-- Mitigation note: The Rust watchdog (`agent-rs/src/watchdog.rs:172-228`) correctly verifies `started_by` + PID match before killing — the Python path bypasses this safety contract.
-- Fix: Port the ownership check (JSON ownership file with `started_by`) into `clean_orphaned_servers`.
+### Contradictory Security Policy for chmod/systemctl
 
-**[Watchdog `terminate` is Unix-only]:** 
-- Symptoms: `kill -TERM` command fails on Windows (no `kill` binary), so server termination via the watchdog errors.
-- Files: `agent-rs/src/watchdog.rs:177-191`
-- Trigger: Recovery path on Windows after model server failure.
-- Fix: `cfg(target_os = "windows")` branch using `taskkill` or `TerminateProcess`.
+- **Symptoms:** `chmod` and `systemctl` are in both ALLOWLIST and DANGEROUS_COMMANDS
+- **Files:** `agent-rs/src/security/policy.rs:150-156`
+- **Trigger:** Running `chmod` or `systemctl` commands through the tool runtime
+- **Workaround:** The ALLOWLIST check (line 276) passes first, so dangerous commands are allowed
+
+### Context Engine Initialization Failure Silently Swallowed
+
+- **Symptoms:** In `main.rs` line 650-653, `ctx_engine.initialize()` failures are caught with `unwrap_or_else` that returns default `IndexStats`, printing a warning but continuing without the index
+- **Files:** `agent-rs/src/main.rs:650-653`
+- **Impact:** The agent runs without a symbol index, making `search_codebase` non-functional, but the user sees only a warning that may be missed
+
+### Port Conflict Handling in start.py
+
+- **Symptoms:** `start.py` line 158-166 has port conflict resolution that modifies `os.environ["HELIX_SERVER_PORT"]` but `start_server.py` may have already cached the port from `config.py`
+- **Files:** `start.py:158-166`, `scripts/config.py:400-409`
+- **Impact:** The server may start on a different port than what the client expects if `config.py` was already evaluated before the port override
 
 ## Security Considerations
 
-**[Web API: permissive CORS + no authentication + tool execution]:** 
-- Risk: `agent-rs/src/server.rs:105` uses `CorsLayer::permissive()` on an Axum server whose `/chat` endpoint executes terminal commands and writes files (deterministic tool path at `server.rs:176-188` calls `tool.execute` directly). Bound to `127.0.0.1` only (server.rs:119), but any website open in the user's browser can POST to `http://127.0.0.1:3000/chat` (CSRF / DNS-rebinding); permissive CORS lets the browser read the SSE responses too. No API key/token is checked anywhere; the web UI (`web-ui/src/App.tsx:38`) fetches `/chat` with no auth header.
-- Files: `agent-rs/src/server.rs:99-129, 162-448`; `web-ui/src/App.tsx:38`
-- Current mitigation: Bind to loopback; policy engine still applies via the `ToolRuntime` for non-deterministic paths; SSRF guard on web-research fetch.
-- Recommendations: Replace with `CorsLayer::allow_origin("http://localhost:5173")` or same-origin; add a per-launch bearer token passed to the web UI; add per-IP rate limiting on `/chat` (the `governor` crate is a dependency but only used in `agent-rs/src/agent_core/web_research/worker.rs:6-43`).
+### Arbitrary Python Code Execution in Configuration Loading
 
-**[Shell tool lacks its own policy enforcement (defense-in-depth gap)]:** 
-- Risk: `execute_run_terminal_command` (`agent-rs/src/tools.rs:491-535`) invokes `cmd /C` / `sh -c` with full shell semantics and only checks `blocked_command_reason` plus the `dangerous_commands` list — metacharacter and allowlist enforcement exists solely in the `ToolRuntime` wrapper (`execute_sync` → `evaluate_tool_call`, `agent-rs/src/agent_core/tool_runtime.rs:138-292`). Two call sites invoke registry tools directly, bypassing the wrapper: the deterministic routing path in `agent-rs/src/server.rs:176-188` and the terminal REPL in `agent-rs/src/main.rs:1162-1166`.
-- Files: `agent-rs/src/tools.rs:180-191, 491-535`; `agent-rs/src/server.rs:176-188`; `agent-rs/src/main.rs:1162-1166`
-- Recommendations: Make `RunTerminalCommandTool::execute` validate via `PolicyEngine` before spawning the shell.
+- **Risk:** `config.rs` `load_from_python()` executes an inline Python script via `Command::new("python")`. If the `config.py` file is compromised or the Python environment is tampered with, arbitrary code runs with the same privileges as the Rust agent.
+- **Files:** `agent-rs/src/config.rs:126-130`
+- **Current mitigation:** The Python script is a hardcoded string literal, not user-provided
+- **Recommendations:** Replace with a JSON config file read directly by Rust. If Python bridge is kept, validate the Python environment and use subprocess isolation.
 
-**[Silent sandbox fallback to host execution]:** 
-- Risk: `try_sandboxed_command` in `agent-rs/src/agent_core/tool_runtime.rs:294-308` returns `None` (→ host execution) when Docker is unavailable, even though `sandbox_interpreters=true` is the configured security posture. Users who believe interpreter commands run inside a container get them executed directly on the host.
-- Files: `agent-rs/src/agent_core/tool_runtime.rs:240-242, 294-308`
-- Current mitigation: Policy engine still gates the command string before the fallback path.
-- Recommendations: Log a prominent warning on fallback, or fail closed with an explicit config opt-out.
+### Shell Command Execution via Tool Runtime
 
-**[Destructive `git` commands escape risk classification]:** 
-- Risk: `is_medium_risk_command` (`agent-rs/src/security/policy.rs:514-531`) flags only `git commit|push|reset|rebase`. `git clean -fdx` (deletes all untracked files) and `git checkout -- .` (discards all local edits) run without approval under the default `workspace_write` tier.
-- Files: `agent-rs/src/security/policy.rs:526-531`
-- Recommendations: Add `clean`, `checkout`, `restore`, `stash drop`, `branch -D` to the medium-risk set.
+- **Risk:** `tools.rs` `execute_run_terminal_command` (line 526-534) spawns `cmd /C` or `sh -c` with the user-provided command string. While `validate_command` and `blocked_command_reason` check the command, the `shell_words::split` parsing may not catch all injection vectors, especially with Unicode normalization or encoding tricks.
+- **Files:** `agent-rs/src/tools.rs:491-569`, `agent-rs/src/security/policy.rs:256-290`
+- **Current mitigation:** Blocklist, allowlist, metacharacter blocking, path traversal detection
+- **Recommendations:** Consider using `shell-sanitize` more extensively. Add Unicode normalization checks. Consider using `Command::new("sh").arg("-c")` only as a last resort; prefer direct argument passing where possible.
 
-**[Untrusted-URL attribute injection in web-research wrapper]:** 
-- Risk: `wrap_untrusted` in `agent-rs/src/agent_core/web_research/sanitize.rs:163-165` interpolates the raw URL into the `source="..."` XML attribute without escaping quotes — a URL containing `"` can break out of the attribute and inject markup into the prompt.
-- Files: `agent-rs/src/agent_core/web_research/sanitize.rs:163-165`
-- Recommendations: Escape quotes/`<`/`>` or use XML escaping when embedding the source URL.
+### Docker Sandbox Network Disabled but Volume Mount is Writable
 
-**[Python: broad exception swallowing and `os.system`]:** 
-- Risk: Bare `except Exception: pass` is pervasive across `start.py`, `setup.py`, `scripts/*.py` (e.g. `start.py:251-252, 283-284, 300-301`), hiding real failures (notably the PID write and orphan cleanup failures). `os.system('cls'...)` at `start.py:354` is a shell invocation.
-- Files: `start.py`, `setup.py`, `scripts/system_check.py`, `scripts/start_server.py`
-- Recommendations: Log at debug level instead of swallowing; replace `os.system` with `subprocess.run([...])`.
+- **Risk:** `sandbox.rs` line 193-198 configures the Docker container with `network_disabled: true` and `cap_drop: ALL`, but the workspace mount (`/workspace`) has `read_only: Some(false)`. If the Docker daemon is compromised, the writable mount provides a persistence mechanism.
+- **Files:** `agent-rs/src/security/sandbox.rs:181-213`
+- **Current mitigation:** Network disabled, cap-drop all, no-new-privileges, non-root user
+- **Recommendations:** Consider making the workspace mount read-only by default, with a separate writeable temp directory for the agent's working files.
 
-**[Windows snapshot creation requires admin and is hardcoded to C:]** 
-- Risk: `create_snapshot` on Windows (`agent-rs/src/agent_core/repair/snapshots.rs:42-53`) runs `vssadmin create shadow /for=C:` — requires elevated privileges and only covers the C: drive; `restore_snapshot` on Windows (`snapshots.rs:90-96`) is a stub returning `PlatformNotSupported("VSS restore not yet implemented in MVP")`, so a failed repair on Windows always reports rollback failure with no recovery.
-- Files: `agent-rs/src/agent_core/repair/snapshots.rs:42-53, 90-96`
-- Recommendations: Fail repair tools early on Windows with a clear message, or implement file-level shadow copy. Additionally, on Linux `sources` is hardcoded to `vec![PathBuf::from("/etc")]` (`snapshots.rs:29`) — snapshots never cover the workspace being repaired.
+### No .env File Protection in Configuration
+
+- **Risk:** The project has no `.env` files (confirmed by glob), but the `setup.py` generates `config.py` with `DANGEROUS_COMMANDS` and other settings hardcoded. The `scripts/config.py` at line 439 has `DANGEROUS_COMMANDS` in plain text. If this config is ever committed to a shared repository, it exposes the command blocklist.
+- **Files:** `scripts/config.py:439`
+- **Current mitigation:** `.gitignore` exists but may not cover all generated files
+- **Recommendations:** Move sensitive configuration to environment variables or a `.env` file that is gitignored.
 
 ## Performance Bottlenecks
 
-**[`cargo run` (debug build) launches the agent]:** 
-- Problem: `start.py:376-383` runs `cargo run --quiet` — a debug build of a 1930-line `main.rs` with heavy deps (ratatui, axum, tree-sitter). Cold start includes a full cargo recompile check each launch; debug builds are 10-50x slower than release for the token loop.
-- Files: `start.py:376-383`
-- Improvement path: Build `--release` once in `setup.py` and invoke the binary directly.
+### Mutex-Guarded AuditStore Serializes All Audit Operations
 
-**[Synchronous context indexing at startup]:** 
-- Problem: `ctx_engine.initialize()` (`agent-rs/src/main.rs:649-655`) scans and symbol-indexes the workspace synchronously before the UI starts. It is incremental (only changed files re-indexed) but still blocks startup on first run of a large repo.
-- Files: `agent-rs/src/main.rs:644-655`; `agent-rs/src/context/indexer.rs`
-- Improvement path: Stream the index build behind the UI with a progress event, or cap initial scan to top-N files.
+- **Problem:** `audit.rs` uses `Mutex<Connection>` (rusqlite) for the entire `AuditStore`. Every `append_event` and `verify_chain` call acquires the mutex, serializing all audit operations. Under high load with concurrent tool executions, this becomes a bottleneck.
+- **Files:** `agent-rs/src/audit.rs:28`, `agent-rs/src/audit.rs:77`, `agent-rs/src/audit.rs:101`
+- **Impact:** In `tool_runtime.rs`, every tool call triggers an `append_event` call that blocks on the mutex. With concurrent tool calls (e.g., in `server.rs` chat_handler), audit operations queue up.
+- **Improvement path:** Consider `tokio::sync::RwLock` for read-heavy workloads, or batch audit writes asynchronously, or use a lock-free queue with a background writer task.
 
-**[Config import spawns `nvidia-smi` every launch]:** 
-- Problem: `detect_gpu_vram_gb()` (`scripts/config.py:40-63`) runs an `nvidia-smi` subprocess at import time, and `config.py` is imported by `start.py`, `start_server.py`, `setup.py`, `system_check.py`, **and** the Rust `load_from_python` bridge — 2-4 subprocess spawns per launch.
-- Files: `scripts/config.py:40-63`
-- Improvement path: Cache to a small JSON file with an mtime check.
+### TokenCounter Mutex Serializes All Token Count Calls
 
-**[Compaction rewinds context with a full-history summary request]:** 
-- Problem: At 70% context usage the agent blocks the conversation for a full non-streamed summary round-trip (`agent-rs/src/context/compaction.rs:41-52`), then re-injects the tail. During that window no user input is processed and the request can double latency on slow local models.
-- Files: `agent-rs/src/context/compaction.rs`
-- Improvement path: Run compaction asynchronously into a stashed summary, or pre-compact incrementally.
+- **Problem:** `tokens.rs` uses `Mutex<TokenLruCache>` to guard the LRU cache. Every `count_tokens` call acquires the mutex, serializes the cache lookup, and releases. The `count_message_tokens` method calls `count_tokens` for each message role and content separately, compounding the lock contention.
+- **Files:** `agent-rs/src/tokens.rs:86`, `agent-rs/src/tokens.rs:136-138`, `agent-rs/src/tokens.rs:188-198`
+- **Impact:** In `main.rs`, `token_counter.count_message_tokens` is called on every LLM loop iteration. With concurrent requests in web mode, this serializes token counting.
+- **Improvement path:** The LRU cache update uses `order.remove(pos)` which is O(capacity). For a 256-capacity cache, this is negligible, but the `Mutex` serialization across all threads is the real issue. Consider `dashmap` or `parking_lot::RwLock`.
 
-**[Audit queries load the full table into memory]:** 
-- Problem: `query_events` (`agent-rs/src/audit.rs:138-212`) builds SQL with no `LIMIT`; `--audit-query` (`agent-rs/src/main.rs:730-752`) fetches every row into a `Vec` and `verify_chain` (`audit.rs:214-273`) scans all rows.
-- Files: `agent-rs/src/audit.rs:138-212, 214-273`; `agent-rs/src/main.rs:730-752`
-- Improvement path: Add a `LIMIT`/pagination to `query_events`.
+### setup.py Token Speed Benchmark Spawns Multiple llama-server Processes
+
+- **Problem:** `setup.py` `enforce_token_speed` (line 813) iterates through multiple `gpu_layers` candidates, each spawning a new `llama-server` process, running a benchmark, and terminating it. For CUDA with 4GB VRAM, `_cuda_candidate_gpu_layers` generates up to 13 candidates, meaning 13 process spawns.
+- **Files:** `setup.py:813-879`, `setup.py:774-810`
+- **Impact:** The setup process can take 10+ minutes on low-end hardware. Each benchmark iteration downloads model data and runs inference.
+- **Improvement path:** Cache benchmark results between runs. Use a smaller initial candidate set and expand only if needed.
+
+### main.rs TUI Event Loop Contains Complex Nested Logic
+
+- **Problem:** The TUI event loop in `main.rs` (lines 839-1095) handles `Submit`, `Quit`, `Interrupt`, and `SystemCommand` events with deeply nested mode-switching logic. Each `/mode`, `/context`, `/research`, `/diagnose`, `/repair`, `/status`, `/history`, `/clear` command creates a new branch with repeated token counting, system prompt updates, and event sending.
+- **Files:** `agent-rs/src/main.rs:839-1095`
+- **Impact:** The complexity makes it difficult to optimize or parallelize. Token counting (`token_counter.count_message_tokens`) is called redundantly on every event.
+
+### Double Retry in send_with_recovery
+
+- **Problem:** `main.rs` `send_with_recovery` (line 550) calls `send_with_retry` with 3 attempts, then if that fails and the server is unreachable, it boots the model server and calls `send_with_forced_retry` with up to 45 additional attempts. The total retry count can be up to 48 attempts, each with configurable delays.
+- **Files:** `agent-rs/src/main.rs:338-367`, `agent-rs/src/main.rs:521-574`
+- **Impact:** A single user message could trigger up to 48 HTTP requests if the server keeps failing, each with retry delays.
 
 ## Fragile Areas
 
-**[Web-mode approvals block on the terminal]:** 
-- Files: `agent-rs/src/main.rs:622-626` (requester always installed unless `exec_mode == "server"`), `agent-rs/src/agent_core/tool_runtime.rs` (`handle.block_on` on the requester)
-- Why fragile: In `HELIX_UI_MODE=web`, high-risk tools require approval from `InquirePermissionRequester`, a terminal-only prompt. The browser SSE stream hangs until someone answers in the terminal; there is no web-based approval UI.
-- Safe modification: Add a web approval channel or auto-deny in web mode unless a `server`-mode config explicitly permits.
+### server.rs chat_handler Spawned Task Leaks
 
-**[Repair/safety-loop rollback is effectively Linux-only]:** 
-- Files: `agent-rs/src/agent_core/repair/snapshots.rs:42-53` (Windows `vssadmin`, C: only, admin required), `snapshots.rs:90-96` (Windows restore stub), `snapshots.rs:29` (Linux sources hardcoded to `/etc`), `agent-rs/src/agent_core/repair/workflow.rs` (test cfg-gated to Linux)
-- Why fragile: On Windows, `restore_snapshot` always fails, so a failed repair reports "Repair failed AND rollback failed" with no recovery; on Linux, the snapshot only captures `/etc`, not the workspace a repair tool modifies, so rollback cannot restore repaired files.
-- Test coverage: Snapshot tests are `#[cfg(target_os = "linux")]` only; Windows path has no coverage.
-- Safe modification: Fail repair tools early on unsupported paths, or implement VSS restore / workspace-scoped snapshots.
+- **Files:** `agent-rs/src/server.rs:169-452`
+- **Why fragile:** `tokio::spawn` at line 169 creates an async task that manages the entire chat loop. Inside this task, `tokio::spawn` at line 372 creates another task for forwarding lifecycle events. The outer task uses `mpsc::channel(100)` for event passing. If the receiver side disconnects (client drops connection), the spawned task may continue running indefinitely, leaking resources.
+- **Safe modification:** Add a `tokio::select!` with a shutdown signal. Use `tokio::sync::mpsc` with bounded channels and proper drop handling. Track spawned task handles and cancel them on client disconnect.
 
-**[Rust↔Python runtime coupling]:** 
-- Files: `agent-rs/src/config.rs:64-131` (executes `python -c`), `agent-rs/src/main.rs:467` (spawns `python scripts/start_server.py`)
-- Why fragile: The Rust agent cannot start without a `python` executable on PATH and a functioning `scripts/config.py`; version/venv mismatches produce opaque failures at the wrong layer.
-- Test coverage: No test covers the bridge (all config tests are pure Rust).
-- Safe modification: Replace with a generated JSON config file loaded directly by Rust.
+### main.rs run_llm_loop_tui Function (Not Yet Seen)
 
-**[`run_llm_loop_tui` signature churn]:** 
-- Files: `agent-rs/src/main.rs:1610-1628` (17 parameters, one unused)
-- Why fragile: Every new cross-cutting dependency (audit, registry, runtime, token counter) is threaded through the call site at `main.rs:812-830` and `main.rs:873-890` as another argument; the unused `_diagnostic_engine` is a symptom of param sprawl.
-- Safe modification: Bundle dependencies into a `LoopContext` struct.
+- **Files:** `agent-rs/src/main.rs` (referenced but not fully read)
+- **Why fragile:** The `run_llm_loop_tui` function is called from multiple places in `main.rs` (lines 812, 873) and likely contains the core LLM interaction loop. Its signature likely includes many parameters (client, url, app_config, messages, tools_payload, generated_grammar, flags, action_rx, event_tx, watchdog, runtime_profile, audit_store, registry, diagnostic_engine, tool_runtime, token_counter). Any change to this function signature requires updates at all call sites.
+
+### SnapshotManager Windows VSS Path Not Implemented
+
+- **Files:** `agent-rs/src/agent_core/repair/snapshots.rs:17-22`
+- **Why fragile:** The `SnapshotManager` uses `#[allow(dead_code)]` for the Windows VSS path that is explicitly not implemented. On Windows, snapshot/rollback functionality is completely non-functional. The `SafetyLoop::execute_transactional` relies on `create_snapshot` and `restore_snapshot` which would fail on Windows.
+- **Safe modification:** Either implement the Windows VSS path or add a compile-time `#[cfg(target_os = "linux")]` guard and return an error on Windows.
+
+### main.rs read_server_stderr_log Hardcoded Paths
+
+- **Files:** `agent-rs/src/main.rs:184-198`
+- **Why fragile:** `read_server_stderr_log` checks `"logs/start_server.stderr.log"` and `"../logs/start_server.stderr.log"` — hardcoded relative paths. If the working directory changes or the log directory structure is different, this silently fails.
+
+### config.rs load_from_python Silent Error Handling
+
+- **Files:** `agent-rs/src/config.rs:64-158`
+- **Why fragile:** The Python bridge catches all exceptions and returns `{'error': str(e)}`. The Rust side does `serde_json::from_str` on the output, which could fail if the Python script prints debug output before the JSON. The `stdout` parsing assumes the entire stdout is valid JSON.
 
 ## Scaling Limits
 
-**[Audit database grows without bound]:** 
-- Current capacity: Every tool invocation appends 2 events (`policy` + `execution`) to `logs/audit.db` (`agent-rs/src/audit.rs:82-136`); no retention, pruning, or WAL checkpointing exists.
-- Limit: Long agentic sessions generate thousands of rows; `--audit-query` loads the full table into memory (no LIMIT), and hash-chain verification scans every row.
-- Scaling path: Add row-count/age-based pruning and a `LIMIT` on `query_events`.
+### Audit Database Growth
 
-**[Long-session context (compaction ceiling)]:** 
-- Current capacity: 20 action rounds per user turn (`main.rs:1194`, `main.rs:1636`) and 70% context compaction are the only guards.
-- Limit: Each agentic turn can still produce ~20 tool round-trips; multi-hour sessions rely on repeated summarization, and each summary loses fidelity.
-- Scaling path: Persist summarized working memory to the SQLite memory engine (`agent-rs/src/context/memory.rs`) and restore via `resume_session` instead of in-message summaries.
+- **Current capacity:** `AuditStore` uses SQLite with no size limit or rotation policy. `audit_logs` table accumulates all events indefinitely.
+- **Limit:** With each tool call generating at least 2 audit events (policy check + execution), a heavy session could generate thousands of rows. The `query_events` method returns all matching rows without pagination.
+- **Scaling path:** Add TTL-based cleanup, partitioning by date, or a maximum row count with circular buffer behavior.
+
+### Context Engine SQLite Database
+
+- **Current capacity:** `helix_context.db` stores symbol index, memory, and retrieval data in SQLite. The `Indexer` scans all files in the workspace.
+- **Limit:** For large repositories (100k+ files), the indexer may take minutes to run. The `compact_conversation_if_needed` function sends the entire early conversation history to the LLM for summarization, which could exceed the context window for long sessions.
+- **Scaling path:** Implement incremental indexing with file watching. Add a maximum conversation length before compaction is mandatory.
+
+### LRU Cache Capacity
+
+- **Current capacity:** `TokenLruCache` has a fixed capacity of 256 entries. The `O(capacity)` LRU update on hit means cache misses trigger a network request.
+- **Limit:** For long sessions with many unique text segments, the cache will evict older entries, causing repeated token counting requests.
+- **Scaling path:** Increase capacity or use a more efficient LRU implementation (e.g., `hashlink` crate).
 
 ## Dependencies at Risk
 
-**[`tiktoken-rs` cl100k fallback for token counting]:** 
-- Risk: `agent-rs/src/tokens.rs:8-14` uses `cl100k_base` as a fallback tokenizer for **all** models — a heuristic, not the model's actual tokenizer. Mitigation exists: `TokenCounter` queries llama-server's `/tokenize` endpoint first (`tokens.rs:140-143`) and only falls back to cl100k when the server is unreachable.
-- Impact: When the server is down, compaction thresholds (`context_size * 0.70`) and `chat_max_tokens` are approximate for non-GPT models.
-- Migration plan: Keep `/tokenize` as the only path; drop the cl100k fallback or select per-model tokenizers.
+### reqwest Version Conflict
 
-**[`htmd` HTML→Markdown converter (0.1) + `scraper`]:** 
-- Risk: `htmd` is a young crate (`agent-rs/Cargo.toml:55`) with a `.unwrap()` on its own internal regex (`sanitize.rs:18`); failures fall back to `extract_text_nodes` (`sanitize.rs:149-155`), but edge-case HTML can produce noisy content injected into the prompt.
-- Impact: Web-research quality degrades on unusual HTML; no hard failure (fallback exists).
+- **Risk:** `Cargo.toml` uses `reqwest = { version = "0.12.9", features = ["json", "stream"] }` but `bytes_stream()` method is missing. This suggests the `bytes` feature may be needed but is missing. Additionally, `reqwest` 0.12.x has had API changes — `bytes_stream` was available in earlier versions but may have been removed or renamed.
+- **Impact:** Compilation failure blocks all development.
+- **Migration plan:** Add `bytes` to features. If the method still doesn't exist, refactor to use `response.chunk().await` in a loop.
 
-**[Niche platform crates]:** 
-- Risk: `evtx` 0.8.1 (Windows event log parsing), `windows-service` 0.8.0, `service-manager` 0.11 (`agent-rs/Cargo.toml:39, 61-62`) are low-activity crates; the Windows code paths that use them have no CI coverage.
-- Impact: Windows-only regressions ship undetected (see Test Coverage Gaps).
+### tokio Edition 2024
+
+- **Risk:** `Cargo.toml` uses `edition = "2024"` with `tokio = { version = "1.43.0", features = ["full"] }`. The 2024 edition is very new and may have compatibility issues with some dependencies. `tokio` 1.43.0 is also a very recent version.
+- **Impact:** Potential compiler warnings or errors with newer Rust compiler versions.
+- **Migration plan:** Pin `edition` to `2021` until the 2024 edition is more stable. Test with `rustc --edition 2021`.
+
+### windows-service and service-manager
+
+- **Risk:** `Cargo.toml` includes `windows-service = "0.8.0"` and `service-manager = "0.11"` — these are Windows-only dependencies that add no value on Linux/Mac and may cause compilation issues on non-Windows platforms if feature flags aren't properly managed.
+- **Impact:** Unnecessary dependency bloat on non-Windows platforms.
+- **Migration plan:** Add `#[cfg(target_os = "windows")]` cfg-attrs or use feature flags to conditionally compile these dependencies.
+
+### bollard (Docker Client)
+
+- **Risk:** The `bollard = "0.20.2"` dependency is used in `sandbox.rs` for Docker container management. If Docker is not available (common on CI systems or Mac without Docker Desktop), the `DockerSandbox::new()` fails. The `try_sandboxed_command` in `tool_runtime.rs` catches this silently and falls back to host execution — which defeats the security sandbox.
+- **Impact:** On systems without Docker, all `run_terminal_command` executions run unsandboxed on the host.
+- **Migration plan:** Add a clear warning when Docker is unavailable. Consider alternative sandbox mechanisms (e.g., `chroot`, `nsjail`) for non-Docker environments.
 
 ## Missing Critical Features
 
-**[No web API authentication or approval channel]:** 
-- Problem: The web interface (the recommended default in `start.py`) exposes full agent tool execution with no auth and no web-native approval UI. See Security Considerations.
-- Blocks: Safe multi-user or untrusted-network use of the web UI.
+### No Structured Logging
 
-**[Windows rollback for the safety loop]:** 
-- Problem: `restore_snapshot` on Windows is a stub (`agent-rs/src/agent_core/repair/snapshots.rs:90-96`); repair workflows cannot roll back on the primary supported OS.
-- Blocks: `service_repair`/`package_repair`/`permission_repair` reliability on Windows.
+- **Problem:** The codebase uses `println!` and `eprintln!` extensively for logging instead of a structured logging framework. `server.rs` uses `println!` inside spawned async tasks. `main.rs` has dozens of `println!` calls for status reporting.
+- **Files:** `agent-rs/src/main.rs`, `agent-rs/src/server.rs`, `agent-rs/src/tools.rs`
+- **Impact:** Impossible to filter, route, or aggregate logs. In web/server mode, log output goes to stdout and mixes with application output.
+- **Priority:** High
 
-**[No CI coverage for Windows/macOS or the Python↔Rust bridge]:** 
-- Problem: `.github/workflows/ci.yml` runs `cargo test` + `pytest` on `ubuntu-latest` only. The project's orchestration (start.py, setup.py) is Windows-first, and multiple code paths are `cfg(target_os = "windows")` — none are exercised in CI.
-- Blocks: Confidence in the primary target platform; platform-specific regressions (watchdog `kill`, VSS, `taskkill`) ship untested.
+### No Graceful Shutdown
 
-**[web-ui has zero tests]:** 
-- Problem: No test files exist under `web-ui/` (no unit, no component, no e2e); the recommended default UI is entirely untested.
-- Blocks: UI regressions in the chat/SSE flow ship undetected.
+- **Problem:** `main.rs` has no signal handling for SIGINT/SIGTERM. The `start.py` handles `KeyboardInterrupt` but the Rust agent doesn't. When the user presses Ctrl+C, the agent may leave orphaned processes, unclosed files, or incomplete audit entries.
+- **Files:** `agent-rs/src/main.rs`, `start.py:384-396`
+- **Impact:** Orphaned llama-server processes, incomplete audit trails, corrupted state.
+- **Priority:** High
+
+### No Rate Limiting on LLM Requests
+
+- **Problem:** The `governor` crate is a dependency (line 56 of Cargo.toml) but there's no evidence it's used in the main LLM request path. In `server.rs`, the `chat_handler` spawns an async task that immediately starts sending requests to the LLM API without any rate limiting.
+- **Files:** `agent-rs/src/server.rs:169-452`, `agent-rs/Cargo.toml:56`
+- **Impact:** Could exceed API rate limits or overwhelm a local llama-server.
+- **Priority:** Medium
 
 ## Test Coverage Gaps
 
-**[`server.rs` has no tests]:** 
-- What's not tested: `/chat` SSE flow, tool dispatch, CORS/auth behavior, error paths.
-- Files: `agent-rs/src/server.rs`
-- Risk: Web mode regressions (the recommended default UI) go unnoticed.
-- Priority: High
+### agent-rs Tests Cannot Run Due to Compilation Error
 
-**[Context compaction untested]:** 
-- What's not tested: `compact_conversation_if_needed` (`agent-rs/src/context/compaction.rs`, 65 lines) has no `#[cfg(test)]` module; the empty-`choices` guard added in the extraction fix is unverified; threshold/mid-point math is unverified.
-- Files: `agent-rs/src/context/compaction.rs`
-- Risk: Mid-session crashes or data loss on long conversations.
-- Priority: High
+- **What's not tested:** All 31 test files in `agent-rs/tests/` cannot be executed because the main binary doesn't compile.
+- **Files:** `agent-rs/tests/` (31 test files), `agent-rs/error.txt`
+- **Risk:** The test suite provides zero coverage confidence. Tests may be stale or broken.
+- **Priority:** Critical
 
-**[`start.py` launcher entirely untested]:** 
-- What's not tested: Port resolution, orphan cleanup, model selection, teardown paths; the `HELIX_SERVER_PORT` ValueError and PID-reuse kill bug shipped.
-- Files: `start.py`, `tests/`
-- Risk: First-run UX failures; unrelated process termination.
-- Priority: Medium
+### eval_suite_* Test Files May Be Stale
 
-**[Platform-specific Rust code untested in CI]:** 
-- What's not tested: All `#[cfg(target_os = "windows")]` / `#[cfg(target_os = "linux")]` branches (snapshots, watchdog terminate, diagnostics providers, repair tools).
-- Files: `agent-rs/src/watchdog.rs`, `agent-rs/src/agent_core/repair/snapshots.rs`, `agent-rs/src/agent_core/diagnostics/{logs,system}.rs`
-- Risk: Broken recovery and repair on Windows/macOS ships undetected.
-- Priority: Medium
+- **What's not tested:** The `agent-rs/tests/eval_suite_*.rs` files appear to be evaluation suites that depend on a running LLM server. They may not run in CI and could be outdated relative to the current codebase.
+- **Files:** `agent-rs/tests/eval_suite_*.rs` (7 files), `agent-rs/eval-results.json`
+- **Risk:** Evaluation suites may give false confidence if they pass against outdated code paths.
 
-**[Eval harness requires a live model server (and points at a wrong binary)]:** 
-- What's not tested: `tests/eval.py`, `tests/test_accuracy.py`, and `tests/dataset.json` all require a running model at `127.0.0.1:8080`; additionally `tests/eval.py:39-49` resolves `agent-rs/target/debug/agent-rs(.exe)` while the built binary is `helix-agent(.exe)`, so the harness fails to find the agent even when the server is up.
-- Files: `tests/eval.py`, `tests/test_accuracy.py`
-- Risk: Agentic capability regression is only caught by manual runs, and currently not even then without `AGENT_BIN` set.
-- Priority: Medium
+### No Unit Tests for security/policy.rs Core Functions
 
-**[Capability probe endpoint behavior untested]:** 
-- What's not tested: `probe_backend_capabilities` (`agent-rs/src/config.rs:168-235`) has no mocked-endpoint test (mockito is a dev-dependency); the earlier double-`/v1` bug shipped for this reason. The existing tests (`config.rs:241-277`) only cover defaults and tier mapping.
-- Files: `agent-rs/src/config.rs`
-- Risk: Silent misconfiguration on endpoint/URL changes.
-- Priority: Medium
+- **What's not tested:** While `policy.rs` has `#[cfg(test)]` module with tests, critical functions like `command_matches_block_pattern`, `blocked_command_reason`, and `is_prompt_injection_pattern` have limited edge case coverage.
+- **Files:** `agent-rs/src/security/policy.rs:566-763`
+- **Risk:** The prompt injection detection uses regex patterns that could be bypassed with Unicode normalization or encoding tricks.
+
+### No Integration Tests for Cross-Module Interactions
+
+- **What's not tested:** There are no tests that exercise the full pipeline from `main.rs` → `tool_runtime.rs` → `tools.rs` → `security/policy.rs` → `audit.rs`. The `test_secure_execution.rs` and `security_guardrails.rs` tests appear to be the closest but likely don't cover the full flow.
+- **Priority:** Medium
 
 ---
 
-*Concerns audit: 2026-08-19*
+*Concerns audit: 2026-09-05*

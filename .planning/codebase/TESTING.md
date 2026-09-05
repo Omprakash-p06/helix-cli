@@ -1,79 +1,216 @@
 # Testing Patterns
 
-**Analysis Date:** 2026-08-19
+**Analysis Date:** 2026-09-05
 
-## Overview
+## Test Framework
 
-The repo has **two independent test suites** (Python pytest + Rust cargo test) and **no tests for the web UI**. There is also a custom LLM-judged eval harness. No CI pipeline exists (`.github/` is empty); quality gates are enforced manually per-phase via `pytest tests/ -q` and `cargo test --package agent-rs -q` / `cargo clippy -- -D warnings` (see `.planning/STATE.md:28`).
+### Python
 
-## Python Test Suite (pytest)
-
-### Test Framework
-
-**Runner:** pytest (no version pinned; no `pyproject.toml`/`pytest.ini`/`conftest.py` — defaults only). `.pytest_cache/` confirms pytest has been run from the repo root.
-
-**Assertions:** plain `assert` statements (pytest style) — no unittest `assertX` methods.
+**Runner:** pytest 9.0.3
+- No pytest configuration file (`pytest.ini`, `setup.cfg`, `pyproject.toml`) found
+- Tests discovered via `python -m pytest tests/` command
+- pytest-cache present at `.pytest_cache/` for `--lf` and `--ff` support
+- `pytest-asyncio` and `pytest-cov` installed in CI but not configured
 
 **Run Commands:**
 ```bash
-pytest tests/ -q                                  # Full Python suite (52 tests green per phase-10 summary)
-pytest tests/test_qwen_config.py -q               # Single file
-pytest tests/test_model_discovery.py tests/test_qwen_config.py tests/test_download_model.py -q   # Subset
-python -m pytest tests/test_qwen_config.py tests/test_system_check.py -q
+python -m pytest tests/           # Run all Python tests
+python -m pytest tests/test_qwen_config.py  # Run specific test file
+python -m pytest tests/ -v         # Verbose output (implied, from CI)
 ```
 
-### Test File Organization
+**Assertion Library:** Built-in `assert`
+- No external assertion library (no `assertpy`, `hamcrest`, etc.)
+- Standard `assert` statements used throughout
 
-**Location:** all tests in `tests/`, named `test_<target>.py` — e.g. `tests/test_model_install.py` tests `scripts/model_install.py`.
+**CI Pipeline:** GitHub Actions (`/.github/workflows/ci.yml`)
+```yaml
+python -m pip install --upgrade pip
+pip install requests tqdm openai huggingface_hub pytest pytest-asyncio pytest-cov
+python -m pytest tests/
+```
 
-**Import bootstrap convention (no conftest):** every test file re-inserts the scripts dir into `sys.path` at module top:
+### Rust
 
+**Runner:** cargo test (built into Cargo)
+- `cargo test --manifest-path agent-rs/Cargo.toml` in CI
+- Test runner configured via `Cargo.toml` dev-dependencies
+
+**Dev Dependencies:**
+- `tempfile = "3.10"` — temporary file/directory fixtures
+- `mockall = "0.13"` — mock generation for trait mocking
+- `mockito = "1.4"` — HTTP server mocking for integration tests
+
+**Assertion:** Built-in macros: `assert!`, `assert_eq!`, `assert_ne!`
+
+**Run Commands:**
+```bash
+cargo test                              # Run all Rust tests
+cargo test --manifest-path agent-rs/Cargo.toml  # Explicit manifest path
+cargo test test_name                    # Run specific test by name
+```
+
+---
+
+## Test File Organization
+
+### Python Tests
+
+**Location:** `tests/` directory at project root
+- Co-located at same level as `scripts/`, not inside `scripts/`
+- No subdirectories — all test files are flat in `tests/`
+
+**Naming:** `test_*.py` convention
+- Files: `test_accuracy.py`, `test_qwen_config.py`, `test_system_check.py`, `test_model_discovery.py`, etc.
+- Classes used for grouping: `class TestScanModelsDirectory:`, `class TestStartupModelPicker:`
+- No `__init__.py` in `tests/` directory
+
+**Structure:**
+```
+tests/
+├── eval.py                    # Benchmark/eval runner (not pytest)
+├── test_accuracy.py           # Tool calling accuracy benchmark
+├── test_qwen_config.py        # Parametrized VRAM-variant tests
+├── test_model_discovery.py    # Model scanning logic tests
+├── test_model_install.py      # Model download/install tests
+├── test_onboarding_profile.py # Onboarding profile persistence
+├── test_system_check.py       # System check rendering tests
+├── test_start_server_runtime_profile.py    # Env override tests
+├── test_start_server_runtime_profile_validation.py  # Invalid override tests
+├── test_download_model.py     # HF downloader tests
+└── test_*.py                  # Additional test files
+```
+
+### Rust Tests
+
+**Location:** Two strategies used:
+1. **Integration tests** in `agent-rs/tests/` — separate test files
+2. **Unit tests** inline in source files via `#[cfg(test)] mod tests`
+
+**Naming:** `snake_case.rs` files in `agent-rs/tests/`
+- Files: `audit_log_mvp.rs`, `tool_execution.rs`, `context_integration.rs`, etc.
+- 31 test files total in `agent-rs/tests/`
+
+**Structure:**
+```
+agent-rs/tests/
+├── audit_log_mvp.rs               # Audit store tests
+├── tool_execution.rs              # Tool execution validation (361 lines)
+├── context_integration.rs         # Context engine integration
+├── eval_suite_*.rs                # Eval suite tests (5 files)
+├── security_guardrails.rs         # Security policy tests
+├── runtime_profile_*.rs           # Runtime profile tests
+├── streaming_tui_refinement.rs    # TUI streaming tests
+├── test_session_persistence.rs    # Session persistence tests
+├── token_counter_validation.rs    # Token counting tests
+└── ...                            # 20+ additional test files
+```
+
+---
+
+## Test Structure
+
+### Python Test Structure
+
+**Suite Organization:**
 ```python
+# Module-level imports with sys.path manipulation
 PROJECT_ROOT = Path(__file__).parent.parent.absolute()
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
+import config
+import system_check
+
+# Test functions (not classes) or class-based:
+def test_quantization_advice_reflects_configured_qwen_profile():
+    advice = system_check.quantization_advice()
+    assert config.MODEL_NAME in advice["detail"]
+
+# Or class-based for grouped tests:
+class TestScanModelsDirectory:
+    def test_returns_list_of_model_entries(self, tmp_path):
+        result = scan_models_directory(str(tmp_path / "models"))
+        assert isinstance(result, list)
 ```
 
-(`tests/test_model_install.py:9-12`). New test files must replicate this block. Two variants exist: inserting `scripts/` (`tests/test_model_install.py`) and inserting the repo root to use `from scripts import onboarding_profile` (`tests/test_onboarding_profile.py:4-8`).
+**Setup Pattern:**
+- Module imports at top, `sys.path` manipulation
+- `tmp_path` pytest fixture for temporary directories
+- `monkeypatch` fixture for environment variable manipulation
+- No `setup()`/`teardown()` methods used
+- Module-level state reset by re-importing config modules
 
-### Test Structure
+**Teardown Pattern:**
+- Manual file cleanup: `fs.remove_file(db_path)` in Rust tests
+- `tmp_path` fixture auto-cleans temporary directories
+- No `conftest.py` found (no shared fixtures across test files)
 
-**Suite organization:** either module-level `test_*` functions (majority) or classes named `Test<Subject>` grouping related cases with `test_*` methods (`tests/test_model_discovery.py:19`, `tests/test_download_model.py:18`). Docstrings on classes describe the requirement covered (e.g. `"""Tests for MOD-02: Dynamic Model Discovery"""`).
-
-**Patterns:**
-- **Isolation via `tmp_path` + `monkeypatch`** — never touch real `models/` or real config:
-
+**Parameterized Tests:**
 ```python
-def test_install_model_spec_checksum_failure(tmp_path, monkeypatch):
-    monkeypatch.setattr("model_install.MODELS_DIR", tmp_path / "models")
-    monkeypatch.setattr("model_install.STAGING_DIR", tmp_path / "models" / ".staging")
-    monkeypatch.setattr("model_install.download_model_to_staging", lambda spec, **kwargs: dummy_model)
-    assert install_model_spec(spec) is False
-```
-
-(`tests/test_model_install.py:49-74`)
-
-- **Env isolation:** `monkeypatch.setenv("HELIX_...", ...)` to drive `apply_runtime_overrides` and assert config mutation (`tests/test_start_server_runtime_profile_validation.py:10-29`).
-- **Parameterization** for table-driven cases:
-
-```python
-@pytest.mark.parametrize("vram, expected_quantization, expected_backend_hint, expected_gpu_layers", [
-    (0, "Q4_K_M", "cpu", 0),
-    (8, "Q4_K_M", "cuda", 24),
-    (24, "Q8_0", "cuda", -1),
-])
-def test_qwen_27b_variant_selection_by_vram(vram, ...):
+@pytest.mark.parametrize(
+    "vram, expected_quantization, expected_backend_hint, expected_gpu_layers",
+    [
+        (0, "Q4_K_M", "cpu", 0),
+        (8, "Q4_K_M", "cuda", 24),
+        (12, "Q5_K_M", "cuda", 48),
+        (24, "Q8_0", "cuda", -1),
+    ],
+)
+def test_qwen_27b_variant_selection_by_vram(vram, expected_quantization, ...):
     entry = config.build_model_entry("Qwen-3.6-27B-MoE", vram)
+    assert entry["quantization"] == expected_quantization
 ```
 
-(`tests/test_qwen_config.py:15-29`)
+### Rust Test Structure
 
-- **Side-effect-free config tests:** tests import `config` and reset module globals to known values before calling the function under test (`tests/test_start_server_runtime_profile.py:30-43`).
+**Integration Test Pattern:**
+```rust
+#[path = "../src/audit.rs"]
+mod audit;
 
-### Mocking
+use audit::AuditStore;
+use std::fs;
 
-**Framework:** stdlib `unittest.mock` (`patch`, `MagicMock`) — not pytest-mock.
+#[test]
+fn test_audit_append_and_query() {
+    let db_path = "test_audit.db";
+    let _ = fs::remove_file(db_path);
+    
+    let store = AuditStore::new(db_path).expect("Failed to create AuditStore");
+    // ... test logic ...
+    
+    let _ = fs::remove_file(db_path);  // Manual cleanup
+}
+```
+
+**Inline Unit Test Pattern:**
+```rust
+#[cfg(test)]
+mod tests {
+    use super::{clean_chat_output, normalize_quotes};
+    
+    #[test]
+    fn normalizes_curly_quotes() {
+        let input = "“Hey” and ‘hi’";
+        assert_eq!(normalize_quotes(input), "\"Hey\" and 'hi'");
+    }
+}
+```
+
+**Mock Pattern:**
+- `mockall` and `mockito` in dev-dependencies
+- `mockito` used for HTTP mocking (server simulation)
+- `mockall` for trait-based mocking
+- Direct import of source modules via `#[path = "../src/..."]` in test files
+
+---
+
+## Mocking
+
+### Python Mocking
+
+**Framework:** `unittest.mock` (standard library)
 
 **Patterns:**
 ```python
@@ -82,210 +219,220 @@ from unittest.mock import patch, MagicMock
 @patch("download_model._api")
 @patch("download_model._repo_info")
 def test_returns_gguf_files_only(self, mock_repo_info, mock_api):
-    mock_sibling_gguf = MagicMock()
-    mock_sibling_gguf.rfilename = "model-Q4_K_M.gguf"
+    # Mock decorated functions
     ...
-    mock_repo_info.return_value = mock_repo_obj
-    result = list_repo_files("test/repo")
-    assert len(result) == 1
-```
-(`tests/test_download_model.py:26-52`)
 
-**What to Mock:** HuggingFace API clients, downloads, and subprocess/network boundaries (`download_model._api`, `model_install.download_model_to_staging`).
-
-**What NOT to Mock:** config-parsing logic, pure functions, and integrity checks — those run for real (e.g. `verify_model_integrity` against real `hashlib` in `tests/test_model_install.py:33-41`).
-
-### Fixtures and Factories
-
-- No `conftest.py` — fixtures are defined inline in test files:
-  - `tmp_path` (built-in) for all filesystem work.
-  - `monkeypatch` (built-in) for env vars and module attributes.
-  - One custom fixture example: `temp_models_dir(tmp_path)` in `tests/test_model_install.py:22-31` (largely superseded by direct `monkeypatch.setattr` usage).
-
-### Coverage
-
-- **No coverage tool configured** (no `pytest-cov` config, no `--cov` in any script). Coverage is not enforced; per-phase plans track test counts instead.
-
-### Test Types
-
-- **Unit tests:** the bulk of `tests/` — pure logic, config mapping, model integrity, env-override behavior.
-- **Live/integration:** `tests/test_accuracy.py` — standalone script (not pytest) that hits a **running** local server at `http://127.0.0.1:8080/v1/chat/completions` and asserts tool-call accuracy; exits 1 on failure, prints `[ ✓ ]`/`[ ✗ ]` per case. Run manually after starting the stack.
-- **Eval harness:** `tests/eval.py` + dataset `tests/dataset.json` — LLM-judged benchmark (see "Eval Harness" below).
-
-## Rust Test Suite (cargo test)
-
-### Test Framework
-
-**Runner:** built-in `cargo test` (lib + integration). `[dev-dependencies]` in `agent-rs/Cargo.toml:66-69`: `tempfile = "3.10"`, `mockall = "0.13"`, `mockito = "1.4"`.
-
-**Run Commands:**
-```bash
-cargo test --package agent-rs -q                          # Full Rust suite
-cargo test --package agent-rs config -q                   # Filter by module/name substring
-cargo test --package agent-rs --lib security::policy      # Lib unit tests only
-cargo test --package agent-rs --test diagnostic_validation # Single integration test file
-cargo test --package agent-rs web_research -q
-cargo clippy -- -D warnings                                # Lint gate — must exit 0
-cargo test --package agent-rs -- --nocapture               # Show output
+# monkeypatch for environment variables:
+monkeypatch.setenv("HELIX_PROFILE_PATH", str(profile_file))
 ```
 
-Phase docs show targeted invocation patterns: `cargo test --package agent-rs context::indexer::benchmark_symbol_lookup_under_3s -p agent-rs --release 2>&1 | Select-String "FAILED"` (`.planning/phases/08-.../08-02-PLAN.md:470`).
+**What to Mock:**
+- External API calls (HTTP requests, subprocess calls)
+- Environment variables
+- File system operations (via `tmp_path`)
+- Module imports when needed
 
-### Test File Organization
+**What NOT to Mock:**
+- Internal function logic (test real behavior)
+- Configuration values (test actual config loading)
 
-**Two complementary layers:**
+### Rust Mocking
 
-1. **Inline unit tests** — `#[cfg(test)] mod tests { use super::*; }` at the bottom of 34 source files across `agent-rs/src/` (e.g. `src/config.rs:237-278`, `src/tools.rs:969-998`, `src/eval.rs:23-38`, `src/tui/approval.rs:40-72`).
-2. **Integration tests** — `agent-rs/tests/*.rs` (29 files), named by concern: `audit_log_mvp.rs`, `tool_execution.rs`, `security_guardrails.rs`, `context_integration.rs`, `eval_suite_*.rs`, `*_validation.rs`. These import the public crate: `use agent_rs::security::policy::{PermissionTier, PolicyContext, TrustLevel};` (`agent-rs/tests/test_secure_execution.rs:3`).
+**Frameworks:** `mockall`, `mockito`
+- `mockall = "0.13"` — derive mock implementations for traits
+- `mockito = "1.4"` — mock HTTP servers for integration tests
 
-**Internal-module access trick** when a module is not public:
-```rust
-#[path = "../src/audit.rs"]
-mod audit;
-use audit::AuditStore;
-```
-(`agent-rs/tests/audit_log_mvp.rs:1-4`)
-
-### Test Structure
-
-**Suite organization:** plain `#[test] fn test_*` functions; `mod` blocks group related tests with section comments referencing requirement IDs (`agent-rs/tests/tool_execution.rs:11`, `:91`). Eval-suite tests use scenario-prefixed names (`sc5_*`, `sc6_*` in `agent-rs/tests/eval_suite_security.rs`).
-
-**Async tests** use tokio:
-```rust
-#[tokio::test]
-async fn secure_runtime_logs_safe_and_blocked_commands() { ... }
-```
-(`agent-rs/tests/test_secure_execution.rs:37`)
-
-**Typical unit-test shape:**
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn valid_tool_permission_tier_values_map_correctly() {
-        assert_eq!(PermissionTier::from_config_value("read_only"), Some(PermissionTier::ReadOnly));
-    }
-}
-```
-(`agent-rs/src/config.rs:247-261`)
-
-### Mocking
-
-**Framework:** `mockall` (dev-dependency). Used for trait mocking:
-
-```rust
-mock! {
-    pub Requester {}
-    #[async_trait::async_trait]
-    impl PermissionRequester for Requester {
-        async fn request_permission(&self, request: PermissionRequest) -> PermissionResponse;
-    }
-}
-
-#[tokio::test]
-async fn test_permission_requester_mock() {
-    let mut mock = MockRequester::new();
-    mock.expect_request_permission()
-        .with(predicate::eq(request_clone))
-        .times(1)
-        .returning(|_| PermissionResponse::Allow);
-    ...
-}
-```
-(`agent-rs/src/tui/approval.rs:46-71`)
-
-**mockito** is declared for HTTP server mocking (web research tests) but no `mockito::` usage found in the current tree.
-
-**What NOT to mock:** real sandbox/policy logic runs against real inputs; external daemons (docker) are detected at runtime and the test skips:
-
-```rust
-fn docker_available() -> bool { ... }
-if !docker_available() {
-    eprintln!("Skipping secure execution test because docker is unavailable.");
-    return;
-}
-```
-(`agent-rs/tests/test_secure_execution.rs:10-42`)
-
-### Fixtures and Factories
-
-- `tempfile` dev-dependency available for temp dirs; current DB-backed tests instead use nanosecond-timestamped temp paths: `std::env::temp_dir().join(format!("helix-secure-execution-{unique}.db"))` (`agent-rs/tests/test_secure_execution.rs:29-35`) and cwd-relative `test_audit*.db` cleaned up in a `let _ = fs::remove_file(...)` at test end (`agent-rs/tests/audit_log_mvp.rs:9,39`).
-- **Artifacts:** DB files and `eval-results.json` are gitignored (`agent-rs/agent-rs/.gitignore:9-13`).
-
-### Platform Guarding
-
-Tests with OS-specific behavior are gated at compile time:
-```rust
-#[test]
-#[cfg(not(target_os = "windows"))] // relies on POSIX /etc diagnostic paths
-fn search_system_files_allows_benign_diagnostic_paths() { ... }
-```
-(`agent-rs/src/tools.rs:973-978`) — and runtime-availability checks for daemons (docker) as above.
-
-### Cross-Language Integration Tests
-
-Some Rust tests assert against **Python source** by reading it:
-```rust
-fn read(path: &str) -> String { fs::read_to_string(path).expect("source file must exist") }
-
-#[test]
-fn sc6_blocklist_defined_in_python_config() {
-    let cfg = read("../scripts/config.py");
-    assert!(cfg.contains("BLOCKLIST"), "BLOCKLIST must exist in scripts/config.py");
-}
-```
-(`agent-rs/tests/eval_suite_security.rs:8-9,57-63`) — note the relative path `../scripts/config.py` assumes `cargo test` runs with `agent-rs/` as CWD.
-
-## Eval Harness (LLM-Judged Benchmarks)
-
-**Location:** `tests/eval.py` + `tests/dataset.json` (29 tasks with `category`, `eval_criteria`) + `src/eval.rs` (Rust-side `EvalResult` type).
-
-**Flow (`tests/eval.py`):**
-1. Run the compiled `agent-rs` binary in one-shot mode against each dataset prompt: `subprocess.run([AGENT_BIN, "--prompt", prompt], timeout=300)`.
-2. Send the agent trajectory + criteria to a judge LLM (`HELIX_JUDGE_URL`, default local OpenAI-compatible endpoint) and get PASS/FAIL.
-3. Write a Markdown report to `tests/benchmark_results.md`.
-
-**Env knobs:** `HELIX_EVAL_MAX_TASKS` (default 4 for setup preflight), `HELIX_EVAL_CATEGORIES` (comma-separated filter), `HELIX_JUDGE_TIMEOUT_S` (180), `AGENT_BIN` (binary override) (`tests/eval.py:53-54,9-13`).
-
-**Rust eval suites:** `agent-rs/tests/eval_suite_*.rs` (e2e, security, rollback, retention, research, reporting, comprehension, tool_call, deterministic_first) are cargo tests that emit `EvalResult`s and can write `agent-rs/eval-results.json` (gitignored).
-
-**Setup integration:** `setup.py` invokes the Python eval preflight after install when `HELIX_RUN_AGENTIC_PREFLIGHT` is set or the user opts in (`setup.py:882-948,951-960`).
-
-## Coverage
-
-- **No coverage enforcement** anywhere: no pytest-cov, no tarpaulin/llvm-cov, no coverage thresholds in plans. Verification is "exit 0" of the full suites plus targeted acceptance-test commands per phase.
-
-## Common Patterns Reference
-
-**Async/await testing (Rust):**
-```rust
-#[tokio::test]
-async fn test_name() { ... }
-```
-
-**Error-path testing (Rust):**
-```rust
-let err = enforce_sandbox("/etc/shadow").expect_err("/etc/shadow should be blocked");
-assert!(err.contains("SECURITY VIOLATION"));
-```
-(`agent-rs/src/tools.rs:982-984`)
-
-**Error-path testing (Python):**
-```python
-with pytest.raises(ValueError, match="No .gguf files found"):
-    list_repo_files("test/repo")
-```
-(`tests/test_download_model.py:103-104`)
-
-## Test Coverage Gaps
-
-- **web-ui/ has zero tests** — no test runner, no `*.test.*`/`*.spec.*` files, no vitest/jest dependency. The UI (SSE streaming, markdown rendering, approval UI) is untested. Priority: High if UI changes are planned.
-- **`scripts/config.py` is generated** — its tests are lock-in tests against current generated state (`tests/test_qwen_config.py`, `tests/test_system_check.py`); regenerating config can break them by design.
-- **`test_accuracy.py` and `eval.py` require a live running server** — not runnable in CI-like environments; no mocking path.
-- **Python tests mutate `os.environ` directly** in `tests/test_start_server_runtime_profile.py:14-20` (no monkeypatch) — can leak between tests if run out of order.
+**Patterns:**
+- `mockito` creates local HTTP servers that simulate API responses
+- `mockall` generates mock structs for trait objects
+- Direct module import (`#[path = "../src/..."]`) allows testing internal functions without exposing them publicly
 
 ---
 
-*Testing analysis: 2026-08-19*
+## Fixtures and Factories
+
+### Python Fixtures
+
+**Built-in pytest fixtures:**
+- `tmp_path` — temporary directory (used extensively)
+- `monkeypatch` — environment variable and attribute manipulation
+- `Path` objects created programmatically for test data
+
+**Custom fixtures:** NOT found
+- No `conftest.py` with custom fixtures detected
+- No factory patterns for test data
+- Test data created inline in test functions
+
+**Test Data Pattern:**
+```python
+# Inline creation of test data
+def test_finds_gguf_files(self, tmp_path):
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    (models_dir / "test-model-7b.Q4_K_M.gguf").write_text("fake model")
+    result = scan_models_directory(str(models_dir))
+    assert len(result) == 2
+```
+
+### Rust Fixtures
+
+**Built-in patterns:**
+- `tempfile` crate for temporary directories
+- Manual `std::fs::remove_file()` for cleanup of SQLite test databases
+- `tmp_path` equivalent via `tempfile::tempdir()` (inferred from dev-deps)
+
+**Test Database Pattern:**
+```rust
+let db_path = "test_audit.db";
+let _ = fs::remove_file(db_path);
+let store = AuditStore::new(db_path).expect("Failed to create AuditStore");
+// ... test ...
+let _ = fs::remove_file(db_path);
+```
+
+---
+
+## Coverage
+
+**Requirements:** Not enforced via configuration
+- No `pytest --cov` configuration in repo
+- CI installs `pytest-cov` but does not run with `--cov` flag
+- No coverage threshold defined
+- `cargo test` does not report coverage (no `tarpaulin` or `grcov` configured)
+
+**View Coverage:**
+```bash
+python -m pytest tests/ --cov=scripts --cov-report=term-missing  # Manual if desired
+cargo test --manifest-path agent-rs/Cargo.toml                   # No coverage
+```
+
+---
+
+## Test Types
+
+### Unit Tests
+
+**Scope:** Individual function behavior in isolation
+
+**Python examples:**
+- `test_qwen_config.py`: Tests `config.build_model_entry()` with various VRAM inputs
+- `test_system_check.py`: Tests `system_check.render_report()` with mock data
+- `test_onboarding_profile.py`: Tests `onboarding_profile` module functions with `tmp_path`
+
+**Rust examples:**
+- `utils.rs` inline tests: Tests `clean_chat_output()`, `normalize_quotes()`, `strip_reasoning_blocks()`
+- `audit_log_mvp.rs`: Tests `AuditStore` database operations
+
+### Integration Tests
+
+**Scope:** Multiple components working together, often requiring external services
+
+**Python examples:**
+- `test_accuracy.py`: Makes HTTP requests to running server, tests tool calling accuracy
+- `test_download_model.py`: Tests Hugging Face downloader with mocked API calls
+- `test_model_install.py`: Tests model installation pipeline with real file operations
+- `eval.py`: Full benchmark suite requiring `agent-rs` binary and running LLM server
+
+**Rust examples:**
+- `context_integration.rs`: Tests context engine with database
+- `eval_suite_*.rs`: Full eval suites requiring model server
+- `web_research_adversarial.rs`: Tests web research with mocked external calls
+
+### E2E Tests
+
+**Framework:** Not used as formal E2E tests
+- `tests/eval.py` serves as an end-to-end benchmark (runs agent binary against model server)
+- `setup.py` contains integration preflight checks (`run_agentic_benchmark_preflight()`)
+- No dedicated E2E framework (no Playwright, Cypress, etc.)
+
+---
+
+## Common Patterns
+
+### Async Testing
+
+**Python:** `pytest-asyncio` installed but not actively used in test files examined
+- Async test functions would use `@pytest.mark.asyncio`
+- Most Python tests are synchronous
+
+**Rust:** `#[tokio::test]` attribute not observed in examined test files
+- Most Rust tests are synchronous
+- `#[test]` attribute used exclusively in examined files
+- `tokio` is a dependency (for async runtime) but async test attributes not found
+
+### Error Testing
+
+**Python:**
+```python
+# Tests that sys.exit(1) is called:
+# Not directly tested; error paths tested via assertions on return values
+# Invalid input tested by checking function behavior:
+def test_invalid_numeric_overrides_are_ignored(monkeypatch):
+    monkeypatch.setenv("HELIX_BATCH_SIZE", "not-a-number")
+    # Assert defaults remain unchanged
+```
+
+**Rust:**
+```rust
+// Tests that operations return expected errors:
+assert!(!store.verify_chain().unwrap());  // Tamper detection
+// expect() used for setup failures
+```
+
+### File-based Testing
+
+**Python:**
+```python
+# Create files in tmp_path, run function, assert results
+(tmp_path / "models" / "test.gguf").write_bytes(b"x" * 1024 * 1024)
+result = scan_models_directory(str(models_dir))
+assert result[0].size_mb > 0
+```
+
+**Rust:**
+```rust
+// Create temp files, use actual database paths
+let db_path = "test_audit.db";
+// Create store, perform operations, verify results
+let _ = fs::remove_file(db_path);  // Cleanup
+```
+
+---
+
+## Anti-Patterns in Tests
+
+### Python Tests
+
+1. **No `conftest.py`** — each test file independently manipulates `sys.path`
+2. **Global state pollution** — modules like `config.py` are imported and mutated directly
+3. **Tests depend on running services** — `test_accuracy.py` requires a live LLM server
+4. **Broad exception handling** in test setup (missing `__init__.py`, no shared fixtures)
+5. **Test code mixed with benchmark code** — `eval.py` is not a pytest test file, it's a standalone benchmark runner
+
+### Rust Tests
+
+1. **Hardcoded database paths** — `test_audit.db` at project root (not in temp dir)
+2. **Manual cleanup required** — `fs::remove_file()` calls that can be skipped if test panics
+3. **Source code import via `#[path = "..."]`** — bypasses module system, fragile if file moves
+4. **Large test files** — `tool_execution.rs` at 361 lines with nested modules
+5. **Comment-heavy test headers** — `// Nyquist validation tests for Phase 17:` style headers before every test block
+
+---
+
+## Test Patterns Summary
+
+| Aspect | Python | Rust |
+|--------|--------|------|
+| Framework | pytest 9.0.3 | cargo test |
+| Location | `tests/test_*.py` | `agent-rs/tests/*.rs` + inline `#[cfg(test)]` |
+| Fixtures | `tmp_path`, `monkeypatch` | `tempfile`, manual `fs::remove_file()` |
+| Mocking | `unittest.mock` | `mockall`, `mockito` |
+| Parametrize | `@pytest.mark.parametrize` | Not observed |
+| Assertion | `assert` | `assert!`, `assert_eq!`, `assert_ne!` |
+| Coverage | `pytest-cov` (installed, not configured) | Not configured |
+| CI | `python -m pytest tests/` | `cargo test --manifest-path agent-rs/Cargo.toml` |
+| E2E | `tests/eval.py` standalone runner | `setup.py` benchmark preflight |
+
+---
+
+*Testing analysis: 2026-09-05*

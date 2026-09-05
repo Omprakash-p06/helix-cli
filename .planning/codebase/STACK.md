@@ -1,113 +1,162 @@
 # Technology Stack
 
-**Analysis Date:** 2026-08-19
+**Analysis Date:** 2026-09-05
 
 ## Languages
 
 **Primary:**
-- Python 3.10+ - Setup, launcher, and model-server orchestration layer (`setup.py`, `start.py`, `scripts/*.py`). CI pins 3.11 (`.github/workflows/ci.yml`); local bytecode cache shows CPython 3.13 (`scripts/__pycache__/*.cpython-313.pyc`). No `requirements.txt` or `pyproject.toml` exists — dependencies are installed imperatively by `setup.py:95` (`install_python_dependencies`).
-- Rust (edition 2024, stable toolchain via rustup) - Agent orchestrator, tool runtime, security policy, context engine, TUI, and web API server (`agent-rs/`). Single crate with lib target `agent_rs` and bin target `helix-agent` (`agent-rs/Cargo.toml`).
+- **Python 3.10+** — Main orchestration, setup, server launcher, model installation, system detection
+- **Rust (2024 Edition)** — Agent orchestrator, TUI, tool runtime, server, security, context engine
 
 **Secondary:**
-- TypeScript 5.9 - Web UI frontend (`web-ui/src/**`), strict mode (`web-ui/tsconfig.app.json`).
-- C/C++ - llama.cpp inference engine, cloned and compiled at setup time; source is gitignored (`setup.py:493` `build_llama_cpp`).
-- HTML/CSS - Tailwind-styled React components (`web-ui/src/App.css`, `web-ui/src/index.css`).
-- Bash - Helper launchers (`scripts/start_server.sh`, `scripts/start_agent.sh`).
+- **TypeScript (React)** — Web UI interface (optional browser-based frontend)
+- **C/C++** — llama.cpp inference engine (built from source)
 
 ## Runtime
 
 **Environment:**
-- Python 3.10+ (CPython)
-- Rust stable (installed automatically via rustup/winget in `setup.py:115` `install_rust_toolchain_if_missing`)
-- Node.js + npm for the web UI (`start.py:379`)
-- CMake + C++ build tools (Visual Studio Build Tools / `vcvars64.bat` on Windows, `setup.py:190`)
-- Hardware backends (optional): NVIDIA CUDA Toolkit (nvcc), Vulkan SDK, Intel OpenVINO
+- Python 3.10+ (required by setup.py and scripts)
+- Rust toolchain (rustup/cargo) — required for building and running agent-rs
+- Node.js 18+ (required for web-ui dev server)
 
 **Package Manager:**
-- Python: pip (no lockfile — ad-hoc installs in `setup.py:97`: `requests`, `tqdm`, `openai`, `huggingface_hub`; plus `cmake` and optional `openvino` at `setup.py:1271`)
-- Rust: cargo + `agent-rs/Cargo.lock` (committed)
-- Node: npm + `web-ui/package-lock.json` (committed)
+- `pip` — Python dependencies (requests, tqdm, openai, huggingface_hub, cmake, openvino)
+- `cargo` — Rust dependencies (managed via Cargo.toml/Cargo.lock)
+- `npm` — Web UI dependencies (managed via package.json)
+- Lockfile: `agent-rs/Cargo.lock` present, `web-ui/package-lock.json` present
 
 ## Frameworks
 
-**Core:**
-- llama.cpp (`llama-server`) - Primary local LLM inference backend, OpenAI-compatible `/v1` API on `http://127.0.0.1:8080/v1`. Built with CMake backend flags `GGML_CUDA` / `GGML_VULKAN` / `GGML_OPENVINO` (`setup.py:511-532`).
-- KoboldCPP - Fallback inference binary downloaded from GitHub releases (`setup.py:41` `KOBOLD_URLS`), same OpenAI-compatible API surface.
-- Tokio 1.50.0 - Async runtime for the Rust agent (`agent-rs/Cargo.lock`).
-- Axum 0.7.9 - Web API server for web UI mode (`agent-rs/src/server.rs`), routes `/chat`, `/health`, `/v1/status`, `/v1/tools`, `/v1/context`, port 3000 by default.
-- Ratatui 0.26/0.29 + crossterm 0.27 + tachyonfx 0.11.1 + tui-input + throbber-widgets-tui - TUI mode (`agent-rs/src/tui.rs`).
-- React 19.2 + Vite 8 + Tailwind CSS 3.4 - Web UI (`web-ui/`).
+**Core (Python):**
+- `requests` — HTTP client for model downloads, server health checks, benchmark calls
+- `tqdm` — Progress bars for model downloads
+- `openai` — OpenAI-compatible API client for LLM server communication
+- `huggingface_hub` — HuggingFace model discovery and download
+- `cmake` (Python package) — Build system for llama.cpp
 
-**Testing:**
-- pytest (Python; `tests/test_*.py`, `pytest-asyncio`, `pytest-cov` installed in CI at `.github/workflows/ci.yml:21`)
-- cargo test with `mockall` 0.13, `mockito` 1.4, `tempfile` 3.10 as dev-dependencies (`agent-rs/Cargo.toml:66-69`); 35 `#[cfg(test)]` modules across `agent-rs/src/`
-- Rust benchmark/eval harness: `tests/eval.py` + `tests/dataset.json` (agentic tool-call benchmark, judge via local model at `HELIX_JUDGE_URL`)
+**Core (Rust — agent-rs):**
+- `axum` 0.7 — HTTP web server for the agent API and web interface backend
+- `tokio` 1.43 — Async runtime with full feature set
+- `reqwest` 0.12.9 — Async HTTP client (json + stream features)
+- `rustyline` 15 — Terminal readline for TUI input
+- `ratatui` 0.26 — Terminal UI rendering framework
+- `crossterm` 0.27 — Cross-platform terminal manipulation
+- `tui-input` 0.8 — TUI input handling
+- `serde` / `serde_json` — Serialization/deserialization
+- `schemars` — JSON schema generation for tool definitions
+
+**Core (Rust — AI/ML/System):**
+- `async-openai` 0.33.1 — Async OpenAI-compatible client
+- `tiktoken-rs` 0.9.1 — Token counting for context management
+- `sysinfo` 0.38.4 — System info detection (CPU, memory, GPU)
+- `bollard` 0.20.2 — Docker client (sandboxing support)
+- `petgraph` 0.6 — Graph data structure for routing/classification
+- `tree-sitter` / `tree-sitter-rust` — Code parsing and syntax analysis
+- `tokio-stream` / `futures-util` — Stream processing for SSE events
+
+**Core (Rust — TUI/UX):**
+- `tachyonfx` 0.11.1 — Terminal animation effects
+- `throbber-widgets-tui` 0.4.0 — Loading spinner widgets
+- `evtx` 0.8.1 — Windows Event Log parsing
+- `inquire` 0.9 — Interactive prompts
+
+**Core (Rust — Security/Path):**
+- `path-security` 0.2.0 — Path traversal protection
+- `shell-sanitize` 0.1.0 — Shell command sanitization
+- `soft-canonicalize` 0.5.6 — Safe path canonicalization
+- `governor` 0.6 — Rate limiting
+- `windows-service` 0.8.0 / `service-manager` 0.11 — Windows service support
+
+**Web UI (React/TypeScript):**
+- `react` ^19.2.4 — UI framework
+- `react-dom` ^19.2.4 — DOM rendering
+- `react-markdown` ^10.1.0 — Markdown rendering
+- `rehype-raw` ^7.0.0 — Raw HTML in markdown
+- `lucide-react` ^0.577.0 — Icon library
+- `vite` ^8.0.1 — Build tool and dev server
+- `tailwindcss` ^3.4.19 — CSS styling
+- `typescript` ~5.9.3 — TypeScript compiler
+- `@vitejs/plugin-react` ^6.0.1 — Vite React plugin
+- `eslint` ^9.39.4 — Linting
 
 **Build/Dev:**
-- CMake - llama.cpp build (`-DCMAKE_BUILD_TYPE=Release`)
-- Vite 8 + `@vitejs/plugin-react` - web dev server / bundler (`web-ui/vite.config.ts`)
-- ESLint 9 flat config + typescript-eslint - web linting (`web-ui/eslint.config.js`)
-- GitHub Actions - CI (`push`/`pull_request` on `main`)
+- `cmake` — Build system for llama.cpp (C++ compilation)
+- `ninja` (via cmake) — Build backend
+- `git` — Repository management and llama.cpp cloning
+- GitHub Actions — CI pipeline (`.github/workflows/ci.yml`)
 
 ## Key Dependencies
 
-**Critical:**
-- `reqwest` 0.12.28 - All HTTP: LLM API calls, web research fetches, backend probing (`agent-rs/src/main.rs:352`, `agent-rs/src/server.rs:254`, `agent-rs/src/agent_core/web_research/worker.rs`)
-- `serde` / `serde_json` 1.0.228 - Config bridge from Python, tool schemas, API payloads
-- `rusqlite` 0.39.0 (bundled) - Embedded SQLite for audit log, context engine, and evidence store (no external DB server)
-- `gbnf` 0.2.6 - GBNF grammar generation constraining the model to valid tool-call JSON (`agent-rs/src/tools.rs:776` `generate_tool_grammar`)
-- `tiktoken-rs` 0.9.1 - cl100k_base token counting for context budgeting (`agent-rs/src/tokens.rs`)
-- `schemars` 1.2.1 - JSON Schema generation for tool definitions
-- `bollard` 0.20.2 - Docker API client for sandboxed interpreter execution (`agent-rs/src/security/sandbox.rs`)
-- `huggingface_hub` (Python) - GGUF model downloads with revision support (`scripts/model_install.py:107`)
-- `async-openai` 0.33.1 - Declared in `agent-rs/Cargo.toml:15` but NOT referenced anywhere in `agent-rs/src/`; the agent talks to the OpenAI-compatible endpoint via raw `reqwest` instead. Candidate for removal.
+**Critical (LLM Inference):**
+- `llama.cpp` (gerganov/llama.cpp) — Core LLM inference engine, built with CUDA/Vulkan/OpenVINO/CPU backends
+- `KoboldCPP` (LostRuins/koboldcpp) — Fallback inference binary (downloaded via setup.py)
+- GGUF model format — All models are quantized GGUF files (Q4_K_M, Q5_K_M, Q8_0, IQ4_NL)
+
+**Critical (Python):**
+- `requests` — All HTTP communication (model downloads, server health, benchmarks)
+- `openai` — OpenAI-compatible chat/completions API client
+- `huggingface_hub` — Model registry interaction
+
+**Critical (Rust):**
+- `axum` + `tokio` — Web server and async runtime
+- `reqwest` — HTTP client for LLM server communication
+- `rusqlite` 0.39 — Audit database storage (bundled SQLite)
+- `async-openai` — Async OpenAI protocol client
 
 **Infrastructure:**
-- `axum` 0.7.9 + `tower-http` (CORS) - local web API
-- `tree-sitter` 0.24.7 + `tree-sitter-rust` 0.23 - symbol extraction for codebase indexing (`agent-rs/src/context/indexer.rs`)
-- `governor` 0.6.3 - rate limiting for web fetches (2 req/s, `agent-rs/src/agent_core/web_research/worker.rs:42`)
-- `scraper` 0.21 + `htmd` 0.1.6 - HTML parsing → Markdown for web research
-- `evtx` 0.8.5 - Windows Event Log parsing (`agent-rs/src/agent_core/diagnostics/logs.rs:84`)
-- `windows-service` 0.8.0 + `service-manager` 0.11 - Windows service diagnostics/repair (`agent-rs/src/agent_core/diagnostics/system.rs:163`, `agent-rs/src/agent_core/repair/tools.rs`)
-- `sysinfo` 0.38, `network-interface`, `num_cpus` - system stats and hardware detection
-- `petgraph` 0.6 - graph structures (code dependency analysis)
-- `rustyline` 15 - terminal REPL
-- `inquire` 0.9 - interactive prompts
-- `sha2`, `hex` - audit chain hashing and evidence fingerprints
-- `governor` rate limiter + `soft-canonicalize` / `path-security` / `shell-sanitize` - sandbox/path protections
+- `bollard` — Docker client for sandboxing (SEC-01)
+- `tiktoken-rs` — Token counting
 
 ## Configuration
 
 **Environment:**
-- No `.env` files exist. All configuration is via `scripts/config.py` (generated/tuned by `setup.py:1025` `generate_config`) plus `HELIX_*` environment variable overrides.
-- `scripts/config.py` holds: `MODEL_NAME`, `MODEL_PATH`, `AVAILABLE_MODELS`, `MODEL_CATALOG` (static variant catalog for Qwen-3.6-27B/35B-MoE and Gemma-4-E4B), `SERVER_HOST=127.0.0.1`, `SERVER_PORT=8080`, `BASE_URL=http://127.0.0.1:8080/v1`, `GPU_LAYERS`, `CONTEXT_SIZE`, `CPU_THREADS`, `BATCH_SIZE`, `UBATCH_SIZE`, `BACKEND_HINT`, `KOBOLD_BIN`, `KOBOLDCPP_ARGS`, `CHAT_SYSTEM_PROMPT`, `AGENTIC_SYSTEM_PROMPT`, `REQUIRE_CONFIRMATION`, `TOOL_PERMISSION_TIER`, `LOG_COMMANDS`, `LOG_DIR=logs/`, `AUDIT_ENABLED`, `AUDIT_DB_PATH=logs/audit.db`, `DANGEROUS_COMMANDS`.
-- The Rust agent loads this via a Python bridge: `config.rs:64` `load_from_python()` executes `config.py` and parses JSON.
-
-**Key env vars (all optional):**
-- `HELIX_UI_MODE` (`terminal`|`tui`|`web`), `HELIX_EXEC_MODE` (`agentic`|`chat`), `AGENT_PERSONA` (`coder`|`researcher`|`os_assistant`)
-- `HELIX_MODEL_NAME`, `HELIX_MODEL_PATH`, `HELIX_SERVER_PORT` (default 8080), `HELIX_PORT` (web API, default 3000)
-- `HELIX_GPU_LAYERS`, `HELIX_BACKEND_HINT`, `HELIX_CPU_THREADS`, `HELIX_BATCH_SIZE`, `HELIX_UBATCH_SIZE`, `HELIX_CONTEXT_SIZE`, `HELIX_FALLBACK_GPU_LAYERS`, `HELIX_FALLBACK_BACKEND_HINT`, `HELIX_RUNTIME_PROFILE`, `HELIX_GPU_VRAM_GB`
-- `HELIX_MIN_TOK_S`, `HELIX_MIN_CONTEXT_SIZE`, `HELIX_LOW_END_MODE`, `HELIX_RUN_AGENTIC_PREFLIGHT`
-- `HELIX_CHAT_MAX_TOKENS` (default 1024), `HELIX_HTTP_RETRY_DELAY_MS`, `HELIX_SERVER_STARTUP_TIMEOUT_S`, `HELIX_FORCE_TOOL_GRAMMAR`
-- Eval: `HELIX_JUDGE_URL`, `HELIX_JUDGE_TIMEOUT_S`, `HELIX_EVAL_MAX_TASKS`, `HELIX_EVAL_CATEGORIES`, `AGENT_BIN`, `KOBOLDCPP_ARGS`
+- `scripts/config.py` — Central Python configuration (server host/port, model paths, GPU layers, context size, batch sizes)
+- `agent-rs/src/config.rs` — Rust AppConfig struct (deserialized from TOML/JSON)
+- `scripts/onboarding_profile.py` — User profile persistence at `~/.helix/onboarding_profile.json`
+- Environment variable overrides: `HELIX_MODEL_NAME`, `HELIX_MODEL_PATH`, `HELIX_SERVER_PORT`, `HELIX_BACKEND_HINT`, `HELIX_GPU_LAYERS`, `HELIX_CONTEXT_SIZE`, `HELIX_CPU_THREADS`, `HELIX_EXEC_MODE`, `HELIX_UI_MODE`, `HELIX_JUDGE_URL`, `HELIX_EVAL_MAX_TASKS`, `HELIX_RUN_AGENTIC_PREFLIGHT`, `HELIX_LOW_END_MODE`, `HELIX_GPU_VRAM_GB`
 
 **Build:**
-- `setup.py` - full first-run setup: hardware detection (`scripts/system_check.py`), Rust install, llama.cpp clone+build with backend fallback chain `cuda → vulkan → cpu` (`setup.py:454`), KoboldCPP download, model download from HuggingFace, token-speed gate (≥10 tok/s default, `setup.py:818`), optional agentic benchmark preflight.
-- `web-ui/tsconfig*.json`, `web-ui/vite.config.ts`, `web-ui/eslint.config.js`, `web-ui/tailwind.config.js`, `web-ui/postcss.config.js`
+- `agent-rs/Cargo.toml` — Rust package manifest (edition 2024, all dependencies pinned)
+- `web-ui/package.json` — Node.js package manifest
+- `setup.py` — Unified installer (detects hardware, builds llama.cpp, installs Rust toolchain, generates config)
+- `llama.cpp/CMakeLists.txt` — CMake build configuration (built with backend flags: GGML_CUDA, GGML_VULKAN, GGML_OPENVINO)
+
+**Key Config Values:**
+- `SERVER_HOST = "127.0.0.1"` (localhost only)
+- `SERVER_PORT = 8080` (configurable via `HELIX_SERVER_PORT`)
+- `BASE_URL = f"http://{SERVER_HOST}:{SERVER_PORT}/v1"` (OpenAI-compatible API)
+- Models stored in `models/` directory as `.gguf` files
+- Logs stored in `logs/` directory
+- Audit database at `logs/audit.db`
 
 ## Platform Requirements
 
 **Development:**
-- Python 3.10+, Rust toolchain (rustup), Node.js + npm (web mode only)
-- Windows: Visual Studio Build Tools (C++ workload, `vcvars64.bat`), winget or PowerShell for auto-install
-- Linux: `--break-system-packages` pip flag used for system Python (`setup.py:105`)
-- CMake; optional CUDA Toolkit, Vulkan SDK, OpenVINO; optional Docker daemon for sandboxed execution
-- OS detection uses `nvidia-smi` (`scripts/config.py:47`), `wmic` (`scripts/system_check.py:131`), `/proc/cpuinfo` (`scripts/system_check.py:92`)
+- Python 3.10+ with pip
+- Rust toolchain (rustup)
+- CMake 3.x+
+- Git
+- Node.js 18+ (for web-ui development)
+- C++ build tools (MSVC on Windows, GCC/Clang on Linux)
+- NVIDIA CUDA toolkit (optional, for CUDA backend)
+- Vulkan SDK (optional, for Vulkan/iGPU backend)
+- OpenVINO (optional, for Intel backend)
 
 **Production:**
-- Local-only desktop app — no deployment target. Requires a GGUF model in `models/` (gitignored) and either a built `llama-server` (`llama.cpp/build/bin/`) or the KoboldCPP fallback binary.
-- Runtime state: `logs/` (logs + `audit.db`), `.helix/` (`helix_context.db` SQLite, gitignored).
+- Deploy target: local machine (Linux, Windows, or macOS)
+- Architecture: x86_64 (AMD64), ARM64 supported via llama.cpp
+- GPU: NVIDIA CUDA GPU (recommended), AMD Vulkan iGPU, Intel OpenVINO, or CPU-only
+- Minimum RAM: 8 GB (Tier 2), 16 GB recommended (Tier 3+)
+- Models: GGUF quantized models in `models/` directory
+
+**Backend Support Matrix:**
+| Backend | GPU | Platform | Build Flag |
+|---------|-----|----------|------------|
+| CUDA | NVIDIA dGPU | Linux/Windows | `GGML_CUDA=ON` |
+| Vulkan | AMD iGPU | Linux/Windows | `GGML_VULKAN=ON` |
+| OpenVINO | Intel iGPU | Linux/Windows | `GGML_OPENVINO=ON` |
+| CPU | None | All | Default |
 
 ---
 
-*Stack analysis: 2026-08-19*
+*Stack analysis: 2026-09-05*
