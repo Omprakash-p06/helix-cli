@@ -44,75 +44,7 @@ from scripts import onboarding_profile
 
 
 # =====================================================================
-# 1. Autonomous Razorpay Recovery Launcher (--recover bypass mode)
-# =====================================================================
-
-def run_recovery_mode(forwarded_args):
-    """Bypasses heavy inference server boot to run the Razorpay recovery demonstration."""
-    print_helix_logo(animated=False)
-    print("=" * 65)
-    print("  HELIX RECOVER — Autonomous Revenue Recovery Launcher")
-    print("=" * 65)
-
-    # Validate Python environment
-    if sys.version_info < (3, 10):
-        print(f"  [!] Python 3.10+ required. Detected: {sys.version.split()[0]}")
-        sys.exit(1)
-
-    # Ensure runtime layout exists
-    for d in ["logs", ".helix", "models"]:
-        os.makedirs(os.path.join(PROJECT_DIR, d), exist_ok=True)
-
-    # Validate Rust toolchain and manifest
-    manifest_path = os.path.join(PROJECT_DIR, "agent-rs", "Cargo.toml")
-    if not os.path.isfile(manifest_path):
-        print(f"  [!] agent-rs manifest not found at: {manifest_path}")
-        sys.exit(1)
-
-    if not shutil.which("cargo"):
-        print("  [!] Cargo toolchain not found on PATH. Run 'python setup.py'.")
-        sys.exit(1)
-
-    # Probe local inference engine availability (non-blocking probe)
-    server_port = int(os.environ.get("HELIX_SERVER_PORT", str(config.SERVER_PORT)))
-    model_online = False
-    try:
-        res = requests.get(f"http://127.0.0.1:{server_port}/v1/models", timeout=1.5)
-        if res.status_code == 200:
-            model_online = True
-    except Exception:
-        pass
-
-    env = os.environ.copy()
-    if model_online:
-        print(f"  [✓] Local inference server detected on port {server_port} (available for semantic diagnosis).")
-        env["HELIX_MODEL_ONLINE"] = "true"
-    else:
-        print(f"  [i] Local model server offline or unreachable.")
-        print(f"  [i] Running autonomous deterministic demonstration diagnosis.")
-        env["HELIX_MODEL_ONLINE"] = "false"
-    print("  [✓] Launching Razorpay Revenue Recovery Agent...\n")
-
-    cmd = ["cargo", "run", "--manifest-path", manifest_path, "--", "recover"] + forwarded_args
-    try:
-        res = subprocess.run(cmd, env=env)
-        sys.exit(res.returncode)
-
-    except KeyboardInterrupt:
-        print("\n  [i] Recovery run cancelled by user.")
-        sys.exit(0)
-
-
-# Check if recovery mode was requested anywhere in CLI arguments
-args_lower = [a.lower() for a in sys.argv[1:]]
-if "--recover" in args_lower or "recover" in args_lower:
-    # Filter out the recover trigger and pass remaining flags (--batch, --eval, --audit)
-    forwarded = [a for a in sys.argv[1:] if a.lower() not in ("--recover", "recover")]
-    run_recovery_mode(forwarded)
-
-
-# =====================================================================
-# 2. Subprocess Lifecycle Management & Graceful Teardown
+# 1. Subprocess Lifecycle Management & Graceful Teardown
 # =====================================================================
 
 class ProcessSupervisor:
@@ -140,6 +72,8 @@ class ProcessSupervisor:
         for name, proc in procs:
             if proc and proc.poll() is None:
                 try:
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     proc.terminate()
                     try:
                         proc.wait(timeout=3)
@@ -182,6 +116,185 @@ def _sig_handler(signum, frame):
 signal.signal(signal.SIGINT, _sig_handler)
 signal.signal(signal.SIGTERM, _sig_handler)
 atexit.register(supervisor.cleanup)
+
+
+def clean_orphaned_servers():
+    pid_file = os.path.join(PROJECT_DIR, "logs", "server.pid")
+    if os.path.exists(pid_file):
+        try:
+            with open(pid_file, "r", encoding="utf-8") as f:
+                pid = int(f.read().strip())
+            print(f"\n  [i] Cleaning previous Helix server process (PID {pid})...")
+            if os.name == 'nt':
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+            os.remove(pid_file)
+        except Exception:
+            pass
+
+
+def wait_for_server_stateful(server_proc, port, server_out_log, server_err_log):
+    """Polls the inference server with stateful progress reporting and bounded timeout."""
+    timeout_s = int(os.environ.get("HELIX_SERVER_STARTUP_TIMEOUT_S", "180"))
+    base_url = f"http://127.0.0.1:{port}/v1/models"
+
+    print("  [STATE: PROCESS_STARTED] Waiting for inference engine API readiness...")
+    start_time = time.time()
+    last_print = start_time
+
+    while time.time() - start_time < timeout_s:
+        if server_proc.poll() is not None:
+            return False, "exited"
+
+        try:
+            res = requests.get(base_url, timeout=2)
+            if res.status_code == 200:
+                print(f"  [STATE: VALIDATING_MODEL] Endpoint /v1/models responded OK (200).")
+                print(f"  [STATE: READY] Inference engine online in {int(time.time() - start_time)}s.")
+                return True, "ready"
+        except Exception:
+            pass
+
+        if time.time() - last_print > 15:
+            elapsed = int(time.time() - start_time)
+            print(f"  [STATE: WAITING_FOR_HEALTH] Initializing model weights ({elapsed}s elapsed)...")
+            last_print = time.time()
+
+        time.sleep(1)
+
+    return False, "timeout"
+
+
+def boot_inference_server(selected_model_name, selected_model_path, server_port, exec_mode="agentic"):
+    """Boot the inference server as a supervised subprocess and wait for readiness."""
+    print(f"\n  [i] Booting Local Engine ({selected_model_name} on port {server_port})...")
+    logs_dir = os.path.join(PROJECT_DIR, "logs")
+    os.makedirs(logs_dir, exist_ok=True)
+    server_out_log = os.path.join(logs_dir, "start_server.stdout.log")
+    server_err_log = os.path.join(logs_dir, "start_server.stderr.log")
+    supervisor.out_fh = open(server_out_log, "w", encoding="utf-8", errors="replace")
+    supervisor.err_fh = open(server_err_log, "w", encoding="utf-8", errors="replace")
+
+    server_env = os.environ.copy()
+    server_env["HELIX_MODEL_NAME"] = selected_model_name
+    server_env["HELIX_MODEL_PATH"] = selected_model_path
+    server_env["HELIX_EXEC_MODE"] = exec_mode
+    server_env["HELIX_SERVER_PORT"] = str(server_port)
+
+    supervisor.server_proc = subprocess.Popen(
+        [sys.executable, os.path.join(PROJECT_DIR, "scripts", "start_server.py")],
+        stdout=supervisor.out_fh,
+        stderr=supervisor.err_fh,
+        cwd=PROJECT_DIR,
+        env=server_env,
+    )
+
+    try:
+        with open(os.path.join(logs_dir, "server.pid"), "w", encoding="utf-8") as pid_f:
+            pid_f.write(str(supervisor.server_proc.pid))
+    except Exception:
+        pass
+
+    ready, startup_state = wait_for_server_stateful(
+        supervisor.server_proc,
+        server_port,
+        server_out_log,
+        server_err_log,
+    )
+    return ready, startup_state, server_out_log, server_err_log
+
+
+# =====================================================================
+# 2. Autonomous Razorpay Recovery Launcher (--recover mode)
+# =====================================================================
+
+def run_recovery_mode(forwarded_args):
+    """Launches Helix Recover (Razorpay demonstration), automatically booting the local LLM if present."""
+    print_helix_logo(animated=False)
+    print("=" * 65)
+    print("  HELIX RECOVER — Autonomous Revenue Recovery Launcher")
+    print("=" * 65)
+
+    # Validate Python environment
+    if sys.version_info < (3, 10):
+        print(f"  [!] Python 3.10+ required. Detected: {sys.version.split()[0]}")
+        sys.exit(1)
+
+    # Ensure runtime layout exists
+    for d in ["logs", ".helix", "models"]:
+        os.makedirs(os.path.join(PROJECT_DIR, d), exist_ok=True)
+
+    # Validate Rust toolchain and manifest
+    manifest_path = os.path.join(PROJECT_DIR, "agent-rs", "Cargo.toml")
+    if not os.path.isfile(manifest_path):
+        print(f"  [!] agent-rs manifest not found at: {manifest_path}")
+        sys.exit(1)
+
+    if not shutil.which("cargo"):
+        print("  [!] Cargo toolchain not found on PATH. Run 'python setup.py'.")
+        sys.exit(1)
+
+    # Probe local inference engine availability (non-blocking probe)
+    server_port = int(os.environ.get("HELIX_SERVER_PORT", str(config.SERVER_PORT)))
+    model_online = False
+    try:
+        res = requests.get(f"http://127.0.0.1:{server_port}/v1/models", timeout=1.5)
+        if res.status_code == 200:
+            model_online = True
+    except Exception:
+        pass
+
+    # If offline, check if a local GGUF model exists and boot the inference server
+    if not model_online:
+        models_dir = os.path.join(PROJECT_DIR, "models")
+        available_models = config.scan_models_directory(models_dir)
+        if available_models:
+            chosen = available_models[0]
+            print(f"  [i] Found local model in models/: {chosen.name}")
+            clean_orphaned_servers()
+            ready, state, out_log, err_log = boot_inference_server(chosen.name, chosen.path, server_port)
+            if ready:
+                model_online = True
+            else:
+                print(f"  [!] Inference server failed to reach readiness ({state}).")
+                print("  [i] Falling back to deterministic demonstration diagnosis.")
+        else:
+            print("  [i] No GGUF model found in models/ directory.")
+            print("  [i] Running autonomous deterministic demonstration diagnosis.")
+
+    env = os.environ.copy()
+    env["HELIX_SERVER_PORT"] = str(server_port)
+    if model_online:
+        print(f"  [✓] Local inference server online on port {server_port} (available for semantic diagnosis).")
+        env["HELIX_MODEL_ONLINE"] = "true"
+    else:
+        print("  [i] Local model server offline or unreachable.")
+        print("  [i] Running autonomous deterministic demonstration diagnosis.")
+        env["HELIX_MODEL_ONLINE"] = "false"
+    print("  [✓] Launching Razorpay Revenue Recovery Agent...\n")
+
+    cmd = ["cargo", "run", "--manifest-path", manifest_path, "--", "recover"] + forwarded_args
+    try:
+        res = subprocess.run(cmd, env=env)
+        supervisor.cleanup()
+        sys.exit(res.returncode)
+
+    except KeyboardInterrupt:
+        print("\n  [i] Recovery run cancelled by user.")
+        supervisor.cleanup()
+        sys.exit(0)
+
+
+# Check if recovery mode was requested anywhere in CLI arguments
+args_lower = [a.lower() for a in sys.argv[1:]]
+if "--recover" in args_lower or "recover" in args_lower:
+    # Filter out the recover trigger and pass remaining flags (--batch, --eval, --audit)
+    forwarded = [a for a in sys.argv[1:] if a.lower() not in ("--recover", "recover")]
+    run_recovery_mode(forwarded)
 
 
 # =====================================================================
@@ -323,59 +436,9 @@ def find_free_port(start_port, max_attempts=10):
     return None
 
 
-def clean_orphaned_servers():
-    pid_file = os.path.join(PROJECT_DIR, "logs", "server.pid")
-    if os.path.exists(pid_file):
-        try:
-            with open(pid_file, "r", encoding="utf-8") as f:
-                pid = int(f.read().strip())
-            print(f"\n  [i] Cleaning previous Helix server process (PID {pid})...")
-            if os.name == 'nt':
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
-                try:
-                    os.kill(pid, 9)
-                except OSError:
-                    pass
-            os.remove(pid_file)
-        except Exception:
-            pass
-
-
 # =====================================================================
-# 4. Stateful Health Checking & Status Display
+# 4. Status Display
 # =====================================================================
-
-def wait_for_server_stateful(server_proc, port, server_out_log, server_err_log):
-    """Polls the inference server with stateful progress reporting and bounded timeout."""
-    timeout_s = int(os.environ.get("HELIX_SERVER_STARTUP_TIMEOUT_S", "180"))
-    base_url = f"http://127.0.0.1:{port}/v1/models"
-
-    print("  [STATE: PROCESS_STARTED] Waiting for inference engine API readiness...")
-    start_time = time.time()
-    last_print = start_time
-
-    while time.time() - start_time < timeout_s:
-        if server_proc.poll() is not None:
-            return False, "exited"
-
-        try:
-            res = requests.get(base_url, timeout=2)
-            if res.status_code == 200:
-                print(f"  [STATE: VALIDATING_MODEL] Endpoint /v1/models responded OK (200).")
-                print(f"  [STATE: READY] Inference engine online in {int(time.time() - start_time)}s.")
-                return True, "ready"
-        except Exception:
-            pass
-
-        if time.time() - last_print > 15:
-            elapsed = int(time.time() - start_time)
-            print(f"  [STATE: WAITING_FOR_HEALTH] Initializing model weights ({elapsed}s elapsed)...")
-            last_print = time.time()
-
-        time.sleep(1)
-
-    return False, "timeout"
 
 
 def print_subsystem_status(selected_model_name, interface_choice, exec_mode, server_port):
@@ -494,39 +557,12 @@ def main():
     clean_orphaned_servers()
 
     # Boot the inference server
-    print("\n  [i] Booting Local Engine...")
-    logs_dir = os.path.join(PROJECT_DIR, "logs")
-    server_out_log = os.path.join(logs_dir, "start_server.stdout.log")
-    server_err_log = os.path.join(logs_dir, "start_server.stderr.log")
-    supervisor.out_fh = open(server_out_log, "w", encoding="utf-8", errors="replace")
-    supervisor.err_fh = open(server_err_log, "w", encoding="utf-8", errors="replace")
-
-    server_env = os.environ.copy()
-    server_env["HELIX_MODEL_NAME"] = selected_model_name
-    server_env["HELIX_MODEL_PATH"] = selected_model_path
-    server_env["HELIX_EXEC_MODE"] = exec_mode
-    server_env["HELIX_SERVER_PORT"] = os.environ.get("HELIX_SERVER_PORT", str(config.SERVER_PORT))
-
-    supervisor.server_proc = subprocess.Popen(
-        [sys.executable, os.path.join(PROJECT_DIR, "scripts", "start_server.py")],
-        stdout=supervisor.out_fh,
-        stderr=supervisor.err_fh,
-        cwd=PROJECT_DIR,
-        env=server_env,
-    )
-
-    try:
-        with open(os.path.join(logs_dir, "server.pid"), "w", encoding="utf-8") as pid_f:
-            pid_f.write(str(supervisor.server_proc.pid))
-    except Exception:
-        pass
-
-    # Stateful health check
-    ready, startup_state = wait_for_server_stateful(
-        supervisor.server_proc,
-        int(server_env["HELIX_SERVER_PORT"]),
-        server_out_log,
-        server_err_log,
+    server_port = int(os.environ.get("HELIX_SERVER_PORT", str(config.SERVER_PORT)))
+    ready, startup_state, server_out_log, server_err_log = boot_inference_server(
+        selected_model_name,
+        selected_model_path,
+        server_port,
+        exec_mode=exec_mode,
     )
 
     if not ready:

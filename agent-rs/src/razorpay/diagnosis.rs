@@ -20,6 +20,9 @@ pub struct DiagnosisToolInput {
 pub struct DiagnosisToolOutput {
     pub diagnosis: String,
     pub confidence: f64,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
     pub evidence: Vec<String>,
 }
 
@@ -65,19 +68,41 @@ impl DiagnosisEngine {
         event: &PaymentEvent,
         output: DiagnosisToolOutput,
     ) -> Diagnosis {
-        let category = match output.diagnosis.to_uppercase().as_str() {
-            "TRANSIENT_BANK_FAILURE" => FailureCategory::TRANSIENT_BANK_FAILURE,
-            "NETWORK_TIMEOUT" => FailureCategory::NETWORK_TIMEOUT,
-            "INSUFFICIENT_FUNDS" => FailureCategory::INSUFFICIENT_FUNDS,
-            "FRAUD_SUSPECTED" => FailureCategory::FRAUD_SUSPECTED,
-            "DUPLICATE_PAYMENT" => FailureCategory::DUPLICATE_PAYMENT,
-            "CUSTOMER_ABANDONMENT" => FailureCategory::CUSTOMER_ABANDONMENT,
-            "EXPIRED_PAYMENT" => FailureCategory::EXPIRED_PAYMENT,
-            _ => FailureCategory::UNKNOWN_FAILURE,
+        let norm = output.diagnosis.trim().to_uppercase().replace(['-', ' '], "_");
+        let category = if norm.contains("TRANSIENT") || norm.contains("BANK") || norm.contains("GATEWAY") || norm.contains("ISSUER") {
+            FailureCategory::TRANSIENT_BANK_FAILURE
+        } else if norm.contains("TIMEOUT") || norm.contains("NETWORK") {
+            FailureCategory::NETWORK_TIMEOUT
+        } else if norm.contains("INSUFFICIENT") || norm.contains("FUNDS") || norm.contains("BALANCE") {
+            FailureCategory::INSUFFICIENT_FUNDS
+        } else if norm.contains("FRAUD") || norm.contains("RISK") {
+            FailureCategory::FRAUD_SUSPECTED
+        } else if norm.contains("DUPLICATE") || norm.contains("IDEMPOTEN") {
+            FailureCategory::DUPLICATE_PAYMENT
+        } else if norm.contains("ABANDON") || norm.contains("CANCEL") || norm.contains("DROPPED") {
+            FailureCategory::CUSTOMER_ABANDONMENT
+        } else if norm.contains("EXPIRE") {
+            FailureCategory::EXPIRED_PAYMENT
+        } else {
+            match norm.as_str() {
+                "TRANSIENT_BANK_FAILURE" => FailureCategory::TRANSIENT_BANK_FAILURE,
+                "NETWORK_TIMEOUT" => FailureCategory::NETWORK_TIMEOUT,
+                "INSUFFICIENT_FUNDS" => FailureCategory::INSUFFICIENT_FUNDS,
+                "FRAUD_SUSPECTED" => FailureCategory::FRAUD_SUSPECTED,
+                "DUPLICATE_PAYMENT" => FailureCategory::DUPLICATE_PAYMENT,
+                "CUSTOMER_ABANDONMENT" => FailureCategory::CUSTOMER_ABANDONMENT,
+                "EXPIRED_PAYMENT" => FailureCategory::EXPIRED_PAYMENT,
+                _ => FailureCategory::UNKNOWN_FAILURE,
+            }
         };
 
         let confidence = output.confidence.clamp(0.0, 1.0);
         let mut evidence = output.evidence;
+        if let Some(r) = output.reason {
+            if !r.trim().is_empty() && !evidence.contains(&r) {
+                evidence.insert(0, r);
+            }
+        }
         if evidence.is_empty() {
             evidence = self.collect_evidence(event, &category);
         }
@@ -125,14 +150,94 @@ impl DiagnosisEngine {
         &self,
         event: &PaymentEvent,
     ) -> Result<Diagnosis, String> {
-        let tool_input = self.create_tool_input(event);
-        let simulated_output = DiagnosisToolOutput {
-            diagnosis: tool_input.reason.clone(),
-            confidence: self.score_confidence(event, &event.reason),
-            evidence: self.collect_evidence(event, &event.reason),
+        let server_port = std::env::var("HELIX_SERVER_PORT")
+            .ok()
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(8080);
+        let server_host = std::env::var("HELIX_SERVER_HOST")
+            .unwrap_or_else(|_| "127.0.0.1".to_string());
+        let endpoint = format!("http://{}:{}/v1/chat/completions", server_host, server_port);
+
+        let system_prompt = "You are an autonomous AI Revenue Recovery Diagnostic Engine for Razorpay.\n\
+Analyze the payment failure telemetry and determine the root cause category.\n\
+Choose exactly ONE category:\n\
+- TRANSIENT_BANK_FAILURE (issuer bank downtime, temporary switch processing error)\n\
+- NETWORK_TIMEOUT (gateway timeout, network drop)\n\
+- INSUFFICIENT_FUNDS (customer balance depleted)\n\
+- FRAUD_SUSPECTED (risk score high, velocity blocked)\n\
+- DUPLICATE_PAYMENT (duplicate transaction or idempotency conflict)\n\
+- CUSTOMER_ABANDONMENT (checkout window closed, user aborted)\n\
+- EXPIRED_PAYMENT (session / auth window expired)\n\
+- UNKNOWN_FAILURE (unclassified failure)\n\n\
+Respond STRICTLY with a JSON object in this exact schema (no markdown outside JSON):\n\
+{\n  \"diagnosis\": \"<CATEGORY_NAME>\",\n  \"confidence\": 0.90,\n  \"reason\": \"<brief explanation>\",\n  \"evidence\": [\"<point 1>\", \"<point 2>\"]\n}";
+
+        let user_prompt = format!(
+            "Payment Event Telemetry:\n- Payment ID: {}\n- Amount: ₹{:.2} ({} paise)\n- Method: {:?}\n- Status: {}\n- Reported Error: {:?}\n- Attempts so far: {}\n- Customer Type: {:?}\n- Customer ID: {}",
+            event.payment_id,
+            event.amount as f64 / 100.0,
+            event.amount,
+            event.method,
+            event.status,
+            event.reason,
+            event.attempts,
+            event.customer_type,
+            event.customer_id
+        );
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .build()
+            .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+
+        let payload = serde_json::json!({
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ],
+            "temperature": 0.1,
+            "max_tokens": 256,
+            "response_format": {"type": "json_object"}
+        });
+
+        let response = client
+            .post(&endpoint)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("HTTP request to {} failed: {}", endpoint, e))?;
+
+        if !response.status().is_success() {
+            return Err(format!("Inference server returned HTTP {}", response.status()));
+        }
+
+        let resp_val: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|e| format!("Failed to parse response JSON: {}", e))?;
+
+        let content = resp_val
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+            .and_then(|c| c.as_str())
+            .ok_or_else(|| "Response missing choices[0].message.content".to_string())?;
+
+        let json_str = if let Some(start) = content.find('{') {
+            if let Some(end) = content.rfind('}') {
+                &content[start..=end]
+            } else {
+                content
+            }
+        } else {
+            content
         };
 
-        Ok(self.diagnose_from_llm_output(event, simulated_output))
+        let tool_output: DiagnosisToolOutput = serde_json::from_str(json_str)
+            .map_err(|e| format!("Failed to deserialize model JSON ({}): {}", json_str, e))?;
+
+        Ok(self.diagnose_from_llm_output(event, tool_output))
     }
 
     /// Classifies the payment event failure category, applying heuristics if the reason is unknown.

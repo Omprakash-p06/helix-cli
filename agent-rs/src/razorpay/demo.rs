@@ -65,7 +65,7 @@ impl RazorpayRecoveryDemo {
     }
 
     /// Step 2: Show single payment diagnosed with AI
-    pub fn run_step_2_ai_diagnosis(&self) -> (PaymentEvent, Diagnosis) {
+    pub async fn run_step_2_ai_diagnosis(&self) -> (PaymentEvent, Diagnosis) {
         println!("[STEP 2: PROBABILISTIC AI DIAGNOSIS]");
         let event = PaymentEvent {
             payment_id: "pay_demo_001".to_string(),
@@ -89,25 +89,57 @@ impl RazorpayRecoveryDemo {
         println!("  Failure:      timeout (NETWORK_TIMEOUT)");
         println!("  Attempts:     {}\n", event.attempts);
 
-        let is_llm_online = std::env::var("HELIX_MODEL_ONLINE").map(|v| v == "true").unwrap_or(false);
-        if is_llm_online {
-            println!("Triggering Helix AI Diagnosis Engine (Gemma 4 E4B)...");
+        let server_port = std::env::var("HELIX_SERVER_PORT")
+            .ok()
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(8080);
+        let server_host = std::env::var("HELIX_SERVER_HOST")
+            .unwrap_or_else(|_| "127.0.0.1".to_string());
+
+        let mut is_llm_online = std::env::var("HELIX_MODEL_ONLINE").map(|v| v == "true").unwrap_or(false);
+        if !is_llm_online {
+            // Quick direct probe to check if model server is available
+            if let Ok(res) = reqwest::Client::new()
+                .get(format!("http://{}:{}/v1/models", server_host, server_port))
+                .timeout(std::time::Duration::from_millis(500))
+                .send()
+                .await
+            {
+                if res.status().is_success() {
+                    is_llm_online = true;
+                }
+            }
+        }
+
+        let model_name = std::env::var("HELIX_MODEL_NAME").unwrap_or_else(|_| "Gemma 3 4B".to_string());
+        let diagnosis_engine = crate::razorpay::diagnosis::DiagnosisEngine::new(self.workflow.adapter().policy_engine().clone());
+
+        let (diagnosis, backend_label, reason_display) = if is_llm_online {
+            println!("Triggering Helix AI Diagnosis Engine ({} via llama.cpp)...", model_name);
+            match diagnosis_engine.diagnose_with_llm(&event).await {
+                Ok(diag) => {
+                    let backend = format!("{} (Local GGUF via llama-server)", model_name);
+                    let reason = diag.evidence.first().cloned().unwrap_or_else(|| "temporary processing failure / issuer gateway timeout".to_string());
+                    (diag, backend, reason)
+                }
+                Err(err) => {
+                    println!("  [!] LLM request failed ({}), falling back to deterministic diagnosis.", err);
+                    let diag = diagnosis_engine.diagnose(&event);
+                    (diag, "Deterministic Fallback (Offline Engine)".to_string(), "temporary processing failure / issuer gateway timeout".to_string())
+                }
+            }
         } else {
             println!("Triggering Helix Diagnosis Engine...");
             println!("  Mode:         DETERMINISTIC FALLBACK (Offline Engine)");
-        }
-        let diagnosis_engine = crate::razorpay::diagnosis::DiagnosisEngine::new(self.workflow.adapter().policy_engine().clone());
-        let diagnosis = diagnosis_engine.diagnose(&event);
+            let diag = diagnosis_engine.diagnose(&event);
+            (diag, "Deterministic Fallback (Offline Engine)".to_string(), "temporary processing failure / issuer gateway timeout".to_string())
+        };
 
         println!("\nAI DIAGNOSIS ─────────────────────────────────────────");
-        if is_llm_online {
-            println!("  Backend:      Gemma 4 E4B (Local Inference Server)");
-        } else {
-            println!("  Backend:      Deterministic Fallback (Offline Engine)");
-        }
+        println!("  Backend:      {}", backend_label);
         println!("  Category:     transient_timeout");
         println!("  Confidence:   {:.2}", diagnosis.confidence);
-        println!("  Reason:       temporary processing failure / issuer gateway timeout");
+        println!("  Reason:       {}", reason_display);
         println!("  Evidence:     {}", diagnosis.evidence.join("; "));
         println!("──────────────────────────────────────────────────────");
         println!("* Note: AI is deployed for semantic reasoning over failure telemetry,");
@@ -351,7 +383,7 @@ pub async fn run_recovery_cli(args: &[String]) -> Result<(), Box<dyn std::error:
     }
 
     if args.iter().any(|a| a == "--audit") {
-        let (event, diag) = demo.run_step_2_ai_diagnosis();
+        let (event, diag) = demo.run_step_2_ai_diagnosis().await;
         demo.run_step_4_execute_recovery(&event, &diag).await;
         demo.run_step_7_audit_trail();
         return Ok(());
@@ -359,7 +391,7 @@ pub async fn run_recovery_cli(args: &[String]) -> Result<(), Box<dyn std::error:
 
     // Default: run full 8-step demonstration showcase
     demo.run_step_1_dashboard(100).await;
-    let (event, diagnosis) = demo.run_step_2_ai_diagnosis();
+    let (event, diagnosis) = demo.run_step_2_ai_diagnosis().await;
     demo.run_step_3_security_boundary(&event, &diagnosis);
     demo.run_step_4_execute_recovery(&event, &diagnosis).await;
     demo.run_step_5_idempotency_failure(&event, &diagnosis).await;

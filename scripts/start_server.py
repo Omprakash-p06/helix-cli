@@ -84,6 +84,11 @@ def apply_runtime_overrides():
 def resolve_runtime_model():
     model_path = os.environ.get("HELIX_MODEL_PATH", "").strip() or config.MODEL_PATH
     model_name = os.environ.get("HELIX_MODEL_NAME", "").strip() or getattr(config, "MODEL_NAME", os.path.basename(model_path))
+    if not os.path.exists(model_path):
+        discovered = config.scan_models_directory()
+        if discovered:
+            model_path = discovered[0].path
+            model_name = discovered[0].name
     if model_name:
         profile = config.build_model_entry(model_name, config.DETECTED_VRAM_GB)
         config.GPU_LAYERS = profile["gpu_layers"]
@@ -94,20 +99,33 @@ def resolve_runtime_model():
     return model_name, model_path
 
 
+def find_llama_server_binary():
+    """Locate the llama-server binary across standard build locations."""
+    os_name = platform.system()
+    candidate_names = ["llama-server.exe", "llama-server"] if os_name == "Windows" else ["llama-server"]
+    search_dirs = [
+        os.path.join(PROJECT_DIR, "llama.cpp", "build", "bin", "Release"),
+        os.path.join(PROJECT_DIR, "llama.cpp", "build", "bin"),
+        os.path.join(PROJECT_DIR, "llama.cpp", "build", "Release"),
+        os.path.join(PROJECT_DIR, "llama.cpp", "build"),
+        os.path.join(PROJECT_DIR, "build", "bin", "Release"),
+        os.path.join(PROJECT_DIR, "build", "bin"),
+    ]
+    searched = []
+    for d in search_dirs:
+        for name in candidate_names:
+            candidate = os.path.join(d, name)
+            searched.append(candidate)
+            if os.path.isfile(candidate):
+                return candidate, searched
+    return None, searched
+
+
 def run_llama_server(model_path):
     """Attempt to start llama-server from the local llama.cpp build."""
     print("Attempting to start llama-server...")
-    os_name = platform.system()
-    candidate_names = ["llama-server.exe", "llama-server"] if os_name == "Windows" else ["llama-server"]
-    llama_bin = ""
-    for name in candidate_names:
-        candidate = os.path.join(PROJECT_DIR, "llama.cpp", "build", "bin", name)
-        if os.path.exists(candidate):
-            llama_bin = candidate
-            break
-
+    llama_bin, searched = find_llama_server_binary()
     if not llama_bin:
-        searched = [os.path.join(PROJECT_DIR, "llama.cpp", "build", "bin", name) for name in candidate_names]
         print("  llama-server not found. Searched:")
         for path in searched:
             print(f"    - {path}")
