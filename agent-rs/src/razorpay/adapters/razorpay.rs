@@ -53,17 +53,25 @@ pub struct RazorpayAdapter {
     test_mode: bool,
     policy_engine: PolicyEngine,
     idempotency_store: Arc<Mutex<IdempotencyStore>>,
+    api_key: String,
 }
 
 impl RazorpayAdapter {
     pub fn new(base_url: String, policy_engine: PolicyEngine) -> Self {
+        let api_key = std::env::var("RAZORPAY_API_KEY").unwrap_or_default();
         Self {
             client: Client::new(),
             base_url,
             test_mode: true, // Test-mode only; production keys never referenced
             policy_engine,
             idempotency_store: Arc::new(Mutex::new(IdempotencyStore::new(3600))),
+            api_key,
         }
+    }
+
+    pub fn with_api_key(mut self, api_key: String) -> Self {
+        self.api_key = api_key;
+        self
     }
 
     pub fn with_idempotency_store(
@@ -71,17 +79,23 @@ impl RazorpayAdapter {
         policy_engine: PolicyEngine,
         idempotency_store: Arc<Mutex<IdempotencyStore>>,
     ) -> Self {
+        let api_key = std::env::var("RAZORPAY_API_KEY").unwrap_or_default();
         Self {
             client: Client::new(),
             base_url,
             test_mode: true,
             policy_engine,
             idempotency_store,
+            api_key,
         }
     }
 
     pub fn is_test_mode(&self) -> bool {
         self.test_mode
+    }
+
+    pub fn api_key(&self) -> &str {
+        &self.api_key
     }
 
     pub fn policy_engine(&self) -> &PolicyEngine {
@@ -124,10 +138,16 @@ impl RazorpayAdapter {
             });
         }
 
+        if self.api_key.is_empty() {
+            return Err(AdapterError::Authentication(
+                "Missing Razorpay API key for live endpoint".to_string(),
+            ));
+        }
+
         let response = self
             .client
             .post(format!("{}/payments/{}/capture", self.base_url, event.payment_id))
-            .bearer_auth("rzp_test_placeholder")
+            .bearer_auth(&self.api_key)
             .json(&serde_json::json!({
                 "amount": event.amount,
                 "payment_id": event.payment_id,
