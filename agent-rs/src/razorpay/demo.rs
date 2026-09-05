@@ -31,7 +31,7 @@ impl RazorpayRecoveryDemo {
         println!("║  HELIX RECOVER — RAZORPAY AUTONOMOUS REVENUE RECOVERY AGENT          ║");
         println!("║  Architecture: Probabilistic AI Reasoning + Deterministic Policy     ║");
         println!("╚══════════════════════════════════════════════════════════════════════╝\n");
-        println!("[STEP 1: LIVE DASHBOARD]");
+        println!("[STEP 1: REVENUE RECOVERY DASHBOARD]");
         println!("Running autonomous recovery analysis on {} payment events...\n", count);
 
         let mut dataset = EvaluationDataset::new();

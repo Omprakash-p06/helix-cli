@@ -236,7 +236,7 @@ A hallucination or failure in the AI layer never cascades into an unauthorized f
 
 Helix is built for local inference without external API dependencies.
 
-- **Primary Target:** `Google Gemma 4 E4B Instruct` (Open-weight, Apache 2.0, multimodal, function-calling capable).
+- **Primary Target:** `Google Gemma 3 4B Instruct Q4_K_M` (Open-weight, Apache 2.0, fast local inference, function-calling capable).
 - **Graceful Hardware Fallback:**
   - **Full GPU:** CUDA / Vulkan offload, maximum context size, full agent capabilities
   - **Limited Hardware (CPU / Low VRAM):** OpenVINO / CPU backend, smaller context budget, quantized GGUF
@@ -403,7 +403,7 @@ helix-cli/
 | **Runtime Orchestration** | Python 3.10+ (Subprocess supervision, signal traps) |
 | **Local Inference** | llama.cpp (CUDA, Vulkan, OpenVINO, CPU) |
 | **Fallback Inference** | KoboldCPP |
-| **Primary Model Target** | Google Gemma 4 E4B Instruct GGUF |
+| **Primary Model Target** | Google Gemma 3 4B Q4_K_M GGUF |
 | **Code Parsing** | Tree-sitter |
 | **Context Graph** | Petgraph + SQLite FTS5 |
 | **Research Pipeline** | Multi-worker parallel web research |
@@ -473,4 +473,4 @@ The recommended demonstration sequence:
 ## Links
 
 - **Repository:** [https://github.com/Omprakash-p06/helix-cli](https://github.com/Omprakash-p06/helix-cli)
-- **Model Target:** [Google Gemma 4 E4B Instruct GGUF](https://huggingface.co/google/gemma-4-E4B-it)
+- **Model Target:** [Google Gemma 3 4B Instruct GGUF](https://huggingface.co/google/gemma-3-4b-it)

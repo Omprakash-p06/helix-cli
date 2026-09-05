@@ -590,7 +590,7 @@ def main():
 
             lowered = err_tail.lower()
             if "couldn't bind http server socket" in lowered or "address already in use" in lowered:
-                port = server_env["HELIX_SERVER_PORT"]
+                port = str(server_port)
                 print(f"  [Diagnosis] Port {port} is occupied by another process.")
                 print(f"  [Fix] Set HELIX_SERVER_PORT=<port> or kill the process on {port}.")
 
@@ -602,7 +602,7 @@ def main():
         selected_model_name=selected_model_name,
         interface_choice=interface_choice,
         exec_mode=exec_mode,
-        server_port=server_env["HELIX_SERVER_PORT"],
+        server_port=str(server_port),
     )
 
     # Launch Agent Core
@@ -614,7 +614,7 @@ def main():
         agent_env["HELIX_UI_MODE"] = interface_choice
         agent_env["HELIX_MODEL_NAME"] = selected_model_name
         agent_env["HELIX_MODEL_PATH"] = selected_model_path
-        agent_env["HELIX_SERVER_PORT"] = server_env["HELIX_SERVER_PORT"]
+        agent_env["HELIX_SERVER_PORT"] = str(server_port)
 
         if interface_choice == "web":
             print("  [i] Booting Rust API and Vite Dev Server...")
