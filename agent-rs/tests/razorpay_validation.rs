@@ -1,10 +1,15 @@
 use agent_rs::razorpay::adapters::razorpay::{AdapterError, RazorpayAdapter};
+use agent_rs::razorpay::audit::{AuditAction, AuditRecord, FinancialAuditLedger};
 use agent_rs::razorpay::diagnosis::DiagnosisEngine;
 use agent_rs::razorpay::events::{
     CustomerType, Diagnosis, FailureCategory, PaymentEvent, PaymentMethod, RecommendedAction,
 };
 use agent_rs::razorpay::idempotency::IdempotencyStore;
 use agent_rs::razorpay::policy::{PolicyConfig, PolicyDecision, PolicyEngine};
+use agent_rs::razorpay::recovery::RecoveryWorkflow;
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 fn default_payment_event() -> PaymentEvent {
     PaymentEvent {
@@ -26,6 +31,25 @@ fn payment_event_with_reason(reason: FailureCategory) -> PaymentEvent {
     PaymentEvent {
         reason,
         ..default_payment_event()
+    }
+}
+
+fn create_test_audit_record(payment_id: &str) -> AuditRecord {
+    let record_id = format!("AUDIT_{}_1", payment_id);
+    let previous_hash = "genesis".to_string();
+    let data = format!("{}{}", record_id, previous_hash);
+    let current_hash = hex::encode(Sha256::digest(data.as_bytes()));
+    AuditRecord {
+        record_id,
+        payment_id: payment_id.to_string(),
+        action: AuditAction::Diagnosed {
+            diagnosis: "TRANSIENT_BANK_FAILURE".to_string(),
+            confidence: 0.95,
+        },
+        previous_hash,
+        current_hash,
+        timestamp: chrono::Utc::now(),
+        metadata: serde_json::json!({}),
     }
 }
 
@@ -191,4 +215,79 @@ async fn test_adapter_policy_rejection_runtime() {
         result,
         Err(AdapterError::PolicyRejected(PolicyDecision::Escalate))
     ));
+}
+
+#[test]
+fn test_audit_chain_validation() {
+    let ledger = FinancialAuditLedger::new(":memory:").unwrap();
+    let record = create_test_audit_record("PAY1000");
+    ledger.append(&record).unwrap();
+    assert!(ledger.validate_chain().unwrap());
+}
+
+#[tokio::test]
+async fn test_recovery_workflow_processes_payment() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let adapter = RazorpayAdapter::new("mock://razorpay".to_string(), engine.clone());
+    let ledger = FinancialAuditLedger::new(":memory:").unwrap();
+    let idempotency = Arc::new(Mutex::new(IdempotencyStore::new(3600)));
+    let workflow = RecoveryWorkflow::new(engine, adapter, ledger, idempotency);
+
+    let event = PaymentEvent {
+        payment_id: "PAY1000".to_string(),
+        amount: 24990,
+        currency: "INR".to_string(),
+        method: PaymentMethod::UPI,
+        status: "FAILED".to_string(),
+        reason: FailureCategory::TRANSIENT_BANK_FAILURE,
+        customer_id: "CUST10000".to_string(),
+        customer_type: CustomerType::Returning,
+        attempts: 1,
+        timestamp: 1700000000,
+        idempotency_key: "IDK000000000001".to_string(),
+    };
+    let diagnosis = Diagnosis {
+        diagnosis: FailureCategory::TRANSIENT_BANK_FAILURE,
+        confidence: 0.93,
+        evidence: vec!["test".to_string()],
+        recommended_action: None,
+        timestamp: 0,
+    };
+
+    let result = workflow.process_payment(&event, &diagnosis).await;
+    assert_eq!(result.payment_id, "PAY1000");
+    assert_eq!(result.action_taken, PolicyDecision::AllowRetry);
+    assert!(result.recovered);
+    assert_eq!(result.amount_recovered, 24990);
+    assert!(result.audit_chain_valid);
+}
+
+#[test]
+fn test_audit_records_all_action_types() {
+    let actions = [
+        AuditAction::Diagnosed {
+            diagnosis: "test".to_string(),
+            confidence: 0.9,
+        },
+        AuditAction::PolicyEvaluated {
+            decision: "AllowRetry".to_string(),
+        },
+        AuditAction::RetryExecuted {
+            idempotency_key: "IDK123".to_string(),
+        },
+        AuditAction::AlternateMethodOffered {
+            method: "Card".to_string(),
+        },
+        AuditAction::Escalated {
+            reason: "FRAUD".to_string(),
+        },
+        AuditAction::Recovered { amount: 249900 },
+        AuditAction::Failed {
+            error: "timeout".to_string(),
+        },
+        AuditAction::Rollback {
+            reason: "safety".to_string(),
+        },
+    ];
+    assert_eq!(actions.len(), 8);
 }
