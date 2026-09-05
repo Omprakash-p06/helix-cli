@@ -83,17 +83,21 @@ def run_recovery_mode(forwarded_args):
     except Exception:
         pass
 
+    env = os.environ.copy()
     if model_online:
         print(f"  [✓] Local inference server detected on port {server_port} (available for semantic diagnosis).")
+        env["HELIX_MODEL_ONLINE"] = "true"
     else:
         print(f"  [i] Local model server offline or unreachable.")
         print(f"  [i] Running autonomous deterministic demonstration diagnosis.")
+        env["HELIX_MODEL_ONLINE"] = "false"
     print("  [✓] Launching Razorpay Revenue Recovery Agent...\n")
 
     cmd = ["cargo", "run", "--manifest-path", manifest_path, "--", "recover"] + forwarded_args
     try:
-        res = subprocess.run(cmd)
+        res = subprocess.run(cmd, env=env)
         sys.exit(res.returncode)
+
     except KeyboardInterrupt:
         print("\n  [i] Recovery run cancelled by user.")
         sys.exit(0)
