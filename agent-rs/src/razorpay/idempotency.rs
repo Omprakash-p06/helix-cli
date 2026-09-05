@@ -42,15 +42,11 @@ impl IdempotencyStore {
     }
 
     pub fn mark_processed(&mut self, event: &PaymentEvent) {
-        let ts = if event.timestamp > 0 {
-            event.timestamp
-        } else {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0)
-        };
-        self.processed_keys.insert(event.idempotency_key.clone(), ts);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.processed_keys.insert(event.idempotency_key.clone(), now);
     }
 
     pub fn mark_key_processed(&mut self, key: String) {
