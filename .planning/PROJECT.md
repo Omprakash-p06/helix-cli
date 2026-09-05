@@ -38,6 +38,7 @@ A defense-in-depth AI orchestrator combining a high-performance Rust core (`agen
 - ✓ Phase 03: HITL safety gates and transactional repairs.
 - ✓ Phase 04: GSD 2.0 orchestration and recovery operators.
 - ✓ Phase 08: Repository map and context engineering layer (Tree-sitter symbol indexer, SQLite cache, JIT retrieval pipeline, durable agent memory, dependency graph).
+- ✓ Phase 12: Razorpay AI Buildathon — Deterministic AI Revenue Recovery Controller (500-event dataset, AI diagnosis heuristics, deterministic policy engine, test-mode adapter, hash-chained financial audit ledger, merchant dashboard).
 
 ---
 
@@ -69,4 +70,4 @@ A defense-in-depth AI orchestrator combining a high-performance Rust core (`agen
 | Local-First Privacy | OS troubleshooting involves sensitive logs and system state; cloud APIs are a privacy risk. | Core Value |
 
 ---
-*Last updated: 2026-07-25 — Phase 08 (Repository Map & Context Engineering Layer) complete.*
+*Last updated: 2026-09-05 — Phase 12 (Razorpay AI Buildathon — Revenue Recovery Agent) complete.*

@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="680" viewBox="0 0 1180 680">
+  <rect width="1180" height="680" fill="#0f172a"/>
+  
+  <text x="60" y="55" font-family="system-ui, -apple-system, sans-serif" font-size="26" font-weight="bold" fill="#38bdf8">Helix Revenue Recovery Architecture (Razorpay AI Buildathon)</text>
+  <text x="60" y="85" font-family="system-ui, -apple-system, sans-serif" font-size="14" fill="#94a3b8">Phase 12 Architecture Snapshot • 2026-09-05 • Deterministic AI Revenue Recovery Controller</text>
+
+  <!-- Box 1: Payment Simulator / Stream -->
+  <rect x="60" y="130" width="220" height="130" rx="12" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+  <text x="80" y="165" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#38bdf8">Payment Simulator</text>
+  <text x="80" y="195" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">500 Synthetic Events</text>
+  <text x="80" y="215" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">8 Failure Categories</text>
+  <text x="80" y="235" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Known Outcomes Dataset</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="280" y1="195" x2="350" y2="195" stroke="#38bdf8" stroke-width="3"/>
+  <polygon points="350,195 338,189 338,201" fill="#38bdf8"/>
+
+  <!-- Box 2: Diagnosis Engine -->
+  <rect x="350" y="130" width="230" height="130" rx="12" fill="#1e293b" stroke="#a855f7" stroke-width="2"/>
+  <text x="370" y="165" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#a855f7">AI Diagnosis Engine</text>
+  <text x="370" y="195" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">GBNF Grammar Schema</text>
+  <text x="370" y="215" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">Confidence Scoring (0..1)</text>
+  <text x="370" y="235" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Evidence Collection</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="580" y1="195" x2="650" y2="195" stroke="#a855f7" stroke-width="3"/>
+  <polygon points="650,195 638,189 638,201" fill="#a855f7"/>
+
+  <!-- Box 3: Deterministic Policy Engine -->
+  <rect x="650" y="130" width="230" height="130" rx="12" fill="#1e293b" stroke="#ef4444" stroke-width="2"/>
+  <text x="670" y="165" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#ef4444">Deterministic Policy</text>
+  <text x="670" y="195" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">AllowRetry (Transient/Net)</text>
+  <text x="670" y="215" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">OfferAlternate (Funds)</text>
+  <text x="670" y="235" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">Escalate (Fraud/Limits)</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="880" y1="195" x2="950" y2="195" stroke="#ef4444" stroke-width="3"/>
+  <polygon points="950,195 938,189 938,201" fill="#ef4444"/>
+
+  <!-- Box 4: Idempotency & Safety Gate -->
+  <rect x="950" y="130" width="180" height="130" rx="12" fill="#1e293b" stroke="#f59e0b" stroke-width="2"/>
+  <text x="965" y="165" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#f59e0b">Idempotency Gate</text>
+  <text x="965" y="195" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">Key Tracking (TTL)</text>
+  <text x="965" y="215" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">Zero Double Charges</text>
+  <text x="965" y="235" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Bounded Steps (≤5)</text>
+
+  <!-- Down Arrow from Idempotency to Adapter -->
+  <line x1="1040" y1="260" x2="1040" y2="340" stroke="#f59e0b" stroke-width="3"/>
+  <polygon points="1040,340 1034,328 1046,328" fill="#f59e0b"/>
+
+  <!-- Box 5: Razorpay Adapter & Recovery Tool -->
+  <rect x="910" y="340" width="230" height="130" rx="12" fill="#1e293b" stroke="#10b981" stroke-width="2"/>
+  <text x="930" y="375" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#10b981">Razorpay Adapter</text>
+  <text x="930" y="405" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">Test-Mode Enforced (100%)</text>
+  <text x="930" y="425" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">No LLM Direct Path</text>
+  <text x="930" y="445" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">RecoveryTool Safe Facade</text>
+
+  <!-- Left Arrow from Adapter to Audit Ledger -->
+  <line x1="910" y1="405" x2="680" y2="405" stroke="#10b981" stroke-width="3"/>
+  <polygon points="680,405 692,399 692,411" fill="#10b981"/>
+
+  <!-- Box 6: Financial Audit Ledger -->
+  <rect x="420" y="340" width="260" height="130" rx="12" fill="#1e293b" stroke="#06b6d4" stroke-width="2"/>
+  <text x="440" y="375" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#06b6d4">Financial Audit Ledger</text>
+  <text x="440" y="405" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">SHA-256 Hash Chaining</text>
+  <text x="440" y="425" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">8 Audit Action Types</text>
+  <text x="440" y="445" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Tamper-Evident SQLite</text>
+
+  <!-- Left Arrow from Audit Ledger to Dashboard -->
+  <line x1="420" y1="405" x2="280" y2="405" stroke="#06b6d4" stroke-width="3"/>
+  <polygon points="280,405 292,399 292,411" fill="#06b6d4"/>
+
+  <!-- Box 7: Evaluation & Dashboard -->
+  <rect x="60" y="340" width="220" height="130" rx="12" fill="#1e293b" stroke="#ec4899" stroke-width="2"/>
+  <text x="80" y="375" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#ec4899">Merchant Dashboard</text>
+  <text x="80" y="405" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">12 Quantitative Metrics</text>
+  <text x="80" y="425" font-family="system-ui, sans-serif" font-size="13" fill="#cbd5e1">0 Policy Violations</text>
+  <text x="80" y="445" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">₹ Recovered (No Violations)</text>
+
+  <!-- Guardrail Banner -->
+  <rect x="60" y="520" width="1070" height="110" rx="12" fill="#020617" stroke="#334155" stroke-width="1.5"/>
+  <text x="85" y="555" font-family="system-ui, sans-serif" font-size="15" font-weight="bold" fill="#f8fafc">Key Architectural Guarantee: Non-Authority Principle</text>
+  <text x="85" y="582" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">• The LLM diagnoses failure causes and proposes actions, but has ZERO direct network authority or API keys.</text>
+  <text x="85" y="605" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">• Every monetary intervention must satisfy deterministic policy bounds, idempotency checks, and append-only audit verification.</text>
+</svg>

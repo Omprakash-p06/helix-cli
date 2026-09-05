@@ -119,3 +119,20 @@ This roadmap defines the pivot of Helix Agent into a local-first, autonomous AI 
     - [ ] 11-05 — Capability-Aware Routing Layer & Tool-Only Operation Fallback
     - [ ] 11-06 — Pre-Plan Web Research Integration & End-to-End Evaluation Suite
 *   **Success Metrics:** Helix operates without gsd-sdk installed; GSD no longer part of Helix runtime architecture; deterministic capabilities explicitly composed into the agent workflow; context retrieval precise and model-budget-aware; long-session context preservation reliable; research first-class evidence-producing step before implementation; hardware capability, model capability, and task complexity separated architecturally; tool-only/local-lite operation has a defined path; small local models supported as first-class citizens; new behavior covered by automated tests; existing agentic evaluation suites still pass.
+
+
+## [ ] Phase 12: Razorpay AI Buildathon — Revenue Recovery Agent
+
+**Goal:** Build a deterministic AI Revenue Recovery Controller on Helix agent infrastructure that investigates failed payments, diagnoses failure reasons with AI, and autonomously recovers eligible revenue through bounded, auditable, policy-gated workflows — ensuring the LLM never directly decides or executes monetary actions.
+
+*   **Status:** PLANNED
+*   **Depends on:** Phase 11
+*   **Spec:** See `.planning/phases/12-razorpay-buildathon-revenue-recovery/PHASE-SPEC.md`
+*   **Plans:** 6 plans (12-01 through 12-06)
+    - [ ] 12-01 — Payment Simulator & Event Model: Synthetic dataset generator and payment event types
+    - [ ] 12-02 — Revenue Risk Detector & Diagnosis Engine: AI-powered failure classification with confidence scoring
+    - [ ] 12-03 — Deterministic Policy Engine: Retry/Alternate/Escalate decision logic with guardrails
+    - [ ] 12-04 — Razorpay Test-Mode Adapter & Idempotency Layer: Safe API integration with monetary-action protection
+    - [ ] 12-05 — Audit Ledger & Verification: Financial action audit trail and recovery metrics
+    - [ ] 12-06 — Evaluation Dataset & Merchant Dashboard: 500-event synthetic dataset with quantitative metrics
+*   **Success Metrics:** Measurable revenue recovered without violating policy constraints; zero LLM-direct-API paths; all monetary actions pass through deterministic policy gate; evaluation dataset demonstrates quantified recovery across 500 payment events with compliant escalation rules.
