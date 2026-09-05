@@ -149,4 +149,40 @@ impl FinancialAuditLedger {
 
         rows.collect()
     }
+
+    pub fn get_recent_records(&self, limit: usize) -> Result<Vec<AuditRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT record_id, payment_id, action, previous_hash, current_hash, timestamp, metadata
+             FROM financial_audit ORDER BY row_id ASC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit as i64], |row| {
+            let action_str: String = row.get(2)?;
+            let ts_str: String = row.get(5)?;
+            let meta_str: String = row.get(6)?;
+
+            let action: AuditAction = serde_json::from_str(&action_str).unwrap_or_else(|e| {
+                AuditAction::Failed {
+                    error: format!("deserialization_failed: {}", e),
+                }
+            });
+            let timestamp = DateTime::parse_from_rfc3339(&ts_str)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let metadata: serde_json::Value =
+                serde_json::from_str(&meta_str).unwrap_or(serde_json::Value::Null);
+
+            Ok(AuditRecord {
+                record_id: row.get(0)?,
+                payment_id: row.get(1)?,
+                action,
+                previous_hash: row.get(3)?,
+                current_hash: row.get(4)?,
+                timestamp,
+                metadata,
+            })
+        })?;
+
+        rows.collect()
+    }
 }

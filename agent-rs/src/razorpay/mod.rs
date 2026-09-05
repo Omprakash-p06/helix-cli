@@ -7,12 +7,14 @@ pub mod idempotency;
 pub mod policy;
 pub mod recovery;
 pub mod simulator;
+pub mod demo;
 
 pub use adapters::{
     AdapterError, RazorpayAdapter, RazorpayApiResponse, RazorpayError, RecoveryTool,
 };
 pub use audit::{AuditAction, AuditRecord, FinancialAuditLedger};
 pub use dashboard::{format_dashboard, print_dashboard};
+pub use demo::{run_recovery_cli, RazorpayRecoveryDemo};
 pub use diagnosis::{DiagnosisEngine, DiagnosisToolInput, DiagnosisToolOutput};
 pub use events::{
     CustomerType, Diagnosis, FailureCategory, PaymentBatch, PaymentEvent, PaymentMethod,

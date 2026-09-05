@@ -575,6 +575,11 @@ async fn send_with_recovery(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && (args[1] == "recover" || args[1] == "--recover") {
+        return agent_rs::razorpay::demo::run_recovery_cli(&args[2..]).await;
+    }
+
     println!("Loading configuration from python runtime...");
     let mut app_config = config::AppConfig::load_from_python()?;
     let client = Client::builder().user_agent("HelixAgent/0.1.0").build()?;

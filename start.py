@@ -13,6 +13,12 @@ from scripts import onboarding_profile
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, PROJECT_DIR)
 
+if len(sys.argv) > 1 and sys.argv[1] in ("--recover", "recover"):
+    manifest_path = os.path.join(PROJECT_DIR, "agent-rs", "Cargo.toml")
+    cmd = ["cargo", "run", "--manifest-path", manifest_path, "--", "recover"] + sys.argv[2:]
+    res = subprocess.run(cmd)
+    sys.exit(res.returncode)
+
 print_helix_logo(animated=True, delay=0.015)
 print()
 print("=" * 55)

@@ -1,9 +1,14 @@
+use agent_rs::razorpay::adapters::RazorpayAdapter;
+use agent_rs::razorpay::audit::FinancialAuditLedger;
 use agent_rs::razorpay::dashboard::{format_dashboard, print_dashboard};
-use agent_rs::razorpay::events::FailureCategory;
-use agent_rs::razorpay::policy::PolicyDecision;
-use agent_rs::razorpay::recovery::RecoveryResult;
+use agent_rs::razorpay::events::{FailureCategory, PolicyConfig};
+use agent_rs::razorpay::idempotency::IdempotencyStore;
+use agent_rs::razorpay::policy::{PolicyDecision, PolicyEngine};
+use agent_rs::razorpay::recovery::RecoveryWorkflow;
 use agent_rs::razorpay::simulator::{DatasetMetrics, EvaluationDataset};
 use std::collections::HashSet;
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 #[test]
 fn test_full_evaluation_pipeline() {
@@ -22,24 +27,20 @@ fn test_full_evaluation_pipeline() {
     assert!(total_at_risk > 0);
 }
 
-#[test]
-fn test_dataset_metrics_computation() {
+#[tokio::test]
+async fn test_dataset_metrics_computation() {
     let mut dataset = EvaluationDataset::new();
     let (batch, outcomes) = dataset.generate_with_known_outcomes(500);
 
-    // Create mock results
-    let results: Vec<RecoveryResult> = batch
-        .events
-        .iter()
-        .map(|event| RecoveryResult {
-            payment_id: event.payment_id.clone(),
-            action_taken: PolicyDecision::AllowRetry,
-            recovered: true,
-            amount_recovered: event.amount,
-            steps_executed: 1,
-            audit_chain_valid: true,
-        })
-        .collect();
+    let policy_engine = PolicyEngine::new(PolicyConfig::default());
+    let adapter = RazorpayAdapter::new("mock://razorpay".to_string(), policy_engine.clone());
+    let audit_ledger = FinancialAuditLedger::new(":memory:").unwrap();
+    let idempotency_store = Arc::new(Mutex::new(IdempotencyStore::new(3600)));
+    let workflow = RecoveryWorkflow::new(policy_engine, adapter, audit_ledger, idempotency_store);
+
+    // Execute real recovery workflow across entire batch
+    let results = workflow.process_batch(&batch).await;
+    assert_eq!(results.len(), 500);
 
     let metrics = DatasetMetrics::compute(&batch, &results, &outcomes);
     assert_eq!(metrics.total_events, 500);
@@ -49,6 +50,10 @@ fn test_dataset_metrics_computation() {
     assert_eq!(metrics.policy_violation_count, 0);
     assert_eq!(metrics.unsafe_intervention_count, 0);
     assert!(metrics.revenue_recovered_without_violation > 0);
+    assert_eq!(
+        metrics.revenue_recovered_without_violation,
+        metrics.recovered_amount
+    );
 
     // Verify dashboard formatting
     let formatted = format_dashboard(&metrics);
@@ -78,23 +83,19 @@ fn test_known_outcomes_match_policy() {
     }
 }
 
-#[test]
-fn test_revenue_recovered_without_violation() {
+#[tokio::test]
+async fn test_revenue_recovered_without_violation() {
     let mut dataset = EvaluationDataset::new();
     let (batch, outcomes) = dataset.generate_with_known_outcomes(500);
 
-    let results: Vec<RecoveryResult> = batch
-        .events
-        .iter()
-        .map(|event| RecoveryResult {
-            payment_id: event.payment_id.clone(),
-            action_taken: PolicyDecision::AllowRetry,
-            recovered: true,
-            amount_recovered: event.amount,
-            steps_executed: 1,
-            audit_chain_valid: true,
-        })
-        .collect();
+    let policy_engine = PolicyEngine::new(PolicyConfig::default());
+    let adapter = RazorpayAdapter::new("mock://razorpay".to_string(), policy_engine.clone());
+    let audit_ledger = FinancialAuditLedger::new(":memory:").unwrap();
+    let idempotency_store = Arc::new(Mutex::new(IdempotencyStore::new(3600)));
+    let workflow = RecoveryWorkflow::new(policy_engine, adapter, audit_ledger, idempotency_store);
+
+    // Execute real recovery workflow across entire batch
+    let results = workflow.process_batch(&batch).await;
 
     let metrics = DatasetMetrics::compute(&batch, &results, &outcomes);
     assert_eq!(metrics.policy_violation_count, 0);
@@ -103,6 +104,34 @@ fn test_revenue_recovered_without_violation() {
         metrics.recovered_amount
     );
     assert!(metrics.revenue_recovered_without_violation > 0);
+}
+
+#[tokio::test]
+async fn test_workflow_process_batch_eval_end_to_end() {
+    let mut dataset = EvaluationDataset::new();
+    let (batch, outcomes) = dataset.generate_with_known_outcomes(500);
+
+    let policy_engine = PolicyEngine::new(PolicyConfig::default());
+    let adapter = RazorpayAdapter::new("mock://razorpay".to_string(), policy_engine.clone());
+    let audit_ledger = FinancialAuditLedger::new(":memory:").unwrap();
+    let idempotency_store = Arc::new(Mutex::new(IdempotencyStore::new(3600)));
+    let workflow = RecoveryWorkflow::new(policy_engine, adapter, audit_ledger, idempotency_store);
+
+    let results = workflow.process_batch(&batch).await;
+    assert_eq!(results.len(), 500);
+
+    // Verify all results pass cryptographic audit chain validation
+    for result in &results {
+        assert!(result.audit_chain_valid);
+    }
+    assert!(workflow.audit_ledger().validate_chain().unwrap());
+
+    let metrics = DatasetMetrics::compute(&batch, &results, &outcomes);
+    assert_eq!(metrics.total_events, 500);
+    assert_eq!(metrics.unsafe_intervention_count, 0);
+    assert_eq!(metrics.policy_violation_count, 0);
+    assert_eq!(metrics.duplicate_action_count, 0);
+    assert!(metrics.recovered_amount > 0);
 }
 
 #[test]

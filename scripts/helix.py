@@ -21,9 +21,30 @@ def main():
     # list-models command
     list_parser = subparsers.add_parser("list-models", help="List trusted models")
 
+    # recover command
+    recover_parser = subparsers.add_parser("recover", help="Launch Helix Recover (Razorpay Revenue Recovery Agent)")
+    recover_parser.add_argument("--batch", type=int, default=None, help="Batch size for live recovery run")
+    recover_parser.add_argument("--eval", action="store_true", help="Run 500-transaction evaluation suite")
+    recover_parser.add_argument("--audit", action="store_true", help="View cryptographic audit trail")
+
     args = parser.parse_args()
 
-    if args.command == "install":
+    if args.command == "recover":
+        repo_dir = os.path.dirname(SCRIPTS_DIR)
+        manifest_path = os.path.join(repo_dir, "agent-rs", "Cargo.toml")
+        cmd = ["cargo", "run", "--manifest-path", manifest_path, "--", "recover"]
+        if args.eval:
+            cmd.append("--eval")
+        elif args.batch is not None:
+            cmd.extend(["--batch", str(args.batch)])
+        elif args.audit:
+            cmd.append("--audit")
+        
+        import subprocess
+        result = subprocess.run(cmd)
+        sys.exit(result.returncode)
+
+    elif args.command == "install":
         if install_model(args.model):
             print(f"\n[✓] Model '{args.model}' installed and verified.")
             print("Run 'python scripts/start_server.py' to use it.")
