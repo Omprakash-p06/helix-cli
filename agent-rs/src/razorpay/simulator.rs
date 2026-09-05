@@ -30,8 +30,10 @@ impl SimpleRng {
         if min >= max {
             return min;
         }
-        let range = max - min + 1;
-        min + (self.next_u64() % range)
+        match max.checked_sub(min).and_then(|r| r.checked_add(1)) {
+            Some(range) if range > 0 => min + (self.next_u64() % range),
+            _ => self.next_u64(),
+        }
     }
 
     pub fn gen_range_u32(&mut self, min: u32, max: u32) -> u32 {
