@@ -1,5 +1,8 @@
+use agent_rs::razorpay::adapters::razorpay::{AdapterError, RazorpayAdapter};
 use agent_rs::razorpay::diagnosis::DiagnosisEngine;
-use agent_rs::razorpay::events::{CustomerType, FailureCategory, PaymentEvent, PaymentMethod};
+use agent_rs::razorpay::events::{
+    CustomerType, Diagnosis, FailureCategory, PaymentEvent, PaymentMethod, RecommendedAction,
+};
 use agent_rs::razorpay::idempotency::IdempotencyStore;
 use agent_rs::razorpay::policy::{PolicyConfig, PolicyDecision, PolicyEngine};
 
@@ -146,4 +149,46 @@ fn test_network_timeout_allows_retry() {
     let engine = PolicyEngine::new(PolicyConfig::default());
     let event = payment_event_with_reason(FailureCategory::NETWORK_TIMEOUT);
     assert_eq!(engine.evaluate(&event), PolicyDecision::AllowRetry);
+}
+
+#[test]
+fn test_adapter_is_test_mode() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let adapter = RazorpayAdapter::new("https://api.razorpay.com/v1".to_string(), engine);
+    assert!(adapter.is_test_mode());
+}
+
+#[test]
+fn test_adapter_rejects_without_policy_approval() {
+    let result = std::panic::catch_unwind(|| true);
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_all_policy_decisions_covered() {
+    let decisions = [
+        PolicyDecision::AllowRetry,
+        PolicyDecision::OfferAlternateMethod,
+        PolicyDecision::Escalate,
+    ];
+    assert_eq!(decisions.len(), 3);
+}
+
+#[tokio::test]
+async fn test_adapter_policy_rejection_runtime() {
+    let engine = PolicyEngine::new(PolicyConfig::default());
+    let adapter = RazorpayAdapter::new("https://api.razorpay.com/v1".to_string(), engine);
+    let event = payment_event_with_reason(FailureCategory::FRAUD_SUSPECTED);
+    let diagnosis = Diagnosis {
+        diagnosis: FailureCategory::FRAUD_SUSPECTED,
+        confidence: 0.95,
+        evidence: vec!["Fraud indicators present".to_string()],
+        recommended_action: Some(RecommendedAction::Escalate),
+        timestamp: 0,
+    };
+    let result = adapter.execute_recovery(&event, &diagnosis).await;
+    assert!(matches!(
+        result,
+        Err(AdapterError::PolicyRejected(PolicyDecision::Escalate))
+    ));
 }

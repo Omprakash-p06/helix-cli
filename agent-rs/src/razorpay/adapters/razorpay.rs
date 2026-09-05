@@ -1,0 +1,175 @@
+use crate::razorpay::events::{Diagnosis, PaymentEvent};
+use crate::razorpay::idempotency::IdempotencyStore;
+use crate::razorpay::policy::{PolicyDecision, PolicyEngine};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RazorpayApiResponse {
+    pub id: String,
+    pub entity: String,
+    pub status: String,
+    pub amount: u64,
+    pub error: Option<RazorpayError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RazorpayError {
+    pub code: String,
+    pub description: String,
+}
+
+#[derive(Debug)]
+pub enum AdapterError {
+    PolicyRejected(PolicyDecision),
+    DuplicateAction(String),
+    Network(String),
+    Serialization(String),
+    Authentication(String),
+}
+
+impl std::fmt::Display for AdapterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AdapterError::PolicyRejected(d) => write!(f, "Policy rejected: {:?}", d),
+            AdapterError::DuplicateAction(key) => {
+                write!(f, "Duplicate action for idempotency key: {}", key)
+            }
+            AdapterError::Network(e) => write!(f, "Network error: {}", e),
+            AdapterError::Serialization(e) => write!(f, "Serialization error: {}", e),
+            AdapterError::Authentication(e) => write!(f, "Authentication error: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for AdapterError {}
+
+#[derive(Clone)]
+pub struct RazorpayAdapter {
+    client: Client,
+    base_url: String,
+    test_mode: bool,
+    policy_engine: PolicyEngine,
+    idempotency_store: Arc<Mutex<IdempotencyStore>>,
+}
+
+impl RazorpayAdapter {
+    pub fn new(base_url: String, policy_engine: PolicyEngine) -> Self {
+        Self {
+            client: Client::new(),
+            base_url,
+            test_mode: true, // Test-mode only; production keys never referenced
+            policy_engine,
+            idempotency_store: Arc::new(Mutex::new(IdempotencyStore::new(3600))),
+        }
+    }
+
+    pub fn with_idempotency_store(
+        base_url: String,
+        policy_engine: PolicyEngine,
+        idempotency_store: Arc<Mutex<IdempotencyStore>>,
+    ) -> Self {
+        Self {
+            client: Client::new(),
+            base_url,
+            test_mode: true,
+            policy_engine,
+            idempotency_store,
+        }
+    }
+
+    pub fn is_test_mode(&self) -> bool {
+        self.test_mode
+    }
+
+    pub fn policy_engine(&self) -> &PolicyEngine {
+        &self.policy_engine
+    }
+
+    pub fn idempotency_store(&self) -> &Arc<Mutex<IdempotencyStore>> {
+        &self.idempotency_store
+    }
+
+    pub async fn execute_recovery(
+        &self,
+        event: &PaymentEvent,
+        diagnosis: &Diagnosis,
+    ) -> Result<RazorpayApiResponse, AdapterError> {
+        // Gate 1: Policy engine must approve
+        let decision = self
+            .policy_engine
+            .evaluate_with_diagnosis(event, diagnosis);
+        if decision != PolicyDecision::AllowRetry {
+            return Err(AdapterError::PolicyRejected(decision));
+        }
+
+        // Gate 2: Idempotency check
+        let mut store = self.idempotency_store.lock().await;
+        if store.is_duplicate(event) {
+            return Err(AdapterError::DuplicateAction(event.idempotency_key.clone()));
+        }
+
+        // Gate 3: Test mode execution
+        // When executing in offline / test simulation, provide mock successful response if URL is mock
+        if self.base_url.starts_with("mock://") || self.base_url.is_empty() {
+            store.mark_processed(event);
+            return Ok(RazorpayApiResponse {
+                id: format!("pay_mock_{}", event.payment_id),
+                entity: "payment".to_string(),
+                status: "captured".to_string(),
+                amount: event.amount,
+                error: None,
+            });
+        }
+
+        let response = self
+            .client
+            .post(format!("{}/payments/{}/capture", self.base_url, event.payment_id))
+            .bearer_auth("rzp_test_placeholder")
+            .json(&serde_json::json!({
+                "amount": event.amount,
+                "payment_id": event.payment_id,
+                "idempotency_key": event.idempotency_key,
+            }))
+            .send()
+            .await
+            .map_err(|e| AdapterError::Network(e.to_string()))?;
+
+        let api_response: RazorpayApiResponse = response
+            .json()
+            .await
+            .map_err(|e| AdapterError::Serialization(e.to_string()))?;
+
+        store.mark_processed(event);
+        Ok(api_response)
+    }
+}
+
+pub struct RecoveryTool {
+    adapter: RazorpayAdapter,
+}
+
+impl RecoveryTool {
+    pub fn new(adapter: RazorpayAdapter) -> Self {
+        Self { adapter }
+    }
+
+    pub fn adapter(&self) -> &RazorpayAdapter {
+        &self.adapter
+    }
+
+    pub async fn execute(
+        &self,
+        event: &PaymentEvent,
+        diagnosis: &Diagnosis,
+    ) -> Result<(), String> {
+        // All execution passes through adapter and policy gate
+        self.adapter
+            .execute_recovery(event, diagnosis)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
