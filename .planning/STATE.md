@@ -55,6 +55,7 @@ Plan: 6 of 6 completed
 - **Phase 04 Completed (2026-04-26):** Integrated GSD 2.0 Pi SDK orchestration, context reset logic, and autonomous recovery operators (RETRY/DECOMPOSE/PRUNE).
 - **Phase 09 Completed (2026-07-29):** Implemented Web Research Agent pipeline (Planner, Workers, EvidenceStore, Synthesizer, Adversarial security tests).
 - **Phase 11 Added (2026-08-18):** Strengthen Helix's Local Intelligence Architecture and Remove GSD Runtime Integration — deterministic-tool-first intelligence, ContextEngine/research/capability-routing architecture, GSD runtime dependency removal. Spec: `.planning/phases/11-strengthen-helix-s-local-intelligence-architecture-and-remov/PHASE-SPEC.md`.
+- **v2.0 Phase 0 Completed (2026-12-11):** Completed Waves 1–5.1 per `docs/HELIX_V2_MASTER_PLAN.md`: removed `web-ui/`, dead logs, 0-byte SVGs, and `agent-rs/.planning/`; configured lean dev/release profiles + `kache` + `mold`; consolidated integration tests; enforced `#![deny(dead_code, unused_imports, unused_variables)]`; split `tui.rs`, `tools.rs`, and `main.rs` (< 150 lines); split `agent-rs/` into the 3-crate root Cargo workspace (`crates/helix-core`, `crates/helix-cli`, `crates/helix-gui` stub excluded from `default-members`) with `cargo clippy --workspace --all-targets -- -D warnings` and `cargo machete` passing at 0 warnings. Wave 5.2 Python removal (`scripts/`, `tests/`) remains gated on Phase 1 (`model_hub/` + `runtime/magnitude.rs`).
 
 ## Session
 
