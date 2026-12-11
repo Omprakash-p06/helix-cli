@@ -10,11 +10,11 @@ fn read(path: &str) -> String {
 
 /// Snapshot/rollback capability is implemented (Phase 03 FIX-02).
 /// The implementation lives in agent_core/repair/snapshots.rs (SnapshotManager),
-/// wired into the runtime via main.rs — not in src/tools.rs.
+/// wired into the runtime via app.rs — not in src/tools.rs.
 #[test]
 fn sc7_snapshot_tool_exists_in_tools() {
     let snapshots_rs = read("src/agent_core/repair/snapshots.rs");
-    let main_rs = read("src/main.rs");
+    let app_rs = read("src/app.rs");
     assert!(
         snapshots_rs.contains("SnapshotManager"),
         "snapshots.rs must implement SnapshotManager for FIX-02 compliance"
@@ -24,8 +24,8 @@ fn sc7_snapshot_tool_exists_in_tools() {
         "SnapshotManager must support both create_snapshot and restore_snapshot"
     );
     assert!(
-        main_rs.contains("SnapshotManager"),
-        "main.rs must wire SnapshotManager into the runtime"
+        app_rs.contains("SnapshotManager"),
+        "app.rs must wire SnapshotManager into the runtime"
     );
 }
 
@@ -48,8 +48,8 @@ fn sc7_audit_log_records_events() {
 #[test]
 fn sc7_confirmation_gate_enforced() {
     let tools_rs = read("src/tools/mod.rs");
-    let main_rs = read("src/main.rs");
-    let combined = format!("{}{}", tools_rs, main_rs);
+    let app_rs = read("src/app.rs");
+    let combined = format!("{}{}", tools_rs, app_rs);
     assert!(
         combined.contains("require_confirmation")
             || combined.contains("ApprovalRequired")

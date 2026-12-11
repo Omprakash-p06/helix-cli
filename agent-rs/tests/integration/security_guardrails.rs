@@ -19,9 +19,9 @@ fn security_logic_centralized_in_runtime() {
 
 #[test]
 fn terminal_path_uses_unified_runtime() {
-    let main_rs = read("src/main.rs");
+    let chat_rs = read("src/commands/chat.rs");
     // Should use tool_runtime instance
-    assert!(main_rs.contains(".execute("));
+    assert!(chat_rs.contains(".execute("));
 }
 
 #[test]

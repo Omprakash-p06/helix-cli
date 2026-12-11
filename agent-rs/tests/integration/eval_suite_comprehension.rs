@@ -18,15 +18,15 @@ fn sc1_search_codebase_tool_exists() {
 }
 
 /// Verify search_codebase is registered in the tool dispatch table.
-/// The dispatch is registry-based: main.rs builds the registry via
+/// The dispatch is registry-based: app.rs builds the registry via
 /// create_default_registry(), and tools.rs registers SearchCodebaseTool into it.
 #[test]
 fn sc1_search_codebase_registered_in_dispatch() {
-    let main_rs = read("src/main.rs");
+    let app_rs = read("src/app.rs");
     let tools_rs = read("src/tools/mod.rs");
     assert!(
-        main_rs.contains("create_default_registry"),
-        "main.rs must build the tool registry via create_default_registry()"
+        app_rs.contains("create_default_registry"),
+        "app.rs must build the tool registry via create_default_registry()"
     );
     assert!(
         tools_rs.contains("SearchCodebaseTool"),
