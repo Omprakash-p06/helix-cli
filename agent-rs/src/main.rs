@@ -1,3 +1,5 @@
+#![deny(dead_code, unused_imports, unused_variables)]
+
 use crate::security::policy::PolicyContext;
 use agent_rs::agent_core::tool_runtime::{ToolLifecycle, ToolRequest, ToolRuntime};
 use agent_rs::{

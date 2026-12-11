@@ -1,3 +1,5 @@
+#![deny(dead_code, unused_imports, unused_variables)]
+
 pub mod agent_core;
 pub mod audit;
 pub mod config;
