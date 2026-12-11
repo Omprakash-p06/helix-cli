@@ -57,6 +57,7 @@ cargo install cargo-sweep cargo-machete
 * Run `cargo machete` inside `agent-rs/` and delete every unused crate from `Cargo.toml`.
 * Run `cargo sweep --time 7` weekly to purge stale incremental artifacts.
 * Also set `[profile.dev.package."*"] debug = 0` so third-party dependencies carry no debug info while first-party code keeps line tables. This cuts `target/` by ~80% and makes `mold` linking much faster. (`[profile.test]` inherits from `[profile.dev]`.)
+* Install `kache` as the only `RUSTC_WRAPPER` (`kache init -y`) and cap its store at `KACHE_MAX_SIZE=4GiB` in `~/.config/kache/config.toml`. Verify with `kache doctor --probe`. Never stack `sccache`/`cargo-steward`/`cargo-gc` on top of it; `mold` is a linker, not a wrapper.
 
 **Mandatory integration-test consolidation:** `agent-rs/tests/` currently contains 26 separate `.rs` files. Cargo compiles each into its own standalone test binary that statically links `tokio`, `reqwest`, `rusqlite`, `bollard`, and `tree-sitter` with full debug symbols (~300–400 MB each, ~10.5 GiB total). Consolidate them into **one** entry point: `tests/integration.rs`, with the former files as `mod` submodules (for example `tests/integration/main.rs` plus `tests/integration/*.rs`). Delete the superseded top-level files in the same change so no duplicates remain. Verify with `cargo test --lib` and `cargo test --test integration`; this reduces Cargo from 26 linked binaries to 1 and permanently removes the disk spike.
 
@@ -92,6 +93,8 @@ Refactor these three files one PR at a time, running `gate.mjs` + `cargo test` a
 | **`modelcontextprotocol/rust-sdk` (`rmcp`)** | MIT / Rust | Official Rust MCP SDK. Connects `helix-core` to `@modelcontextprotocol/server-git`, `server-filesystem`, and `server-github` without bespoke wrappers. |
 | **`zed-industries/gpui`** + **`gpui-kit`** | Apache-2.0 / Rust | Standalone GPU-accelerated UI framework + 75+ components (virtualized lists, dockable panels, Rope + Tree-sitter code/diff viewer) for the future T3 Code-like `helix-gui`. |
 | **`agnogad/ohmyrust`** | MIT / Node+Rust | Automated Rust linting, `target/` disk hygiene, and verification gate (`gate.mjs`) for AI coding agents. |
+| **`kunobi-ninja/kache`** | Apache-2.0 / Rust | Content-addressed compiler cache and the single `RUSTC_WRAPPER`; deduplicates build artifacts across worktrees. Cap the local store with `KACHE_MAX_SIZE=4GiB` so the laptop drive stays bounded. |
+| **`joshrotenberg/cratesio-mcp`** | MIT OR Apache-2.0 / Rust | API-only MCP server for crates.io versions and metadata; prevents agents from inventing outdated `Cargo.toml` versions with no local crate cache. |
 | **`Aider-AI/aider`** | Apache-2.0 / Python | Architectural reference for Tree-sitter repo-map + per-change Git commit loops (upgrade existing `context/indexer.rs`). |
 | **`ggml-org/llama.cpp`** | MIT / C++ | Fallback `llama-server` binary for model families Magnitude does not yet support with tuned kernels. |
 
