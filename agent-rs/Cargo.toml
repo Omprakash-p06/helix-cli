@@ -19,7 +19,6 @@ name = "integration"
 path = "tests/integration/main.rs"
 
 [dependencies]
-async-openai = "0.33.1"
 async-trait = "0.1"
 reqwest = { version = "0.12.9", features = ["json", "stream"] }
 schemars = "1.2.1"
@@ -30,26 +29,20 @@ tiktoken-rs = "0.9.1"
 tokio = { version = "1.43.0", features = ["full"] }
 ignore = "0.4"
 rustyline = { version = "15", features = ["with-file-history"] }
-rustyline-derive = "0.10"
 gbnf = "0.2.6"
 axum = "0.7"
 tower-http = { version = "0.5", features = ["cors"] }
 futures-util = "0.3"
 tokio-stream = "0.1"
-bytes = "1.5"
 ratatui = "0.26"
 crossterm = "0.27"
 tui-input = "0.8"
-unicode-width = "0.1"
-tachyonfx = "0.11.1"
-throbber-widgets-tui = "0.4.0"
 evtx = "0.8.1"
 
 regex = "1"
 tree-sitter = "0.24"
 tree-sitter-rust = "0.23"
 streaming-iterator = "0.1"
-petgraph = "0.6"
 shell-words = "1"
 bollard = "0.20.2"
 shell-sanitize = "0.1.0"
