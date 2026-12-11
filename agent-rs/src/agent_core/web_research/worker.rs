@@ -1,14 +1,16 @@
-#![allow(clippy::collapsible_if)]
+#![allow(clippy::collapsible_if, reason = "TODO: document reason")]
 
 use crate::agent_core::web_research::planner::SearchTask;
 use crate::agent_core::web_research::sanitize::{is_ssrf_safe, sanitize_html_to_markdown};
 use crate::agent_core::web_research::store::EvidenceStore;
-use governor::{clock::DefaultClock, state::direct::NotKeyed, state::InMemoryState, Quota, RateLimiter};
+use governor::{
+    Quota, RateLimiter, clock::DefaultClock, state::InMemoryState, state::direct::NotKeyed,
+};
 use nonzero_ext::nonzero;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex};
-use tokio::time::{timeout, Duration};
+use tokio::sync::{Mutex, mpsc};
+use tokio::time::{Duration, timeout};
 
 type SharedRateLimiter = Arc<RateLimiter<NotKeyed, InMemoryState, DefaultClock>>;
 
@@ -87,12 +89,23 @@ impl WorkerPool {
                     match fetch_res {
                         Ok(Ok((html, status_code))) => {
                             let content_source = sanitize_html_to_markdown(&html, &task.url);
-                            let content_hash = hex::encode(Sha256::digest(content_source.content.as_bytes()));
+                            let content_hash =
+                                hex::encode(Sha256::digest(content_source.content.as_bytes()));
 
                             let mut store_guard = store.lock().await;
-                            if let Ok(source_id) = store_guard.insert_source(&task.url, None, &content_hash, status_code) {
-                                if let Ok(evidence_id) = store_guard.insert_evidence(&content_hash, &content_source.content, 0.5) {
-                                    let _ = store_guard.insert_citation(evidence_id, source_id, None);
+                            if let Ok(source_id) = store_guard.insert_source(
+                                &task.url,
+                                None,
+                                &content_hash,
+                                status_code,
+                            ) {
+                                if let Ok(evidence_id) = store_guard.insert_evidence(
+                                    &content_hash,
+                                    &content_source.content,
+                                    0.5,
+                                ) {
+                                    let _ =
+                                        store_guard.insert_citation(evidence_id, source_id, None);
                                     processed_count += 1;
                                 }
                             }
@@ -128,7 +141,10 @@ impl Default for WorkerPool {
     }
 }
 
-async fn reqwest_fetch(url: &str, max_bytes: usize) -> Result<(String, u16), Box<dyn std::error::Error + Send + Sync>> {
+async fn reqwest_fetch(
+    url: &str,
+    max_bytes: usize,
+) -> Result<(String, u16), Box<dyn std::error::Error + Send + Sync>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;

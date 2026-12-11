@@ -19,7 +19,11 @@ fn env_lock() -> &'static Mutex<()> {
 }
 
 fn test_dir(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("helix_session_test_{}_{}", std::process::id(), name))
+    std::env::temp_dir().join(format!(
+        "helix_session_test_{}_{}",
+        std::process::id(),
+        name
+    ))
 }
 
 fn sample_messages() -> Vec<ChatMessage> {
@@ -53,7 +57,9 @@ fn latest_round_trip_persists_messages() {
     let _guard = env_lock().lock().expect("env lock");
     let dir = test_dir("roundtrip");
     let _ = fs::remove_dir_all(&dir);
-    unsafe { std::env::set_var("HELIX_SESSION_DIR", &dir); }
+    unsafe {
+        std::env::set_var("HELIX_SESSION_DIR", &dir);
+    }
 
     let messages = sample_messages();
     save_latest("model-a", "agentic", "tui", &messages).expect("save latest should succeed");
@@ -76,7 +82,9 @@ fn malformed_latest_file_returns_error() {
     let dir = test_dir("malformed");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create dir");
-    unsafe { std::env::set_var("HELIX_SESSION_DIR", &dir); }
+    unsafe {
+        std::env::set_var("HELIX_SESSION_DIR", &dir);
+    }
 
     let path = latest_path();
     if let Some(parent) = path.parent() {
@@ -86,11 +94,13 @@ fn malformed_latest_file_returns_error() {
 
     let result = load_latest();
     assert!(result.is_err());
-    assert!(result
-        .err()
-        .unwrap_or_default()
-        .to_lowercase()
-        .contains("malformed"));
+    assert!(
+        result
+            .err()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains("malformed")
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -100,7 +110,9 @@ fn save_and_load_named_session_works() {
     let _guard = env_lock().lock().expect("env lock");
     let dir = test_dir("named");
     let _ = fs::remove_dir_all(&dir);
-    unsafe { std::env::set_var("HELIX_SESSION_DIR", &dir); }
+    unsafe {
+        std::env::set_var("HELIX_SESSION_DIR", &dir);
+    }
 
     let messages = sample_messages();
     save_named("alpha_1", "model-b", "chat", "tui", &messages).expect("save named should succeed");
@@ -118,7 +130,9 @@ fn save_named_rejects_traversal_names() {
     let _guard = env_lock().lock().expect("env lock");
     let dir = test_dir("sanitize");
     let _ = fs::remove_dir_all(&dir);
-    unsafe { std::env::set_var("HELIX_SESSION_DIR", &dir); }
+    unsafe {
+        std::env::set_var("HELIX_SESSION_DIR", &dir);
+    }
 
     let messages = sample_messages();
     let result = save_named("../danger", "model", "chat", "tui", &messages);

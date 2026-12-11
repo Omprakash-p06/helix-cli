@@ -1,10 +1,15 @@
-#![allow(dead_code, unused_imports, unused_variables)]
+#![allow(
+    dead_code,
+    unused_imports,
+    unused_variables,
+    reason = "TODO: document reason"
+)]
 
 mod security {
     pub use agent_rs::security::*;
 }
 
-pub use agent_rs::{types, ChatMessage, ChatResponse, Choice, ServerFlavor};
+pub use agent_rs::{ChatMessage, ChatResponse, Choice, ServerFlavor, types};
 
 mod tokens {
     include!("../src/tokens.rs");
@@ -27,7 +32,7 @@ mod agent_core {
             pub success: bool,
             pub output: String,
         }
-        
+
         #[derive(Debug, Clone, Serialize, Deserialize)]
         pub struct ToolRequest {
             pub call_id: String,
@@ -38,51 +43,123 @@ mod agent_core {
 
         #[derive(Debug, Clone, Serialize, Deserialize)]
         pub enum ToolLifecycle {
-            Start { id: String, name: String },
-            Status { id: String, message: String },
-            Result { id: String, success: bool, output_summary: String },
+            Start {
+                id: String,
+                name: String,
+            },
+            Status {
+                id: String,
+                message: String,
+            },
+            Result {
+                id: String,
+                success: bool,
+                output_summary: String,
+            },
         }
 
         pub struct ToolRuntime;
         impl ToolRuntime {
-            pub async fn execute(&self, _: ToolRequest, _: Vec<String>, _: bool, _: crate::security::policy::PolicyContext, _: Option<std::sync::Arc<crate::audit::AuditStore>>, _: String, _: std::sync::Arc<crate::tools::ToolRegistry>, _: Option<tokio::sync::mpsc::UnboundedSender<ToolLifecycle>>) -> (String, ToolResult, String) {
-                ("id".into(), ToolResult { success: true, output: "mock".into() }, "name".into())
+            pub async fn execute(
+                &self,
+                _: ToolRequest,
+                _: Vec<String>,
+                _: bool,
+                _: crate::security::policy::PolicyContext,
+                _: Option<std::sync::Arc<crate::audit::AuditStore>>,
+                _: String,
+                _: std::sync::Arc<crate::tools::ToolRegistry>,
+                _: Option<tokio::sync::mpsc::UnboundedSender<ToolLifecycle>>,
+            ) -> (String, ToolResult, String) {
+                (
+                    "id".into(),
+                    ToolResult {
+                        success: true,
+                        output: "mock".into(),
+                    },
+                    "name".into(),
+                )
             }
         }
     }
     pub mod repair {
         pub mod tools {
-            use serde_json::json;
-            use crate::tools::{Tool, ToolResult};
             use crate::security::policy::PolicyContext;
-            
+            use crate::tools::{Tool, ToolResult};
+            use serde_json::json;
+
             pub struct ServiceRepairTool;
             impl Tool for ServiceRepairTool {
-                fn name(&self) -> String { "service_repair".into() }
-                fn description(&self) -> String { "mock".into() }
-                fn schema(&self) -> serde_json::Value { json!({}) }
-                fn execute(&self, _: serde_json::Value, _: &[String], _: bool, _: &PolicyContext) -> ToolResult {
-                    ToolResult { success: true, output: "mock".into() }
+                fn name(&self) -> String {
+                    "service_repair".into()
+                }
+                fn description(&self) -> String {
+                    "mock".into()
+                }
+                fn schema(&self) -> serde_json::Value {
+                    json!({})
+                }
+                fn execute(
+                    &self,
+                    _: serde_json::Value,
+                    _: &[String],
+                    _: bool,
+                    _: &PolicyContext,
+                ) -> ToolResult {
+                    ToolResult {
+                        success: true,
+                        output: "mock".into(),
+                    }
                 }
             }
 
             pub struct PackageRepairTool;
             impl Tool for PackageRepairTool {
-                fn name(&self) -> String { "package_repair".into() }
-                fn description(&self) -> String { "mock".into() }
-                fn schema(&self) -> serde_json::Value { json!({}) }
-                fn execute(&self, _: serde_json::Value, _: &[String], _: bool, _: &PolicyContext) -> ToolResult {
-                    ToolResult { success: true, output: "mock".into() }
+                fn name(&self) -> String {
+                    "package_repair".into()
+                }
+                fn description(&self) -> String {
+                    "mock".into()
+                }
+                fn schema(&self) -> serde_json::Value {
+                    json!({})
+                }
+                fn execute(
+                    &self,
+                    _: serde_json::Value,
+                    _: &[String],
+                    _: bool,
+                    _: &PolicyContext,
+                ) -> ToolResult {
+                    ToolResult {
+                        success: true,
+                        output: "mock".into(),
+                    }
                 }
             }
 
             pub struct PermissionRepairTool;
             impl Tool for PermissionRepairTool {
-                fn name(&self) -> String { "permission_repair".into() }
-                fn description(&self) -> String { "mock".into() }
-                fn schema(&self) -> serde_json::Value { json!({}) }
-                fn execute(&self, _: serde_json::Value, _: &[String], _: bool, _: &PolicyContext) -> ToolResult {
-                    ToolResult { success: true, output: "mock".into() }
+                fn name(&self) -> String {
+                    "permission_repair".into()
+                }
+                fn description(&self) -> String {
+                    "mock".into()
+                }
+                fn schema(&self) -> serde_json::Value {
+                    json!({})
+                }
+                fn execute(
+                    &self,
+                    _: serde_json::Value,
+                    _: &[String],
+                    _: bool,
+                    _: &PolicyContext,
+                ) -> ToolResult {
+                    ToolResult {
+                        success: true,
+                        output: "mock".into(),
+                    }
                 }
             }
         }
@@ -170,9 +247,16 @@ mod server {
                 server_flavor: ServerFlavor::LlamaCpp,
                 audit_store: None,
                 tool_registry: Arc::new(crate::tools::create_default_registry()),
-                token_counter: Arc::new(crate::tokens::TokenCounter::new("http://127.0.0.1:8080/v1")),
-                routing_classifier: Arc::new(crate::agent_core::routing::classifier::RoutingClassifier::new()),
-                hardware_capabilities: crate::agent_core::routing::HardwareCapabilities::from_environment(8.0, false, 8),
+                token_counter: Arc::new(crate::tokens::TokenCounter::new(
+                    "http://127.0.0.1:8080/v1",
+                )),
+                routing_classifier: Arc::new(
+                    crate::agent_core::routing::classifier::RoutingClassifier::new(),
+                ),
+                hardware_capabilities:
+                    crate::agent_core::routing::HardwareCapabilities::from_environment(
+                        8.0, false, 8,
+                    ),
             }
         }
 
@@ -207,14 +291,30 @@ mod server {
             let os_assistant_payload = registry.build_tools_payload("os_assistant", true);
             let os_tools = os_assistant_payload.as_array().expect("payload array");
             assert_eq!(os_tools.len(), 14);
-            assert!(os_tools.iter().any(|tool| tool["function"]["name"] == "run_terminal_command"));
-            assert!(os_tools.iter().any(|tool| tool["function"]["name"] == "search_codebase"));
+            assert!(
+                os_tools
+                    .iter()
+                    .any(|tool| tool["function"]["name"] == "run_terminal_command")
+            );
+            assert!(
+                os_tools
+                    .iter()
+                    .any(|tool| tool["function"]["name"] == "search_codebase")
+            );
 
             let coder_payload = registry.build_tools_payload("coder", true);
             let coder_tools = coder_payload.as_array().expect("payload array");
             assert_eq!(coder_tools.len(), 10);
-            assert!(!coder_tools.iter().any(|tool| tool["function"]["name"] == "run_terminal_command"));
-            assert!(coder_tools.iter().any(|tool| tool["function"]["name"] == "write_file"));
+            assert!(
+                !coder_tools
+                    .iter()
+                    .any(|tool| tool["function"]["name"] == "run_terminal_command")
+            );
+            assert!(
+                coder_tools
+                    .iter()
+                    .any(|tool| tool["function"]["name"] == "write_file")
+            );
         }
 
         #[tokio::test]
@@ -235,14 +335,20 @@ mod server {
         #[tokio::test]
         async fn tools_handler_matches_registry_discovery_payload() {
             let _guard = env_lock().lock().expect("env lock");
-            unsafe { std::env::set_var("AGENT_PERSONA", "os_assistant"); }
+            unsafe {
+                std::env::set_var("AGENT_PERSONA", "os_assistant");
+            }
 
             let state = sample_state();
             let actual = tools_handler(State(state.clone())).await.0;
-            let expected = state.tool_registry.build_tools_payload("os_assistant", true);
+            let expected = state
+                .tool_registry
+                .build_tools_payload("os_assistant", true);
             assert_eq!(actual, expected);
 
-            unsafe { std::env::remove_var("AGENT_PERSONA"); }
+            unsafe {
+                std::env::remove_var("AGENT_PERSONA");
+            }
         }
     }
 }

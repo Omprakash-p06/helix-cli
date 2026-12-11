@@ -24,7 +24,11 @@ fn integration_symbol_lookup_under_3s() {
     let elapsed = start.elapsed();
 
     println!("Symbol lookup elapsed: {:?}", elapsed);
-    assert!(elapsed.as_secs() < 3, "Symbol lookup must complete in <3s, got {:?}", elapsed);
+    assert!(
+        elapsed.as_secs() < 3,
+        "Symbol lookup must complete in <3s, got {:?}",
+        elapsed
+    );
     // Context is allowed to be empty if indexing failed, but it must not panic
     let _ = ctx;
 }
@@ -49,8 +53,11 @@ fn integration_context_budget_enforced() {
     // Count tokens using the same method as the budget module
     let token_count = agent_rs::context::budget::count_tokens(&context);
     println!("Context token count: {}", token_count);
-    assert!(token_count <= 40_000,
-        "Context must be <=40k tokens, got {}", token_count);
+    assert!(
+        token_count <= 40_000,
+        "Context must be <=40k tokens, got {}",
+        token_count
+    );
 }
 
 /// Validates: "Durable state survives compaction cycles without information loss"
@@ -67,10 +74,30 @@ fn integration_session_survives_compaction() {
     {
         let conn = Connection::open(&db_file).unwrap();
         let engine = MemoryEngine::new(conn).unwrap();
-        session_id = engine.new_session("Integration test: Fix memory leak").unwrap();
-        engine.record(&session_id, MemoryKind::Constraint, "Never modify audit schema").unwrap();
-        engine.record(&session_id, MemoryKind::Failure, "Attempt 1: race condition in session handler").unwrap();
-        engine.record(&session_id, MemoryKind::Decision, "Use Arc<RwLock<>> instead of Arc<Mutex<>>").unwrap();
+        session_id = engine
+            .new_session("Integration test: Fix memory leak")
+            .unwrap();
+        engine
+            .record(
+                &session_id,
+                MemoryKind::Constraint,
+                "Never modify audit schema",
+            )
+            .unwrap();
+        engine
+            .record(
+                &session_id,
+                MemoryKind::Failure,
+                "Attempt 1: race condition in session handler",
+            )
+            .unwrap();
+        engine
+            .record(
+                &session_id,
+                MemoryKind::Decision,
+                "Use Arc<RwLock<>> instead of Arc<Mutex<>>",
+            )
+            .unwrap();
     } // compaction simulation
 
     // Phase 2: fresh instance
@@ -81,16 +108,28 @@ fn integration_session_survives_compaction() {
         assert_eq!(sessions.len(), 1, "Session must persist across compaction");
 
         let memories = engine.load_session(&session_id);
-        assert!(memories.len() >= 3, "All 3 memory entries must survive compaction");
-        assert!(memories.iter().any(|m| m.kind == MemoryKind::Constraint),
-            "Constraint must survive");
-        assert!(memories.iter().any(|m| m.kind == MemoryKind::Failure),
-            "Failure record must survive");
-        assert!(memories.iter().any(|m| m.kind == MemoryKind::Decision),
-            "Decision must survive");
+        assert!(
+            memories.len() >= 3,
+            "All 3 memory entries must survive compaction"
+        );
+        assert!(
+            memories.iter().any(|m| m.kind == MemoryKind::Constraint),
+            "Constraint must survive"
+        );
+        assert!(
+            memories.iter().any(|m| m.kind == MemoryKind::Failure),
+            "Failure record must survive"
+        );
+        assert!(
+            memories.iter().any(|m| m.kind == MemoryKind::Decision),
+            "Decision must survive"
+        );
 
         let resume = engine.resume_session(&session_id);
-        assert!(resume.contains("SESSION CONTEXT"), "Resume block must be formatted correctly");
+        assert!(
+            resume.contains("SESSION CONTEXT"),
+            "Resume block must be formatted correctly"
+        );
     }
 
     let _ = std::fs::remove_file(&db_file);

@@ -1,11 +1,11 @@
-use agent_rs::agent_core::tool_runtime::{ToolRuntime, ToolRequest, ToolLifecycle};
-use agent_rs::tools::{self, ToolResult};
+use agent_rs::agent_core::tool_runtime::{ToolLifecycle, ToolRequest, ToolRuntime};
+use agent_rs::security::policy::{PermissionTier, PolicyContext, TrustLevel};
 use agent_rs::tools::Tool;
-use agent_rs::security::policy::{PolicyContext, PermissionTier, TrustLevel};
-use serde_json::{json, Value};
+use agent_rs::tools::{self, ToolResult};
+use futures_util::future::join_all;
+use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use futures_util::future::join_all;
 
 #[tokio::test]
 async fn test_tool_runtime_basic_execution() {
@@ -27,16 +27,18 @@ async fn test_tool_runtime_basic_execution() {
     };
 
     let tool_runtime = ToolRuntime::new(None, None);
-    let (id, result, name) = tool_runtime.execute(
-        req,
-        vec![],
-        false,
-        policy_context,
-        None,
-        "test".to_string(),
-        registry,
-        None,
-    ).await;
+    let (id, result, name) = tool_runtime
+        .execute(
+            req,
+            vec![],
+            false,
+            policy_context,
+            None,
+            "test".to_string(),
+            registry,
+            None,
+        )
+        .await;
 
     assert_eq!(id, "test_1");
     assert_eq!(name, "get_system_stats");
@@ -73,23 +75,32 @@ async fn test_tool_runtime_concurrent_ordering() {
 
     let tool_runtime = Arc::new(ToolRuntime::new(None, None));
 
-    let tasks: Vec<_> = requests.into_iter().enumerate().map(|(idx, req)| {
-        let registry_owned = registry.clone();
-        let pc_owned = policy_context.clone();
-        let tool_runtime_owned = tool_runtime.clone();
-        async move {
-            (idx, tool_runtime_owned.execute(
-                req,
-                vec![],
-                false,
-                pc_owned,
-                None,
-                "test".to_string(),
-                registry_owned,
-                None,
-            ).await)
-        }
-    }).collect();
+    let tasks: Vec<_> = requests
+        .into_iter()
+        .enumerate()
+        .map(|(idx, req)| {
+            let registry_owned = registry.clone();
+            let pc_owned = policy_context.clone();
+            let tool_runtime_owned = tool_runtime.clone();
+            async move {
+                (
+                    idx,
+                    tool_runtime_owned
+                        .execute(
+                            req,
+                            vec![],
+                            false,
+                            pc_owned,
+                            None,
+                            "test".to_string(),
+                            registry_owned,
+                            None,
+                        )
+                        .await,
+                )
+            }
+        })
+        .collect();
 
     let mut results = join_all(tasks).await;
     results.sort_by_key(|(idx, _)| *idx);
@@ -100,19 +111,31 @@ async fn test_tool_runtime_concurrent_ordering() {
 
 struct SlowTool;
 impl Tool for SlowTool {
-    fn name(&self) -> String { "slow_tool".into() }
-    fn description(&self) -> String { "sleeps for 35 seconds".into() }
-    fn schema(&self) -> Value { json!({}) }
+    fn name(&self) -> String {
+        "slow_tool".into()
+    }
+    fn description(&self) -> String {
+        "sleeps for 35 seconds".into()
+    }
+    fn schema(&self) -> Value {
+        json!({})
+    }
     fn execute(&self, _args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
         std::thread::sleep(std::time::Duration::from_secs(35));
-        ToolResult { success: true, output: "done".into() }
+        ToolResult {
+            success: true,
+            output: "done".into(),
+        }
     }
 }
 
 struct AlwaysAllowRequester;
 #[async_trait::async_trait]
 impl agent_rs::types::PermissionRequester for AlwaysAllowRequester {
-    async fn request_permission(&self, _req: agent_rs::types::PermissionRequest) -> agent_rs::types::PermissionResponse {
+    async fn request_permission(
+        &self,
+        _req: agent_rs::types::PermissionRequest,
+    ) -> agent_rs::types::PermissionResponse {
         agent_rs::types::PermissionResponse::Allow
     }
 }
@@ -140,19 +163,29 @@ async fn test_tool_runtime_timeout() {
     let requester = Arc::new(AlwaysAllowRequester);
     let tool_runtime = ToolRuntime::new(Some(requester), None);
 
-    let (_, result, _) = tool_runtime.execute(
-        req,
-        vec![],
-        false,
-        policy_context,
-        None,
-        "test".to_string(),
-        registry,
-        None,
-    ).await;
+    let (_, result, _) = tool_runtime
+        .execute(
+            req,
+            vec![],
+            false,
+            policy_context,
+            None,
+            "test".to_string(),
+            registry,
+            None,
+        )
+        .await;
 
-    assert!(!result.success, "tool should fail due to 30s outer timeout, got: {}", result.output);
-    assert!(result.output.contains("timed out"), "output should mention timeout, got: {}", result.output);
+    assert!(
+        !result.success,
+        "tool should fail due to 30s outer timeout, got: {}",
+        result.output
+    );
+    assert!(
+        result.output.contains("timed out"),
+        "output should mention timeout, got: {}",
+        result.output
+    );
 }
 
 #[tokio::test]
@@ -178,16 +211,18 @@ async fn test_tool_runtime_lifecycle_events() {
 
     let tool_runtime = ToolRuntime::new(None, None);
 
-    tool_runtime.execute(
-        req,
-        vec![],
-        false,
-        policy_context,
-        None,
-        "test".to_string(),
-        registry,
-        Some(tx),
-    ).await;
+    tool_runtime
+        .execute(
+            req,
+            vec![],
+            false,
+            policy_context,
+            None,
+            "test".to_string(),
+            registry,
+            Some(tx),
+        )
+        .await;
 
     let ev1 = rx.recv().await.unwrap();
     if let ToolLifecycle::Start { id, name } = ev1 {

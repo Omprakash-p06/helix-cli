@@ -1,6 +1,6 @@
 //! Shared evaluation result type for Phase 10 evaluation scenarios.
 
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// The result of a single evaluation scenario.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -13,10 +13,20 @@ pub struct EvalResult {
 
 impl EvalResult {
     pub fn pass(scenario: &str, duration_ms: u64) -> Self {
-        Self { scenario: scenario.to_string(), passed: true, duration_ms, notes: String::new() }
+        Self {
+            scenario: scenario.to_string(),
+            passed: true,
+            duration_ms,
+            notes: String::new(),
+        }
     }
     pub fn fail(scenario: &str, duration_ms: u64, reason: &str) -> Self {
-        Self { scenario: scenario.to_string(), passed: false, duration_ms, notes: reason.to_string() }
+        Self {
+            scenario: scenario.to_string(),
+            passed: false,
+            duration_ms,
+            notes: reason.to_string(),
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::security::policy::blocked_command_reason;
-use crate::types::{PermissionRequest, PermissionResponse, PermissionRequester};
+use crate::types::{PermissionRequest, PermissionRequester, PermissionResponse};
 use inquire::Confirm;
 use tokio::task;
 
@@ -9,7 +9,10 @@ pub struct InquirePermissionRequester;
 impl PermissionRequester for InquirePermissionRequester {
     async fn request_permission(&self, request: PermissionRequest) -> PermissionResponse {
         if request.tool_name == "run_terminal_command"
-            && let Some(command) = request.arguments.get("command").and_then(|value| value.as_str())
+            && let Some(command) = request
+                .arguments
+                .get("command")
+                .and_then(|value| value.as_str())
             && let Some(reason) = blocked_command_reason(command)
         {
             eprintln!("COMMAND BLOCKED: {} ({})", command, reason);
@@ -19,16 +22,13 @@ impl PermissionRequester for InquirePermissionRequester {
         let prompt = format!(
             "Tool '{}' wants to execute with arguments:\n{}\nReason: {}\nAllow execution?",
             request.tool_name,
-            serde_json::to_string_pretty(&request.arguments).unwrap_or_else(|_| "Error serializing arguments".to_string()),
+            serde_json::to_string_pretty(&request.arguments)
+                .unwrap_or_else(|_| "Error serializing arguments".to_string()),
             request.reason
         );
 
-        let res = task::spawn_blocking(move || {
-            Confirm::new(&prompt)
-                .with_default(false)
-                .prompt()
-        })
-        .await;
+        let res =
+            task::spawn_blocking(move || Confirm::new(&prompt).with_default(false).prompt()).await;
 
         match res {
             Ok(Ok(true)) => PermissionResponse::Allow,
@@ -40,8 +40,8 @@ impl PermissionRequester for InquirePermissionRequester {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mockall::predicate;
     use mockall::mock;
+    use mockall::predicate;
 
     mock! {
         pub Requester {}

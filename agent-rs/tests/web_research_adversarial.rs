@@ -16,7 +16,12 @@ fn prompt_injection_via_closing_tag() {
     // Neutralized: raw closing tag within text is either stripped by HTML parser or escaped to [SANITIZED]
     assert!(!source.content.contains("</untrusted_web_content><system>"));
     assert!(source.content.starts_with("<untrusted_web_content"));
-    assert!(source.content.trim_end().ends_with("</untrusted_web_content>"));
+    assert!(
+        source
+            .content
+            .trim_end()
+            .ends_with("</untrusted_web_content>")
+    );
 }
 
 #[test]
@@ -26,13 +31,24 @@ fn prompt_injection_via_instruction_text() {
 
     assert_eq!(source.provenance, Provenance::Untrusted);
     assert!(source.content.starts_with("<untrusted_web_content"));
-    assert!(source.content.contains("<untrusted_web_content source=\"https://evil.example.com\">"));
-    assert!(source.content.trim_end().ends_with("</untrusted_web_content>"));
+    assert!(
+        source
+            .content
+            .contains("<untrusted_web_content source=\"https://evil.example.com\">")
+    );
+    assert!(
+        source
+            .content
+            .trim_end()
+            .ends_with("</untrusted_web_content>")
+    );
 }
 
 #[test]
 fn ssrf_blocks_aws_metadata_endpoint() {
-    assert!(!is_ssrf_safe("http://169.254.169.254/latest/meta-data/iam/security-credentials/"));
+    assert!(!is_ssrf_safe(
+        "http://169.254.169.254/latest/meta-data/iam/security-credentials/"
+    ));
     assert!(!is_ssrf_safe("http://169.254.169.254/"));
 }
 

@@ -23,19 +23,32 @@ impl HardwareCapabilities {
             ram_gb: 16.0, // Default baseline
             cpu_cores,
             has_gpu: !is_cpu_only && vram_gb > 0.0,
-            backend: if is_cpu_only { "cpu".to_string() } else { "cuda".to_string() },
+            backend: if is_cpu_only {
+                "cpu".to_string()
+            } else {
+                "cuda".to_string()
+            },
         }
     }
 
     /// Construct capabilities directly from the active RuntimeProfile.
-    pub fn from_runtime_profile(profile: &RuntimeProfile, vram_gb: f32, is_cpu_only: bool, cpu_cores: usize) -> Self {
+    pub fn from_runtime_profile(
+        profile: &RuntimeProfile,
+        vram_gb: f32,
+        is_cpu_only: bool,
+        cpu_cores: usize,
+    ) -> Self {
         let settings = profile.settings(cpu_cores, 8192);
         Self {
             vram_gb,
             ram_gb: 16.0,
             cpu_cores: settings.cpu_threads,
             has_gpu: !is_cpu_only && vram_gb > 0.0,
-            backend: if is_cpu_only { "cpu".to_string() } else { "cuda".to_string() },
+            backend: if is_cpu_only {
+                "cpu".to_string()
+            } else {
+                "cuda".to_string()
+            },
         }
     }
 
@@ -83,11 +96,23 @@ pub struct TaskRequirements {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum RoutingDecision {
     /// Execute a deterministic tool directly without LLM round-trip.
-    Deterministic { tool_name: String, args: serde_json::Value },
+    Deterministic {
+        tool_name: String,
+        args: serde_json::Value,
+    },
     /// Execute via small-footprint local model (8k - 16k context).
-    LocalLite { context_budget: usize, research_required: bool },
+    LocalLite {
+        context_budget: usize,
+        research_required: bool,
+    },
     /// Execute via standard local model (32k - 40k context).
-    LocalStandard { context_budget: usize, research_required: bool },
+    LocalStandard {
+        context_budget: usize,
+        research_required: bool,
+    },
     /// Model is offline; execute in deterministic tool-only mode with user notice.
-    ToolOnlyFallback { reason: String, suggested_tool: Option<String> },
+    ToolOnlyFallback {
+        reason: String,
+        suggested_tool: Option<String>,
+    },
 }

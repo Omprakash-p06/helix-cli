@@ -1,20 +1,20 @@
+pub mod agent_core;
+pub mod audit;
 pub mod config;
+pub mod context;
+pub mod eval;
 pub mod input;
-pub mod session;
+pub mod runtime_profile;
 pub mod security;
 pub mod server;
+pub mod session;
 pub mod stream;
 pub mod tokens;
 pub mod tools;
 pub mod tui;
 pub mod types;
 pub mod utils;
-pub mod runtime_profile;
 pub mod watchdog;
-pub mod audit;
-pub mod agent_core;
-pub mod context;
-pub mod eval;
 
 pub use types::{ChatMessage, ChatResponse, Choice, ServerFlavor};
 

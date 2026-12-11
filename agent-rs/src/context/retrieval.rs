@@ -9,10 +9,10 @@
 //!
 //! Returns formatted context string ready for LLM injection.
 
-use crate::context::{ContextQuery, ContextResult, MatchReason};
-use crate::context::indexer::Indexer;
 use crate::context::budget::count_tokens;
-use crate::context::skeleton::{format_skeleton_entry, format_repo_skeleton};
+use crate::context::indexer::Indexer;
+use crate::context::skeleton::{format_repo_skeleton, format_skeleton_entry};
+use crate::context::{ContextQuery, ContextResult, MatchReason};
 
 /// The retrieval engine — wraps Indexer and applies budget-bounded selection.
 pub struct RetrievalEngine<'a> {
@@ -171,7 +171,10 @@ pub fn format_results(results: &[ContextResult]) -> String {
     if results.is_empty() {
         return "No matching symbols found in the codebase.\n".to_string();
     }
-    let mut out = format!("=== CODEBASE SEARCH RESULTS ({} symbols) ===\n", results.len());
+    let mut out = format!(
+        "=== CODEBASE SEARCH RESULTS ({} symbols) ===\n",
+        results.len()
+    );
     for r in results {
         out.push_str(&format!(
             "\n// {}:{}-{} [{}]\n{}\n",
@@ -187,17 +190,29 @@ pub fn format_results_with_debug(results: &[ContextResult]) -> String {
     if results.is_empty() {
         return "No matching symbols found in the codebase.\n".to_string();
     }
-    let mut out = format!("=== CODEBASE SEARCH RESULTS [DEBUG] ({} symbols) ===\n", results.len());
+    let mut out = format!(
+        "=== CODEBASE SEARCH RESULTS [DEBUG] ({} symbols) ===\n",
+        results.len()
+    );
     for r in results {
         let reason_str = match &r.match_reason {
             MatchReason::ExactSymbol => "ExactSymbol".to_string(),
             MatchReason::SubstringSymbol => "SubstringSymbol".to_string(),
             MatchReason::DocCommentMatch => "DocCommentMatch".to_string(),
-            MatchReason::DependencyNeighbor { from_file } => format!("DependencyNeighbor(from: {})", from_file),
+            MatchReason::DependencyNeighbor { from_file } => {
+                format!("DependencyNeighbor(from: {})", from_file)
+            }
         };
         out.push_str(&format!(
             "\n// {}:{}-{} [{}] [Reason: {}, Score: {:.1}, Tokens: {}]\n{}\n",
-            r.file_path, r.line_range.0, r.line_range.1, r.symbol_kind, reason_str, r.rank, r.token_count, r.content
+            r.file_path,
+            r.line_range.0,
+            r.line_range.1,
+            r.symbol_kind,
+            reason_str,
+            r.rank,
+            r.token_count,
+            r.content
         ));
     }
     out.push_str("====================================================\n");
@@ -215,7 +230,9 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         let mut indexer = Indexer::new(conn, ".").unwrap();
         let symbols = parse_rust_file(source, "src/test_file.rs");
-        indexer.store_file_symbols_pub("src/test_file.rs", "test_hash", &symbols, &[]).unwrap();
+        indexer
+            .store_file_symbols_pub("src/test_file.rs", "test_hash", &symbols, &[])
+            .unwrap();
         indexer
     }
 

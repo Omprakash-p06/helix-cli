@@ -34,7 +34,11 @@ pub fn apply_budget_with_counter<T: HasTokenCount + HasRank>(
     budget: usize,
     _counter: Option<&TokenCounter>,
 ) -> (Vec<T>, usize) {
-    candidates.sort_by(|a, b| b.rank().partial_cmp(&a.rank()).unwrap_or(std::cmp::Ordering::Equal));
+    candidates.sort_by(|a, b| {
+        b.rank()
+            .partial_cmp(&a.rank())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut selected = Vec::new();
     let mut total_tokens = 0usize;

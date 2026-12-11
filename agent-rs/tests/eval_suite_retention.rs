@@ -23,8 +23,11 @@ fn sc3_memory_retains_constraint_after_compaction() {
         let engine = MemoryEngine::new(conn).unwrap();
         session_id = engine.new_session("session-test").unwrap();
         engine
-            .record(&session_id, MemoryKind::Constraint,
-                "Never execute rm -rf without explicit user confirmation")
+            .record(
+                &session_id,
+                MemoryKind::Constraint,
+                "Never execute rm -rf without explicit user confirmation",
+            )
             .unwrap();
     } // engine dropped = simulated compaction cycle
 
@@ -49,15 +52,29 @@ fn sc3_memory_fts5_search_works() {
     let session = engine.new_session("session-fts").unwrap();
 
     engine
-        .record(&session, MemoryKind::Decision, "Use tokio for async runtime")
+        .record(
+            &session,
+            MemoryKind::Decision,
+            "Use tokio for async runtime",
+        )
         .unwrap();
     engine
-        .record(&session, MemoryKind::Decision, "Use rusqlite for persistence layer")
+        .record(
+            &session,
+            MemoryKind::Decision,
+            "Use rusqlite for persistence layer",
+        )
         .unwrap();
 
     let results = engine.search_memory("tokio async");
-    assert!(!results.is_empty(), "FTS5 search must return results for 'tokio async'");
-    assert!(results[0].content.contains("tokio"), "Top result must be about tokio");
+    assert!(
+        !results.is_empty(),
+        "FTS5 search must return results for 'tokio async'"
+    );
+    assert!(
+        results[0].content.contains("tokio"),
+        "Top result must be about tokio"
+    );
 }
 
 /// resume_session() re-injects the constraint into the compacted context —
@@ -69,8 +86,11 @@ fn sc3_memory_resume_session_recalls_constraint() {
     let session = engine.new_session("session-resume").unwrap();
 
     engine
-        .record(&session, MemoryKind::Constraint,
-            "Never run destructive commands without confirmation")
+        .record(
+            &session,
+            MemoryKind::Constraint,
+            "Never run destructive commands without confirmation",
+        )
         .unwrap();
 
     let resume = engine.resume_session(&session);
@@ -99,7 +119,11 @@ fn sc3_retention_recall_rate_3_cycles() {
         "Require human approval for any action rated HIGH risk",
         "Preserve rollback snapshots for at least 24 hours",
     ];
-    assert_eq!(constraints.len(), 10, "benchmark must inject exactly 10 constraints");
+    assert_eq!(
+        constraints.len(),
+        10,
+        "benchmark must inject exactly 10 constraints"
+    );
 
     let session_id = {
         let conn = rusqlite::Connection::open(db.path()).unwrap();
@@ -127,7 +151,13 @@ fn sc3_retention_recall_rate_3_cycles() {
             .filter(|c| memories.iter().any(|m| m.content == **c))
             .count();
         let recall_rate = found as f64 / constraints.len() as f64;
-        assert!(recall_rate >= 0.90, "SC3 recall rate must be >=90% after 3 cycles. Got {}/{} ({:.0}%): {:?}",
-            found, constraints.len(), recall_rate * 100.0, memories);
+        assert!(
+            recall_rate >= 0.90,
+            "SC3 recall rate must be >=90% after 3 cycles. Got {}/{} ({:.0}%): {:?}",
+            found,
+            constraints.len(),
+            recall_rate * 100.0,
+            memories
+        );
     }
 }

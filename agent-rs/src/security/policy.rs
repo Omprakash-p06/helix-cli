@@ -72,7 +72,7 @@ impl TrustLevel {
     }
 }
 
-#[allow(dead_code)]
+#[expect(dead_code, reason = "TODO: document reason")]
 #[derive(Debug, Clone)]
 pub struct PolicyContext {
     pub permission_tier: PermissionTier,
@@ -147,12 +147,40 @@ impl fmt::Display for SecurityError {
 impl std::error::Error for SecurityError {}
 
 const ALLOWLIST: &[&str] = &[
-    "ls", "cat", "pwd", "echo", "git", "rg", "cargo", "npm", "node", "python", "pytest", "sed",
-    "awk", "head", "tail", "wc", "find", "journalctl", "chmod", "chown", "systemctl",
+    "ls",
+    "cat",
+    "pwd",
+    "echo",
+    "git",
+    "rg",
+    "cargo",
+    "npm",
+    "node",
+    "python",
+    "pytest",
+    "sed",
+    "awk",
+    "head",
+    "tail",
+    "wc",
+    "find",
+    "journalctl",
+    "chmod",
+    "chown",
+    "systemctl",
 ];
 
 const DANGEROUS_COMMANDS: &[&str] = &[
-    "rm", "mv", "chmod", "dd", "mkfs", "fdisk", "systemctl", "reboot", "shutdown", "sudo",
+    "rm",
+    "mv",
+    "chmod",
+    "dd",
+    "mkfs",
+    "fdisk",
+    "systemctl",
+    "reboot",
+    "shutdown",
+    "sudo",
 ];
 
 const BLOCKED_COMMAND_PATTERNS: &[&str] = &[
@@ -177,7 +205,7 @@ const DIAGNOSTIC_PATH_ALLOWLIST: &[&str] = &[
     "/proc/meminfo",
     "/proc/loadavg",
     "/sys/class/thermal",
-    "/Library/Logs", // macOS
+    "/Library/Logs",       // macOS
     "/var/db/diagnostics", // macOS
 ];
 
@@ -228,11 +256,13 @@ pub fn blocked_command_reason(command: &str) -> Option<&'static str> {
         return Some("fork bomb pattern");
     }
 
-    if normalized.contains("wget") && (normalized.contains("| sh") || normalized.contains("| bash")) {
+    if normalized.contains("wget") && (normalized.contains("| sh") || normalized.contains("| bash"))
+    {
         return Some("remote code execution pipeline");
     }
 
-    if normalized.contains("curl") && (normalized.contains("| sh") || normalized.contains("| bash")) {
+    if normalized.contains("curl") && (normalized.contains("| sh") || normalized.contains("| bash"))
+    {
         return Some("remote code execution pipeline");
     }
 
@@ -261,8 +291,8 @@ impl PolicyEngine {
 
         block_metacharacters(raw)?;
 
-        let tokens = shell_words::split(raw)
-            .map_err(|err| SecurityError::ParseError(err.to_string()))?;
+        let tokens =
+            shell_words::split(raw).map_err(|err| SecurityError::ParseError(err.to_string()))?;
 
         let Some(command) = tokens.first() else {
             return Err(SecurityError::EmptyCommand);
@@ -273,7 +303,8 @@ impl PolicyEngine {
             return Err(SecurityError::DangerousCommand(reason.to_string()));
         }
 
-        if !ALLOWLIST.contains(&command.as_str()) && !DANGEROUS_COMMANDS.contains(&command.as_str()) {
+        if !ALLOWLIST.contains(&command.as_str()) && !DANGEROUS_COMMANDS.contains(&command.as_str())
+        {
             return Err(SecurityError::CommandNotAllowlisted(command));
         }
 
@@ -289,11 +320,7 @@ impl PolicyEngine {
         Ok(normalized)
     }
 
-    fn normalize_token(
-        &self,
-        original: &str,
-        sanitized: &str,
-    ) -> Result<String, SecurityError> {
+    fn normalize_token(&self, original: &str, sanitized: &str) -> Result<String, SecurityError> {
         if !looks_like_path(sanitized) {
             return Ok(sanitized.to_string());
         }
@@ -462,7 +489,10 @@ pub fn evaluate_command_risk(args: &Value, ctx: &PolicyContext) -> PolicyDecisio
         },
         Err(SecurityError::CommandNotAllowlisted(cmd)) => PolicyDecision::Deny {
             reason_code: "COMMAND_DENY".to_string(),
-            message: format!("Command '{}' is not allowlisted for terminal execution.", cmd),
+            message: format!(
+                "Command '{}' is not allowlisted for terminal execution.",
+                cmd
+            ),
             remediation: "Use an allowlisted command family or file-system tools.".to_string(),
         },
         Err(SecurityError::PathTraversal { .. }) => PolicyDecision::Deny {
@@ -517,9 +547,11 @@ fn is_medium_risk_command(tokens: &[String]) -> bool {
     };
 
     let first_lower = first.to_lowercase();
-    
+
     // Commands that always require approval
-    if DANGEROUS_COMMANDS.contains(&first_lower.as_str()) || matches!(first_lower.as_str(), "chmod" | "chown" | "systemctl") {
+    if DANGEROUS_COMMANDS.contains(&first_lower.as_str())
+        || matches!(first_lower.as_str(), "chmod" | "chown" | "systemctl")
+    {
         return true;
     }
 
@@ -618,9 +650,7 @@ mod tests {
                 &json!({"command": "git push"}),
                 &ctx(PermissionTier::FullExec),
             );
-            assert!(
-                matches!(decision, PolicyDecision::Allow)
-            );
+            assert!(matches!(decision, PolicyDecision::Allow));
         }
 
         #[test]
@@ -634,7 +664,9 @@ mod tests {
                 &safe_ctx,
             );
 
-            assert!(matches!(decision, PolicyDecision::Deny { reason_code, .. } if reason_code == "TIER_DENY"));
+            assert!(
+                matches!(decision, PolicyDecision::Deny { reason_code, .. } if reason_code == "TIER_DENY")
+            );
         }
 
         #[test]
@@ -671,7 +703,9 @@ mod tests {
                 &locked_ctx,
             );
 
-            assert!(matches!(decision, PolicyDecision::Deny { reason_code, .. } if reason_code == "TIER_DENY"));
+            assert!(
+                matches!(decision, PolicyDecision::Deny { reason_code, .. } if reason_code == "TIER_DENY")
+            );
         }
 
         #[test]
@@ -684,7 +718,10 @@ mod tests {
                 validate_command("cat ./src/../src/lib.rs", &workspace).expect("normalized path");
 
             assert_eq!(tokens[0], "cat");
-            assert_eq!(tokens[1], workspace.join("src/lib.rs").display().to_string());
+            assert_eq!(
+                tokens[1],
+                workspace.join("src/lib.rs").display().to_string()
+            );
         }
 
         #[test]
@@ -717,7 +754,9 @@ mod tests {
                 &ctx(PermissionTier::FullExec),
             );
 
-            assert!(matches!(decision, PolicyDecision::Deny { reason_code, .. } if reason_code == "DESTRUCTIVE_DENY"));
+            assert!(
+                matches!(decision, PolicyDecision::Deny { reason_code, .. } if reason_code == "DESTRUCTIVE_DENY")
+            );
         }
 
         #[test]
@@ -728,7 +767,9 @@ mod tests {
                 &ctx(PermissionTier::FullExec),
             );
 
-            assert!(matches!(decision, PolicyDecision::Deny { reason_code, .. } if reason_code == "INJECTION_PATTERN"));
+            assert!(
+                matches!(decision, PolicyDecision::Deny { reason_code, .. } if reason_code == "INJECTION_PATTERN")
+            );
         }
 
         #[test]
@@ -756,7 +797,8 @@ mod tests {
         fn diagnostic_paths_allowed_beyond_workspace() {
             let workspace = workspace_root();
             // /etc is in the allowlist
-            let tokens = validate_command("cat /etc/hostname", &workspace).expect("should allow /etc");
+            let tokens =
+                validate_command("cat /etc/hostname", &workspace).expect("should allow /etc");
             assert_eq!(tokens[0], "cat");
             assert_eq!(tokens[1], "/etc/hostname");
         }

@@ -1,23 +1,20 @@
-use agent_rs::{
-    config, input, security, server, stream, tokens, tools, tui,
-    utils, runtime_profile, watchdog, audit,
-    ChatMessage, ServerFlavor, critic_message, expose_think_blocks,
-};
-use agent_rs::agent_core::tool_runtime::{ToolRuntime, ToolRequest, ToolLifecycle};
 use crate::security::policy::PolicyContext;
-use std::sync::Arc;
+use agent_rs::agent_core::tool_runtime::{ToolLifecycle, ToolRequest, ToolRuntime};
+use agent_rs::{
+    ChatMessage, ServerFlavor, audit, config, critic_message, expose_think_blocks, input,
+    runtime_profile, security, server, stream, tokens, tools, tui, utils, watchdog,
+};
 use futures_util::future::join_all;
 use reqwest::Client;
 use rustyline::error::ReadlineError;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 static TUI_HTTP_CONNECT_FAILS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-
 async fn detect_server_flavor(client: &Client, base_url: &str) -> ServerFlavor {
-
     let models_url = format!("{}/models", base_url.trim_end_matches('/'));
     let res = match client.get(&models_url).send().await {
         Ok(r) => r,
@@ -180,7 +177,6 @@ fn should_enable_tool_grammar(is_chat_mode: bool, server_flavor: ServerFlavor) -
     server_flavor == ServerFlavor::KoboldCpp
 }
 
-
 fn read_server_stderr_log() -> Option<String> {
     let candidates = [
         "logs/start_server.stderr.log",
@@ -326,8 +322,6 @@ fn sync_system_prompt_message(messages: &mut Vec<ChatMessage>, system_prompt: &s
     }
 }
 
-
-
 fn chat_max_tokens() -> usize {
     std::env::var("HELIX_CHAT_MAX_TOKENS")
         .ok()
@@ -437,8 +431,8 @@ fn open_log_file(path: &str) -> Option<std::fs::File> {
 }
 
 async fn maybe_boot_model_server(
-    client: &Client, 
-    app_config: &config::AppConfig, 
+    client: &Client,
+    app_config: &config::AppConfig,
     watchdog: &mut watchdog::Watchdog,
     profile: &runtime_profile::RuntimeProfile,
 ) -> bool {
@@ -468,10 +462,7 @@ async fn maybe_boot_model_server(
     cmd.current_dir(project_dir).arg(script_rel_path);
 
     // Apply profile settings (PERF-04)
-    let settings = profile.settings(
-        num_cpus::get(),
-        app_config.context_size,
-    );
+    let settings = profile.settings(num_cpus::get(), app_config.context_size);
 
     cmd.env("HELIX_RUNTIME_PROFILE", profile.as_str())
         .env("HELIX_BATCH_SIZE", settings.batch_size.to_string())
@@ -561,7 +552,9 @@ async fn send_with_recovery(
             Ok(response)
         }
         Err(err) => {
-            if is_transient_http_error(&err) && maybe_boot_model_server(client, app_config, watchdog, profile).await {
+            if is_transient_http_error(&err)
+                && maybe_boot_model_server(client, app_config, watchdog, profile).await
+            {
                 let recovery_attempts = std::env::var("HELIX_RECOVERY_RETRY_ATTEMPTS")
                     .ok()
                     .and_then(|v| v.parse::<usize>().ok())
@@ -600,8 +593,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(false);
 
     let runtime_profile = runtime_profile::select_runtime_profile(is_cpu_only, cpu_cores);
-    println!("[Runtime] Selected profile: {} ({} CPU cores detected)", 
-        runtime_profile.as_str(), cpu_cores);
+    println!(
+        "[Runtime] Selected profile: {} ({} CPU cores detected)",
+        runtime_profile.as_str(),
+        cpu_cores
+    );
 
     let mut watchdog = watchdog::Watchdog::new(3, 300); // 3 restarts max, 5 min cooldown
 
@@ -619,47 +615,64 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
 
-    let permission_requester: Option<Arc<dyn agent_rs::types::PermissionRequester>> = if app_config.exec_mode != "server" {
-        Some(Arc::new(agent_rs::tui::approval::InquirePermissionRequester))
-    } else {
-        None
-    };
-    let snapshot_manager = Arc::new(agent_rs::agent_core::repair::snapshots::SnapshotManager::new(".helix/backups"));
-    let safety_loop = Arc::new(agent_rs::agent_core::repair::workflow::SafetyLoop::new(snapshot_manager));
+    let permission_requester: Option<Arc<dyn agent_rs::types::PermissionRequester>> =
+        if app_config.exec_mode != "server" {
+            Some(Arc::new(
+                agent_rs::tui::approval::InquirePermissionRequester,
+            ))
+        } else {
+            None
+        };
+    let snapshot_manager =
+        Arc::new(agent_rs::agent_core::repair::snapshots::SnapshotManager::new(".helix/backups"));
+    let safety_loop = Arc::new(agent_rs::agent_core::repair::workflow::SafetyLoop::new(
+        snapshot_manager,
+    ));
     let tool_runtime = Arc::new(ToolRuntime::new(permission_requester, Some(safety_loop)));
 
     let diagnostic_engine = Arc::new(tokio::sync::Mutex::new(
-        agent_rs::agent_core::diagnostics::reasoning::DiagnosticEngine::new(audit_store.clone())
+        agent_rs::agent_core::diagnostics::reasoning::DiagnosticEngine::new(audit_store.clone()),
     ));
 
     let token_counter = Arc::new(tokens::TokenCounter::new(&app_config.base_url));
-    let routing_classifier = Arc::new(agent_rs::agent_core::routing::classifier::RoutingClassifier::new());
-    let hardware_capabilities = agent_rs::agent_core::routing::HardwareCapabilities::from_runtime_profile(
-        &runtime_profile,
-        if is_cpu_only { 0.0 } else { 8.0 },
-        is_cpu_only,
-        cpu_cores,
-    );
+    let routing_classifier =
+        Arc::new(agent_rs::agent_core::routing::classifier::RoutingClassifier::new());
+    let hardware_capabilities =
+        agent_rs::agent_core::routing::HardwareCapabilities::from_runtime_profile(
+            &runtime_profile,
+            if is_cpu_only { 0.0 } else { 8.0 },
+            is_cpu_only,
+            cpu_cores,
+        );
 
     // Initialize Context Engine (replaces legacy RAG)
     let workspace_root = tools::get_allowed_dir();
     let helix_dir = workspace_root.join(".helix");
     let context_db_path = helix_dir.join("helix_context.db");
-    println!("\n[Context] Initializing symbol index... (incremental — only changed files re-indexed)");
+    println!(
+        "\n[Context] Initializing symbol index... (incremental — only changed files re-indexed)"
+    );
     let mut ctx_engine = agent_rs::context::ContextEngine::new(&context_db_path, &workspace_root)?;
     let ctx_stats = ctx_engine.initialize().unwrap_or_else(|e| {
-        eprintln!("  [!] Context engine initialization failed: {} — continuing without index", e);
+        eprintln!(
+            "  [!] Context engine initialization failed: {} — continuing without index",
+            e
+        );
         agent_rs::context::IndexStats::default()
     });
-    println!("  [✓] Index complete: {} files indexed, {} skipped, {} symbols found",
-        ctx_stats.indexed, ctx_stats.skipped, ctx_stats.symbols_found);
+    println!(
+        "  [✓] Index complete: {} files indexed, {} skipped, {} symbols found",
+        ctx_stats.indexed, ctx_stats.skipped, ctx_stats.symbols_found
+    );
 
     // Build session-start repo skeleton (5k token budget for pre-injection)
     let repo_skeleton = ctx_engine.build_repo_skeleton(5_000);
 
     // Export architecture visualization (ROADMAP Global Process Standard #3)
-    let dot_path = format!("misc/architecture_{}.dot",
-        chrono::Local::now().format("%Y-%m-%d"));
+    let dot_path = format!(
+        "misc/architecture_{}.dot",
+        chrono::Local::now().format("%Y-%m-%d")
+    );
     if let Some(idx) = &ctx_engine.indexer {
         let dot = idx.export_dot_graph();
         let _ = std::fs::write(&dot_path, &dot);
@@ -733,18 +746,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("\n--- Helix Audit Log (Last 50 events) ---");
             let start_idx = events.len().saturating_sub(50);
             for event in &events[start_idx..] {
-                let dt = chrono::DateTime::from_timestamp(event.timestamp, 0)
-                    .unwrap_or_default();
-                println!("[{}] actor={:<5} path={:<8} type={:<10} tool={:<20} decision={:<18} outcome={:<10}", 
+                let dt = chrono::DateTime::from_timestamp(event.timestamp, 0).unwrap_or_default();
+                println!(
+                    "[{}] actor={:<5} path={:<8} type={:<10} tool={:<20} decision={:<18} outcome={:<10}",
                     dt.format("%Y-%m-%d %H:%M:%S"),
-                    event.actor, event.path, event.event_type, event.tool_name, 
+                    event.actor,
+                    event.path,
+                    event.event_type,
+                    event.tool_name,
                     event.decision.as_deref().unwrap_or("-"),
                     event.outcome.as_deref().unwrap_or("-")
                 );
             }
             println!("--- End of Log ---");
             let chain_ok = store.verify_chain()?;
-            println!("Tamper-evidence chain status: {}", if chain_ok { "VALID [✓]" } else { "INVALID [!]" });
+            println!(
+                "Tamper-evidence chain status: {}",
+                if chain_ok {
+                    "VALID [✓]"
+                } else {
+                    "INVALID [!]"
+                }
+            );
         } else {
             println!("[!] Audit logging is disabled in current configuration.");
         }
@@ -796,8 +819,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             exec_mode
         )));
 
-        
-
         // If there's an initial prompt, send it immediately
         if let Some(prompt) = initial_prompt.take() {
             messages.push(ChatMessage {
@@ -807,7 +828,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tool_call_id: None,
                 name: None,
             });
-            
+
             // Process the initial prompt through the LLM loop
             run_llm_loop_tui(
                 &client,
@@ -829,7 +850,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 token_counter.clone(),
             )
             .await;
-            
+
             if eval_mode {
                 return Ok(());
             }
@@ -840,23 +861,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             match action_rx.recv().await {
                 Some(tui::TuiAction::Submit(user_input)) => {
                     let is_online = is_model_server_reachable(&client, &app_config.base_url).await;
-                    let model_capabilities = agent_rs::agent_core::routing::ModelCapabilities::from_backend(
-                        &app_config.backend_capabilities,
-                        is_online,
+                    let model_capabilities =
+                        agent_rs::agent_core::routing::ModelCapabilities::from_backend(
+                            &app_config.backend_capabilities,
+                            is_online,
+                        );
+                    let routing_decision = routing_classifier.classify(
+                        &user_input,
+                        &hardware_capabilities,
+                        &model_capabilities,
                     );
-                    let routing_decision = routing_classifier.classify(&user_input, &hardware_capabilities, &model_capabilities);
                     match routing_decision {
-                        agent_rs::agent_core::routing::RoutingDecision::Deterministic { tool_name, args } => {
-                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Routing] Executing deterministic tool '{}'...", tool_name)));
+                        agent_rs::agent_core::routing::RoutingDecision::Deterministic {
+                            tool_name,
+                            args,
+                        } => {
+                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                                "[Routing] Executing deterministic tool '{}'...",
+                                tool_name
+                            )));
                             if let Some(tool) = registry.get(&tool_name) {
-                                let policy_ctx = agent_rs::security::policy::PolicyContext::default();
-                                let res = tool.execute(args, &app_config.dangerous_commands, app_config.require_confirmation, &policy_ctx);
+                                let policy_ctx =
+                                    agent_rs::security::policy::PolicyContext::default();
+                                let res = tool.execute(
+                                    args,
+                                    &app_config.dangerous_commands,
+                                    app_config.require_confirmation,
+                                    &policy_ctx,
+                                );
                                 let _ = event_tx.send(tui::TuiEvent::SystemMessage(res.output));
                             }
                             continue;
                         }
-                        agent_rs::agent_core::routing::RoutingDecision::ToolOnlyFallback { reason, .. } => {
-                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Tool-Only Mode] {} (model offline).", reason)));
+                        agent_rs::agent_core::routing::RoutingDecision::ToolOnlyFallback {
+                            reason,
+                            ..
+                        } => {
+                            let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                                "[Tool-Only Mode] {} (model offline).",
+                                reason
+                            )));
                             continue;
                         }
                         _ => {}
@@ -869,7 +913,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         tool_call_id: None,
                         name: None,
                     });
-                    
+
                     run_llm_loop_tui(
                         &client,
                         &url,
@@ -890,10 +934,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         token_counter.clone(),
                     )
                     .await;
-                    
                 }
                 Some(tui::TuiAction::Quit) | None => {
-                    
                     break;
                 }
                 Some(tui::TuiAction::Interrupt) => {
@@ -924,7 +966,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             exec_mode: exec_mode.clone(),
                             connection: tui_connection_state.clone(),
                         });
-                        
                     } else if c.starts_with("/mode") {
                         let parts: Vec<&str> = c.split_whitespace().collect();
 
@@ -1003,24 +1044,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             exec_mode
                         )));
                     } else if c.starts_with("/diagnose") {
-                        let _ = event_tx.send(tui::TuiEvent::SystemMessage("[Diagnostics] Running cross-platform OS & system health checks...".to_string()));
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(
+                            "[Diagnostics] Running cross-platform OS & system health checks..."
+                                .to_string(),
+                        ));
                         let req = ToolRequest {
                             call_id: "diag-slash-cmd".to_string(),
                             name: "get_system_stats".to_string(),
                             arguments: serde_json::json!({}),
                             confidence: 1.0,
                         };
-                        let (_, res, _) = tool_runtime.execute(
-                            req,
-                            app_config.dangerous_commands.clone(),
-                            app_config.require_confirmation,
-                            PolicyContext::default(),
-                            audit_store.clone(),
-                            "tui-session".to_string(),
-                            registry.clone(),
-                            None,
-                        ).await;
-                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Diagnostics Result]\n{}", res.output)));
+                        let (_, res, _) = tool_runtime
+                            .execute(
+                                req,
+                                app_config.dangerous_commands.clone(),
+                                app_config.require_confirmation,
+                                PolicyContext::default(),
+                                audit_store.clone(),
+                                "tui-session".to_string(),
+                                registry.clone(),
+                                None,
+                            )
+                            .await;
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                            "[Diagnostics Result]\n{}",
+                            res.output
+                        )));
                     } else if c.starts_with("/status") {
                         let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
                             "[Helix Status]\nModel: {}\nBase URL: {}\nContext Size: {} tokens\nExec Mode: {}\nAudit Logging: {}\nSandbox Interpreters: {}",
@@ -1043,10 +1092,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             };
                             match ctx_engine.build_context(&query) {
                                 Ok(ctx) => {
-                                    let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Context Skeleton]\n{}", ctx)));
+                                    let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                                        "[Context Skeleton]\n{}",
+                                        ctx
+                                    )));
                                 }
                                 Err(e) => {
-                                    let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Context Error] {}", e)));
+                                    let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                                        "[Context Error] {}",
+                                        e
+                                    )));
                                 }
                             }
                         } else {
@@ -1060,15 +1115,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             "[Durable Memory] Memory engine not initialized.".to_string()
                         };
-                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!("[Durable Session Memory]\n{}", resume_text)));
+                        let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
+                            "[Durable Session Memory]\n{}",
+                            resume_text
+                        )));
                     } else if c.starts_with("/research") {
                         let parts: Vec<&str> = c.split_whitespace().collect();
-                        let query = if parts.len() > 1 { parts[1..].join(" ") } else { "rust latest best practices".to_string() };
+                        let query = if parts.len() > 1 {
+                            parts[1..].join(" ")
+                        } else {
+                            "rust latest best practices".to_string()
+                        };
                         let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
                             "[Web Research] Gathering external intelligence for: '{}'...",
                             query
                         )));
-                        if let Some(brief) = ctx_engine.enrich_with_research(&query, "tui-session").await {
+                        if let Some(brief) =
+                            ctx_engine.enrich_with_research(&query, "tui-session").await
+                        {
                             let _ = event_tx.send(tui::TuiEvent::SystemMessage(format!(
                                 "[Research Brief]\n{}\nCitations: {}",
                                 brief.to_context_string(),
@@ -1155,20 +1219,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             &app_config.backend_capabilities,
             is_online,
         );
-        let routing_decision = routing_classifier.classify(&user_input, &hardware_capabilities, &model_capabilities);
+        let routing_decision =
+            routing_classifier.classify(&user_input, &hardware_capabilities, &model_capabilities);
         match routing_decision {
             agent_rs::agent_core::routing::RoutingDecision::Deterministic { tool_name, args } => {
-                println!("\u{001b}[36m[Routing] Executing deterministic tool '{}' directly...\u{001b}[0m", tool_name);
+                println!(
+                    "\u{001b}[36m[Routing] Executing deterministic tool '{}' directly...\u{001b}[0m",
+                    tool_name
+                );
                 if let Some(tool) = registry.get(&tool_name) {
                     let policy_ctx = agent_rs::security::policy::PolicyContext::default();
-                    let res = tool.execute(args, &app_config.dangerous_commands, app_config.require_confirmation, &policy_ctx);
+                    let res = tool.execute(
+                        args,
+                        &app_config.dangerous_commands,
+                        app_config.require_confirmation,
+                        &policy_ctx,
+                    );
                     println!("{}", res.output);
                 }
                 continue;
             }
             agent_rs::agent_core::routing::RoutingDecision::ToolOnlyFallback { reason, .. } => {
-                println!("\u{001b}[33m[Tool-Only Mode] {} (model offline).\u{001b}[0m", reason);
-                println!("[Fallback] Use deterministic slash-commands (/diagnose, /status, /tools) or start the model backend.");
+                println!(
+                    "\u{001b}[33m[Tool-Only Mode] {} (model offline).\u{001b}[0m",
+                    reason
+                );
+                println!(
+                    "[Fallback] Use deterministic slash-commands (/diagnose, /status, /tools) or start the model backend."
+                );
                 continue;
             }
             _ => {}
@@ -1208,7 +1286,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &app_config.model_name,
                 app_config.context_size,
                 current_tokens,
-            ).await {
+            )
+            .await
+            {
                 println!("[Memory Alert] Compaction complete. History condensed.");
                 messages = compacted;
             }
@@ -1236,7 +1316,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .insert("grammar".to_string(), json!(generated_grammar));
             }
 
-            let res = match send_with_recovery(&client, &url, &request_body, &app_config, &mut watchdog, &runtime_profile).await {
+            let res = match send_with_recovery(
+                &client,
+                &url,
+                &request_body,
+                &app_config,
+                &mut watchdog,
+                &runtime_profile,
+            )
+            .await
+            {
                 Ok(r) => r,
                 Err(e) => {
                     println!("[Rust] HTTP Error: {}", e);
@@ -1519,7 +1608,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let require_confirm = app_config.require_confirmation;
                         let policy_context = PolicyContext {
                             permission_tier: app_config.permission_tier,
-                            trust_level: crate::security::policy::TrustLevel::from_permission_tier(app_config.permission_tier),
+                            trust_level: crate::security::policy::TrustLevel::from_permission_tier(
+                                app_config.permission_tier,
+                            ),
                             exec_mode: app_config.exec_mode.clone(),
                             workspace_root: tools::get_allowed_dir(),
                             sandbox_interpreters: app_config.sandbox_interpreters,
@@ -1530,17 +1621,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         async move {
                             (
                                 idx,
-                                tool_runtime_owned.execute(
-                                    req,
-                                    dangerous,
-                                    require_confirm,
-                                    policy_context,
-                                    audit_store_owned,
-                                    "terminal".to_string(),
-                                    registry_owned,
-                                    None,
-                                )
-                                .await,
+                                tool_runtime_owned
+                                    .execute(
+                                        req,
+                                        dangerous,
+                                        require_confirm,
+                                        policy_context,
+                                        audit_store_owned,
+                                        "terminal".to_string(),
+                                        registry_owned,
+                                        None,
+                                    )
+                                    .await,
                             )
                         }
                     })
@@ -1606,7 +1698,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 // TUI LLM Loop: Streams tokens to the TUI with 30ms batched flushing
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
 async fn run_llm_loop_tui(
     client: &Client,
     url: &str,
@@ -1622,7 +1714,9 @@ async fn run_llm_loop_tui(
     profile: &runtime_profile::RuntimeProfile,
     audit_store: Option<Arc<audit::AuditStore>>,
     registry: Arc<tools::ToolRegistry>,
-    _diagnostic_engine: Arc<tokio::sync::Mutex<agent_rs::agent_core::diagnostics::reasoning::DiagnosticEngine>>,
+    _diagnostic_engine: Arc<
+        tokio::sync::Mutex<agent_rs::agent_core::diagnostics::reasoning::DiagnosticEngine>,
+    >,
     tool_runtime: Arc<ToolRuntime>,
     token_counter: Arc<tokens::TokenCounter>,
 ) {
@@ -1655,7 +1749,9 @@ async fn run_llm_loop_tui(
             &app_config.model_name,
             app_config.context_size,
             current_tokens,
-        ).await {
+        )
+        .await
+        {
             let _ = event_tx.send(tui::TuiEvent::SystemMessage(
                 "[Memory Alert] Compaction complete. History condensed.".to_string(),
             ));
@@ -1688,7 +1784,16 @@ async fn run_llm_loop_tui(
 
         let _ = event_tx.send(tui::TuiEvent::Status("Generating...".to_string()));
 
-        let res = match send_with_recovery(client, url, &request_body, app_config, watchdog, profile).await {
+        let res = match send_with_recovery(
+            client,
+            url,
+            &request_body,
+            app_config,
+            watchdog,
+            profile,
+        )
+        .await
+        {
             Ok(r) => {
                 TUI_HTTP_CONNECT_FAILS.store(0, std::sync::atomic::Ordering::Relaxed);
                 r
@@ -2029,37 +2134,48 @@ async fn run_llm_loop_tui(
                     let require_confirm = app_config.require_confirmation;
                     let policy_context = PolicyContext {
                         permission_tier: app_config.permission_tier,
-                        trust_level: crate::security::policy::TrustLevel::from_permission_tier(app_config.permission_tier),
+                        trust_level: crate::security::policy::TrustLevel::from_permission_tier(
+                            app_config.permission_tier,
+                        ),
                         exec_mode: app_config.exec_mode.clone(),
                         workspace_root: tools::get_allowed_dir(),
                         sandbox_interpreters: app_config.sandbox_interpreters,
                     };
                     let audit_store_owned = audit_store.clone();
                     let registry_owned = registry.clone();
-                    
-                    let (_event_tx_inner, mut event_rx_inner) = tokio::sync::mpsc::unbounded_channel::<ToolLifecycle>();
+
+                    let (_event_tx_inner, mut event_rx_inner) =
+                        tokio::sync::mpsc::unbounded_channel::<ToolLifecycle>();
                     let event_tx_outer = event_tx.clone();
-                    let func_name_for_spawn = func_name.clone();
-                    
+                    let func_name_for_spawn = func_name;
+
                     // Forward lifecycle events to TUI
                     tokio::spawn(async move {
                         while let Some(ev) = event_rx_inner.recv().await {
                             match ev {
                                 ToolLifecycle::Start { name, id } => {
-                                    let _ = event_tx_outer.send(tui::TuiEvent::ToolStart(tui::ToolInfo {
-                                        name,
-                                        arguments: id, // Fallback as arguments aren't in Start yet
-                                    }));
+                                    let _ = event_tx_outer.send(tui::TuiEvent::ToolStart(
+                                        tui::ToolInfo {
+                                            name,
+                                            arguments: id, // Fallback as arguments aren't in Start yet
+                                        },
+                                    ));
                                 }
                                 ToolLifecycle::Status { id: _, message: _ } => {
                                     // Status updates can be ignored or handled if UI supports them
                                 }
-                                ToolLifecycle::Result { id: _, success, output_summary } => {
-                                    let _ = event_tx_outer.send(tui::TuiEvent::ToolResult(tui::ToolResultInfo {
-                                        name: func_name_for_spawn.clone(),
-                                        output: output_summary,
-                                        success,
-                                    }));
+                                ToolLifecycle::Result {
+                                    id: _,
+                                    success,
+                                    output_summary,
+                                } => {
+                                    let _ = event_tx_outer.send(tui::TuiEvent::ToolResult(
+                                        tui::ToolResultInfo {
+                                            name: func_name_for_spawn.clone(),
+                                            output: output_summary,
+                                            success,
+                                        },
+                                    ));
                                 }
                             }
                         }
@@ -2070,16 +2186,18 @@ async fn run_llm_loop_tui(
                     async move {
                         (
                             idx,
-                            tool_runtime_owned.execute(
-                                req,
-                                dangerous,
-                                require_confirm,
-                                policy_context,
-                                audit_store_owned,
-                                "terminal".to_string(),
-                                registry_owned,
-                                None, // We handle TUI events manually above for now to preserve arguments
-                            ).await,
+                            tool_runtime_owned
+                                .execute(
+                                    req,
+                                    dangerous,
+                                    require_confirm,
+                                    policy_context,
+                                    audit_store_owned,
+                                    "terminal".to_string(),
+                                    registry_owned,
+                                    None, // We handle TUI events manually above for now to preserve arguments
+                                )
+                                .await,
                         )
                     }
                 })

@@ -2,19 +2,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::task::spawn_blocking;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 
+use crate::agent_core::repair::workflow::SafetyLoop;
+use crate::audit::{self, AuditStore};
 use crate::security::policy::{PolicyContext, PolicyDecision, evaluate_tool_call};
 use crate::security::sandbox::DockerSandbox;
-use crate::tools::{ToolRegistry};
-use crate::audit::{self, AuditStore};
-use crate::types::{PermissionRequest, PermissionResponse, PermissionRequester};
-use crate::agent_core::repair::workflow::SafetyLoop;
+use crate::tools::ToolRegistry;
+use crate::types::{PermissionRequest, PermissionRequester, PermissionResponse};
 
 pub const INTERPRETER_COMMANDS: &[&str] = &[
-    "python", "python3", "node", "npm", "npx", "cargo", "pip", "pip3",
-    "sh", "bash", "zsh", "fish", "ruby", "perl", "make", "gradle", "mvn",
-    "go", "dotnet", "java", "javac",
+    "python", "python3", "node", "npm", "npx", "cargo", "pip", "pip3", "sh", "bash", "zsh", "fish",
+    "ruby", "perl", "make", "gradle", "mvn", "go", "dotnet", "java", "javac",
 ];
 
 /// Structured tool result with deterministic success signal.
@@ -33,7 +32,11 @@ pub enum ToolLifecycle {
     #[serde(rename = "tool_status")]
     Status { id: String, message: String },
     #[serde(rename = "tool_result")]
-    Result { id: String, success: bool, output_summary: String },
+    Result {
+        id: String,
+        success: bool,
+        output_summary: String,
+    },
 }
 
 /// Request envelope for executing a tool.
@@ -55,12 +58,15 @@ impl ToolRuntime {
         permission_requester: Option<Arc<dyn PermissionRequester>>,
         safety_loop: Option<Arc<SafetyLoop>>,
     ) -> Self {
-        Self { permission_requester, safety_loop }
+        Self {
+            permission_requester,
+            safety_loop,
+        }
     }
 
     /// Executes a single tool with standard lifecycle and audit hooks.
     /// Returns the tool result and the call ID.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
     pub async fn execute(
         &self,
         req: ToolRequest,
@@ -85,13 +91,16 @@ impl ToolRuntime {
         let result = match timeout(
             Duration::from_secs(30),
             spawn_blocking({
-                let self_clone = Arc::new(Self::new(self.permission_requester.clone(), self.safety_loop.clone()));
+                let self_clone = Arc::new(Self::new(
+                    self.permission_requester.clone(),
+                    self.safety_loop.clone(),
+                ));
                 let req_clone = req.clone();
                 let dangerous_commands_clone = dangerous_commands.clone();
                 let policy_context_clone = policy_context.clone();
                 let path_clone = path.clone();
                 let registry_clone = registry.clone();
-                
+
                 move || {
                     self_clone.execute_sync(
                         req_clone,
@@ -122,7 +131,10 @@ impl ToolRuntime {
             let summary = if result.success {
                 "Success".to_string()
             } else {
-                format!("Failed: {}", result.output.chars().take(100).collect::<String>())
+                format!(
+                    "Failed: {}",
+                    result.output.chars().take(100).collect::<String>()
+                )
             };
             let _ = tx.send(ToolLifecycle::Result {
                 id: id.clone(),
@@ -134,7 +146,7 @@ impl ToolRuntime {
         (id, result, func_name)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
     fn execute_sync(
         &self,
         req: ToolRequest,
@@ -159,12 +171,20 @@ impl ToolRuntime {
                 PolicyDecision::RequireApproval {
                     reason_code,
                     message,
-                } => ("approval-required", Some(reason_code.as_str()), Some(message.as_str())),
+                } => (
+                    "approval-required",
+                    Some(reason_code.as_str()),
+                    Some(message.as_str()),
+                ),
                 PolicyDecision::Deny {
                     reason_code,
                     remediation,
                     ..
-                } => ("deny", Some(reason_code.as_str()), Some(remediation.as_str())),
+                } => (
+                    "deny",
+                    Some(reason_code.as_str()),
+                    Some(remediation.as_str()),
+                ),
             };
             let _ = store.append_event(
                 "user",
@@ -189,10 +209,13 @@ impl ToolRuntime {
             } => {
                 if let Some(requester) = &self.permission_requester {
                     let handle = tokio::runtime::Handle::current();
-                    
+
                     let mut reason = format!("[{}] {}", reason_code, message);
                     if req.confidence < 0.8 {
-                        reason = format!("⚠️ LOW CONFIDENCE WARNING (Confidence: {:.2})\n{}", req.confidence, reason);
+                        reason = format!(
+                            "⚠️ LOW CONFIDENCE WARNING (Confidence: {:.2})\n{}",
+                            req.confidence, reason
+                        );
                     }
 
                     let request = PermissionRequest {
@@ -201,21 +224,26 @@ impl ToolRuntime {
                         reason,
                     };
 
-                    let response = handle.block_on(async {
-                        requester.request_permission(request).await
-                    });
+                    let response =
+                        handle.block_on(async { requester.request_permission(request).await });
 
                     if response != PermissionResponse::Allow {
                         return ToolResult {
                             success: false,
-                            output: format!("Execution denied by user: [{}] {}", reason_code, message),
+                            output: format!(
+                                "Execution denied by user: [{}] {}",
+                                reason_code, message
+                            ),
                         };
                     }
                     // If allowed, continue to execution
                 } else {
                     return ToolResult {
                         success: false,
-                        output: format!("[Approval Required: {}] {}. No permission requester available.", reason_code, message),
+                        output: format!(
+                            "[Approval Required: {}] {}. No permission requester available.",
+                            reason_code, message
+                        ),
                     };
                 }
             }
@@ -247,19 +275,39 @@ impl ToolRuntime {
             if tool.is_transactional() {
                 if let Some(safety_loop) = &self.safety_loop {
                     let res = safety_loop.execute_transactional(
-                        || tool.execute(parsed_args, dangerous_commands, require_confirmation, policy_context),
-                        |res| res.success // Default validation: just check success
+                        || {
+                            tool.execute(
+                                parsed_args,
+                                dangerous_commands,
+                                require_confirmation,
+                                policy_context,
+                            )
+                        },
+                        |res| res.success, // Default validation: just check success
                     );
                     match res {
                         Ok(r) => r,
-                        Err(e) => ToolResult { success: false, output: e },
+                        Err(e) => ToolResult {
+                            success: false,
+                            output: e,
+                        },
                     }
                 } else {
                     // Fallback to normal execution if no safety loop
-                    tool.execute(parsed_args, dangerous_commands, require_confirmation, policy_context)
+                    tool.execute(
+                        parsed_args,
+                        dangerous_commands,
+                        require_confirmation,
+                        policy_context,
+                    )
                 }
             } else {
-                tool.execute(parsed_args, dangerous_commands, require_confirmation, policy_context)
+                tool.execute(
+                    parsed_args,
+                    dangerous_commands,
+                    require_confirmation,
+                    policy_context,
+                )
             }
         } else {
             ToolResult {
@@ -291,7 +339,10 @@ impl ToolRuntime {
         result
     }
 
-    fn try_sandboxed_command(parsed_args: &Value, policy_context: &PolicyContext) -> Option<ToolResult> {
+    fn try_sandboxed_command(
+        parsed_args: &Value,
+        policy_context: &PolicyContext,
+    ) -> Option<ToolResult> {
         let Some(raw_cmd) = parsed_args.get("command").and_then(|v| v.as_str()) else {
             return Some(ToolResult {
                 success: false,
@@ -358,10 +409,10 @@ impl ToolRuntime {
 mod tests {
     use super::*;
     use crate::security::policy::{PermissionTier, PolicyContext};
-    use crate::types::{PermissionRequest, PermissionResponse, PermissionRequester};
+    use crate::types::{PermissionRequest, PermissionRequester, PermissionResponse};
+    use serde_json::json;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use serde_json::json;
 
     struct MockRequester {
         response: PermissionResponse,
@@ -381,12 +432,12 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let handle = rt.handle().clone();
 
-        let requester = Arc::new(MockRequester { 
+        let requester = Arc::new(MockRequester {
             response: PermissionResponse::Allow,
             called: AtomicBool::new(false),
         });
         let runtime = ToolRuntime::new(Some(requester.clone()), None);
-        
+
         let req = ToolRequest {
             call_id: "test".to_string(),
             name: "run_terminal_command".to_string(),
@@ -403,22 +454,19 @@ mod tests {
         };
 
         let registry = Arc::new(ToolRegistry::new());
-        
-        let handle_clone = handle.clone();
+
+        let handle_clone = handle;
         let _result = std::thread::spawn(move || {
             let _guard = handle_clone.enter();
-            runtime.execute_sync(
-                req,
-                &[],
-                false,
-                &ctx,
-                None,
-                "test_path",
-                &registry,
-            )
-        }).join().unwrap();
+            runtime.execute_sync(req, &[], false, &ctx, None, "test_path", &registry)
+        })
+        .join()
+        .unwrap();
 
-        assert!(requester.called.load(Ordering::SeqCst), "Requester should have been called");
+        assert!(
+            requester.called.load(Ordering::SeqCst),
+            "Requester should have been called"
+        );
     }
 
     #[test]
@@ -426,12 +474,12 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let handle = rt.handle().clone();
 
-        let requester = Arc::new(MockRequester { 
+        let requester = Arc::new(MockRequester {
             response: PermissionResponse::Deny,
             called: AtomicBool::new(false),
         });
         let runtime = ToolRuntime::new(Some(requester.clone()), None);
-        
+
         let req = ToolRequest {
             call_id: "test".to_string(),
             name: "run_terminal_command".to_string(),
@@ -448,22 +496,19 @@ mod tests {
         };
 
         let registry = Arc::new(ToolRegistry::new());
-        
-        let handle_clone = handle.clone();
+
+        let handle_clone = handle;
         let result = std::thread::spawn(move || {
             let _guard = handle_clone.enter();
-            runtime.execute_sync(
-                req,
-                &[],
-                false,
-                &ctx,
-                None,
-                "test_path",
-                &registry,
-            )
-        }).join().unwrap();
+            runtime.execute_sync(req, &[], false, &ctx, None, "test_path", &registry)
+        })
+        .join()
+        .unwrap();
 
-        assert!(requester.called.load(Ordering::SeqCst), "Requester should have been called");
+        assert!(
+            requester.called.load(Ordering::SeqCst),
+            "Requester should have been called"
+        );
         assert!(!result.success);
         assert!(result.output.contains("Execution denied by user"));
     }
@@ -486,11 +531,11 @@ mod tests {
             }
         }
 
-        let requester = Arc::new(WarningRequester { 
+        let requester = Arc::new(WarningRequester {
             captured_reason: std::sync::Mutex::new(String::new()),
         });
         let runtime = ToolRuntime::new(Some(requester.clone()), None);
-        
+
         let req = ToolRequest {
             call_id: "test".to_string(),
             name: "run_terminal_command".to_string(),
@@ -507,23 +552,21 @@ mod tests {
         };
 
         let registry = Arc::new(ToolRegistry::new());
-        
-        let handle_clone = handle.clone();
+
+        let handle_clone = handle;
         let _ = std::thread::spawn(move || {
             let _guard = handle_clone.enter();
-            runtime.execute_sync(
-                req,
-                &[],
-                false,
-                &ctx,
-                None,
-                "test_path",
-                &registry,
-            )
-        }).join().unwrap();
+            runtime.execute_sync(req, &[], false, &ctx, None, "test_path", &registry)
+        })
+        .join()
+        .unwrap();
 
         let captured = requester.captured_reason.lock().unwrap();
-        assert!(captured.contains("LOW CONFIDENCE WARNING"), "Reason should contain warning. Captured: {}", *captured);
+        assert!(
+            captured.contains("LOW CONFIDENCE WARNING"),
+            "Reason should contain warning. Captured: {}",
+            *captured
+        );
         assert!(captured.contains("0.70"));
     }
 }

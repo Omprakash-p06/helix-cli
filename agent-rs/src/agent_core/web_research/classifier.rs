@@ -87,7 +87,9 @@ mod tests {
         let store = test_store();
 
         assert!(classifier.needs_live_search("latest reqwest version", &store));
-        assert!(classifier.needs_live_search("deprecated tokio features in breaking change", &store));
+        assert!(
+            classifier.needs_live_search("deprecated tokio features in breaking change", &store)
+        );
     }
 
     #[test]

@@ -126,7 +126,10 @@ pub struct ContextEngine {
 impl ContextEngine {
     /// Open or create a context engine.
     /// Call `initialize()` after `new()` to build the index.
-    pub fn new(db_path: impl Into<std::path::PathBuf>, workspace_root: impl Into<std::path::PathBuf>) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(
+        db_path: impl Into<std::path::PathBuf>,
+        workspace_root: impl Into<std::path::PathBuf>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             db_path: db_path.into(),
             workspace_root: workspace_root.into(),
@@ -157,7 +160,10 @@ impl ContextEngine {
         let conn_web = Connection::open(&self.db_path)?;
         if let Ok(evidence_store) = crate::agent_core::web_research::EvidenceStore::new(conn_web) {
             let pipeline = crate::agent_core::web_research::WebResearchPipeline::new();
-            self.web_research = Some((pipeline, std::sync::Arc::new(tokio::sync::Mutex::new(evidence_store))));
+            self.web_research = Some((
+                pipeline,
+                std::sync::Arc::new(tokio::sync::Mutex::new(evidence_store)),
+            ));
         }
 
         Ok(stats)
@@ -187,7 +193,10 @@ impl ContextEngine {
     }
 
     /// Build a context string for `query` within the specified token budget.
-    pub fn build_context(&self, query: &ContextQuery) -> Result<String, Box<dyn std::error::Error>> {
+    pub fn build_context(
+        &self,
+        query: &ContextQuery,
+    ) -> Result<String, Box<dyn std::error::Error>> {
         match &self.indexer {
             Some(idx) => {
                 let engine = RetrievalEngine::new(idx);
@@ -207,7 +216,8 @@ impl ContextEngine {
     ) -> Result<String, Box<dyn std::error::Error>> {
         let mut context = self.build_context(query)?;
         if let Some(brief) = self.enrich_with_research(&query.query, session_id).await {
-            context.push_str("\n\n<!-- BEGIN RESEARCH EVIDENCE: UNTRUSTED EXTERNAL WEB CONTENT -->\n");
+            context
+                .push_str("\n\n<!-- BEGIN RESEARCH EVIDENCE: UNTRUSTED EXTERNAL WEB CONTENT -->\n");
             context.push_str("<untrusted_web_content provenance=\"web_research\" security_boundary=\"strict\">\n");
             context.push_str(&brief.to_context_string());
             context.push_str("\n</untrusted_web_content>\n<!-- END RESEARCH EVIDENCE -->");

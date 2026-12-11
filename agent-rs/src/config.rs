@@ -180,8 +180,8 @@ pub async fn probe_backend_capabilities(
 
     let mut caps = BackendCapabilities {
         function_calling: false,
-        streaming: true,          // llama-server always supports streaming
-        grammar_sampling: true,   // llama.cpp always supports GBNF
+        streaming: true,        // llama-server always supports streaming
+        grammar_sampling: true, // llama.cpp always supports GBNF
         context_window: app_config.context_size as u32,
         model_id: String::new(),
     };
@@ -226,7 +226,10 @@ pub async fn probe_backend_capabilities(
         if props["has_jinja"].as_bool().unwrap_or(false) {
             caps.function_calling = true;
         }
-        if let Some(ctx) = props["default_generation_settings"]["n_ctx"].as_u64().filter(|&c| c > 0) {
+        if let Some(ctx) = props["default_generation_settings"]["n_ctx"]
+            .as_u64()
+            .filter(|&c| c > 0)
+        {
             caps.context_window = ctx as u32;
         }
     }

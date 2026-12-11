@@ -13,8 +13,8 @@ use std::path::PathBuf;
 pub struct SymbolNode {
     pub file_path: String,
     pub symbol_name: String,
-    pub symbol_kind: String,   // "fn" | "struct" | "enum" | "trait" | "impl" | "mod" | "use"
-    pub signature: String,     // Body-elided source (Level 0 skeleton)
+    pub symbol_kind: String, // "fn" | "struct" | "enum" | "trait" | "impl" | "mod" | "use"
+    pub signature: String,   // Body-elided source (Level 0 skeleton)
     pub line_start: u32,
     pub line_end: u32,
     pub doc_comment: Option<String>,
@@ -158,9 +158,10 @@ impl Indexer {
     /// Find 1-hop dependency neighbor symbols of a file from `import_edges`.
     /// Bounded by per-target limit (15) and total limit (45) before budget enforcement.
     pub fn find_dependency_neighbors(&self, file_path: &str) -> Vec<SymbolNode> {
-        let mut stmt = match self.conn.prepare(
-            "SELECT to_path FROM import_edges WHERE from_file = ?1 LIMIT 10"
-        ) {
+        let mut stmt = match self
+            .conn
+            .prepare("SELECT to_path FROM import_edges WHERE from_file = ?1 LIMIT 10")
+        {
             Ok(s) => s,
             Err(_) => return vec![],
         };
@@ -204,7 +205,9 @@ impl Indexer {
                 .unwrap_or_default();
 
             for s in syms {
-                if !results.iter().any(|existing: &SymbolNode| existing.file_path == s.file_path && existing.symbol_name == s.symbol_name) {
+                if !results.iter().any(|existing: &SymbolNode| {
+                    existing.file_path == s.file_path && existing.symbol_name == s.symbol_name
+                }) {
                     results.push(s);
                     if results.len() >= total_limit {
                         break;
@@ -243,37 +246,64 @@ impl Indexer {
 
     /// List all symbols (for PageRank computation). Returns file_path + symbol_name pairs.
     pub fn list_all_symbols(&self) -> Vec<(String, String)> {
-        let mut stmt = match self.conn.prepare(
-            "SELECT file_path, symbol_name FROM symbols"
-        ) {
+        let mut stmt = match self
+            .conn
+            .prepare("SELECT file_path, symbol_name FROM symbols")
+        {
             Ok(s) => s,
             Err(_) => return vec![],
         };
-        stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-            .map(|rows| rows.flatten().collect())
-            .unwrap_or_default()
+        stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
     }
 
     fn is_cached(&self, file_path: &str, hash: &str) -> SqlResult<bool> {
-        let existing: Option<String> = self.conn.query_row(
-            "SELECT file_hash FROM symbol_cache WHERE file_path = ?1",
-            params![file_path],
-            |row| row.get(0),
-        ).ok();
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT file_hash FROM symbol_cache WHERE file_path = ?1",
+                params![file_path],
+                |row| row.get(0),
+            )
+            .ok();
         Ok(existing.as_deref() == Some(hash))
     }
 
     /// Public wrapper for tests — same as `store_file_symbols` but pub.
-    pub fn store_file_symbols_pub(&mut self, file_path: &str, hash: &str, symbols: &[SymbolNode], import_edges: &[(String, String)]) -> SqlResult<()> {
+    pub fn store_file_symbols_pub(
+        &mut self,
+        file_path: &str,
+        hash: &str,
+        symbols: &[SymbolNode],
+        import_edges: &[(String, String)],
+    ) -> SqlResult<()> {
         self.store_file_symbols(file_path, hash, symbols, import_edges)
     }
 
-    fn store_file_symbols(&mut self, file_path: &str, hash: &str, symbols: &[SymbolNode], import_edges: &[(String, String)]) -> SqlResult<()> {
+    fn store_file_symbols(
+        &mut self,
+        file_path: &str,
+        hash: &str,
+        symbols: &[SymbolNode],
+        import_edges: &[(String, String)],
+    ) -> SqlResult<()> {
         let tx = self.conn.transaction()?;
         // Remove stale data for this file
-        tx.execute("DELETE FROM symbols WHERE file_path = ?1", params![file_path])?;
-        tx.execute("DELETE FROM import_edges WHERE from_file = ?1", params![file_path])?;
-        tx.execute("DELETE FROM symbol_cache WHERE file_path = ?1", params![file_path])?;
+        tx.execute(
+            "DELETE FROM symbols WHERE file_path = ?1",
+            params![file_path],
+        )?;
+        tx.execute(
+            "DELETE FROM import_edges WHERE from_file = ?1",
+            params![file_path],
+        )?;
+        tx.execute(
+            "DELETE FROM symbol_cache WHERE file_path = ?1",
+            params![file_path],
+        )?;
 
         // Insert new symbols
         for sym in symbols {
@@ -311,13 +341,19 @@ impl Indexer {
     /// The caller is responsible for writing to misc/architecture_YYYY-MM-DD.dot
     pub fn export_dot_graph(&self) -> String {
         // Minimal DOT representation from import_edges table
-        let mut stmt = match self.conn.prepare("SELECT from_file, to_path FROM import_edges LIMIT 500") {
+        let mut stmt = match self
+            .conn
+            .prepare("SELECT from_file, to_path FROM import_edges LIMIT 500")
+        {
             Ok(s) => s,
             Err(_) => return "digraph G {}".to_string(),
         };
-        let edges: Vec<(String, String)> = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        }).map(|r| r.flatten().collect()).unwrap_or_default();
+        let edges: Vec<(String, String)> = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map(|r| r.flatten().collect())
+            .unwrap_or_default();
 
         let mut dot = String::from("digraph helix_imports {\n  rankdir=LR;\n");
         for (from, to) in &edges {
@@ -370,13 +406,20 @@ pub fn parse_rust_file(source: &str, file_path: &str) -> Vec<SymbolNode> {
     while let Some(m) = matches.next() {
         let outer_node = m.captures.iter().find(|c| {
             let cn = query.capture_names()[c.index as usize];
-            matches!(cn, "fn" | "struct" | "enum" | "trait" | "impl" | "mod" | "use")
+            matches!(
+                cn,
+                "fn" | "struct" | "enum" | "trait" | "impl" | "mod" | "use"
+            )
         });
-        let name_capture = m.captures.iter().find(|c| {
-            query.capture_names()[c.index as usize] == "name"
-        });
+        let name_capture = m
+            .captures
+            .iter()
+            .find(|c| query.capture_names()[c.index as usize] == "name");
 
-        let outer = match outer_node { Some(c) => c, None => continue };
+        let outer = match outer_node {
+            Some(c) => c,
+            None => continue,
+        };
         let outer_kind = query.capture_names()[outer.index as usize];
 
         let symbol_kind = match outer_kind {
@@ -400,7 +443,8 @@ pub fn parse_rust_file(source: &str, file_path: &str) -> Vec<SymbolNode> {
             source.get(start..end).unwrap_or("?").to_string()
         } else {
             // For impl blocks: derive name from type
-            let raw = source.get(node.start_byte()..node.end_byte().min(node.start_byte() + 60))
+            let raw = source
+                .get(node.start_byte()..node.end_byte().min(node.start_byte() + 60))
                 .unwrap_or("impl ?");
             raw.lines().next().unwrap_or("impl ?").trim().to_string()
         };
@@ -473,7 +517,10 @@ pub fn extract_import_edges(source: &str, file_path: &str) -> Vec<(String, Strin
 fn build_signature(source: &str, node: tree_sitter::Node, _kind: &str) -> String {
     // Find child named "body" or "block" to elide
     let body_child = node.children(&mut node.walk()).find(|c| {
-        matches!(c.kind(), "block" | "declaration_list" | "enum_variant_list" | "field_declaration_list")
+        matches!(
+            c.kind(),
+            "block" | "declaration_list" | "enum_variant_list" | "field_declaration_list"
+        )
     });
 
     let full_source = source.get(node.start_byte()..node.end_byte()).unwrap_or("");
@@ -524,10 +571,18 @@ pub struct Greeter {
 }
 "#;
         let symbols = parse_rust_file(source, "test.rs");
-        assert!(symbols.iter().any(|s| s.symbol_name == "hello_world" && s.symbol_kind == "fn"),
-            "Must find function hello_world");
-        assert!(symbols.iter().any(|s| s.symbol_name == "Greeter" && s.symbol_kind == "struct"),
-            "Must find struct Greeter");
+        assert!(
+            symbols
+                .iter()
+                .any(|s| s.symbol_name == "hello_world" && s.symbol_kind == "fn"),
+            "Must find function hello_world"
+        );
+        assert!(
+            symbols
+                .iter()
+                .any(|s| s.symbol_name == "Greeter" && s.symbol_kind == "struct"),
+            "Must find struct Greeter"
+        );
     }
 
     #[test]
@@ -544,7 +599,9 @@ pub struct Greeter {
         let mut indexer = in_memory_indexer();
         let source = "pub fn my_target_fn(x: u32) -> u32 { x + 1 }";
         let symbols = parse_rust_file(source, "src/test.rs");
-        indexer.store_file_symbols("src/test.rs", "abc123", &symbols, &[]).unwrap();
+        indexer
+            .store_file_symbols("src/test.rs", "abc123", &symbols, &[])
+            .unwrap();
         let found = indexer.find_symbol("my_target_fn");
         assert!(!found.is_empty(), "Must find my_target_fn after storing");
         assert_eq!(found[0].symbol_kind, "fn");
@@ -556,12 +613,20 @@ pub struct Greeter {
         let hash = "fixed_hash_abc";
         let mut indexer = in_memory_indexer();
         let symbols = parse_rust_file(source, "src/stable.rs");
-        indexer.store_file_symbols("src/stable.rs", hash, &symbols, &[]).unwrap();
+        indexer
+            .store_file_symbols("src/stable.rs", hash, &symbols, &[])
+            .unwrap();
         // Second call with same hash should say "cached"
-        assert!(indexer.is_cached("src/stable.rs", hash).unwrap(),
-            "Same-hash file must be detected as cached");
-        assert!(!indexer.is_cached("src/stable.rs", "different_hash").unwrap(),
-            "Different hash must not be cached");
+        assert!(
+            indexer.is_cached("src/stable.rs", hash).unwrap(),
+            "Same-hash file must be detected as cached"
+        );
+        assert!(
+            !indexer
+                .is_cached("src/stable.rs", "different_hash")
+                .unwrap(),
+            "Different hash must not be cached"
+        );
     }
 
     #[test]
@@ -570,14 +635,20 @@ pub struct Greeter {
         let mut indexer = in_memory_indexer();
         let source = "pub fn target_function(x: u32, y: u32) -> u32 { x + y }";
         let symbols = parse_rust_file(source, "src/benchmark_target.rs");
-        indexer.store_file_symbols("src/benchmark_target.rs", "bench_hash", &symbols, &[]).unwrap();
+        indexer
+            .store_file_symbols("src/benchmark_target.rs", "bench_hash", &symbols, &[])
+            .unwrap();
 
         let start = std::time::Instant::now();
         let found = indexer.find_symbol("target_function");
         let elapsed = start.elapsed();
 
         assert!(!found.is_empty(), "Symbol must be found");
-        assert!(elapsed.as_secs() < 3, "Symbol lookup must complete in <3s, got {:?}", elapsed);
+        assert!(
+            elapsed.as_secs() < 3,
+            "Symbol lookup must complete in <3s, got {:?}",
+            elapsed
+        );
     }
 
     #[test]
@@ -589,19 +660,34 @@ use tokio::runtime::Runtime;
 "#;
         let edges = extract_import_edges(source, "src/main.rs");
         assert_eq!(edges.len(), 3, "Must extract all 3 use declarations");
-        assert!(edges.iter().any(|(f, p)| f == "src/main.rs" && p == "std::collections::HashMap"),
-            "Must find std::collections::HashMap import");
-        assert!(edges.iter().any(|(f, p)| f == "src/main.rs" && p == "crate::context::Indexer"),
-            "Must find crate::context::Indexer import");
-        assert!(edges.iter().any(|(f, p)| f == "src/main.rs" && p == "tokio::runtime::Runtime"),
-            "Must find tokio::runtime::Runtime import");
+        assert!(
+            edges
+                .iter()
+                .any(|(f, p)| f == "src/main.rs" && p == "std::collections::HashMap"),
+            "Must find std::collections::HashMap import"
+        );
+        assert!(
+            edges
+                .iter()
+                .any(|(f, p)| f == "src/main.rs" && p == "crate::context::Indexer"),
+            "Must find crate::context::Indexer import"
+        );
+        assert!(
+            edges
+                .iter()
+                .any(|(f, p)| f == "src/main.rs" && p == "tokio::runtime::Runtime"),
+            "Must find tokio::runtime::Runtime import"
+        );
     }
 
     #[test]
     fn test_extract_import_edges_no_imports() {
         let source = "fn no_imports() -> i32 { 42 }";
         let edges = extract_import_edges(source, "src/standalone.rs");
-        assert!(edges.is_empty(), "File with no use declarations must produce zero edges");
+        assert!(
+            edges.is_empty(),
+            "File with no use declarations must produce zero edges"
+        );
     }
 
     #[test]
@@ -614,12 +700,26 @@ use crate::tool::ToolRuntime;
         let mut indexer = Indexer::new(conn, ".").unwrap();
         let symbols = parse_rust_file(source, "src/test_imports.rs");
         let edges = extract_import_edges(source, "src/test_imports.rs");
-        indexer.store_file_symbols("src/test_imports.rs", "hash123", &symbols, &edges).unwrap();
+        indexer
+            .store_file_symbols("src/test_imports.rs", "hash123", &symbols, &edges)
+            .unwrap();
 
         let dot = indexer.export_dot_graph();
-        assert!(dot.contains("digraph helix_imports"), "DOT graph must have header");
-        assert!(dot.contains("Arc"), "DOT graph must contain imported symbol 'Arc'");
-        assert!(dot.contains("ToolRuntime"), "DOT graph must contain imported symbol 'ToolRuntime'");
-        assert!(dot.contains("->"), "DOT graph must contain at least one arrow (edge)");
+        assert!(
+            dot.contains("digraph helix_imports"),
+            "DOT graph must have header"
+        );
+        assert!(
+            dot.contains("Arc"),
+            "DOT graph must contain imported symbol 'Arc'"
+        );
+        assert!(
+            dot.contains("ToolRuntime"),
+            "DOT graph must contain imported symbol 'ToolRuntime'"
+        );
+        assert!(
+            dot.contains("->"),
+            "DOT graph must contain at least one arrow (edge)"
+        );
     }
 }

@@ -25,7 +25,9 @@ impl ResearchPlanner {
         let is_crate_query = query_lower.contains("crate")
             || query_lower.contains("cargo")
             || query_lower.contains("rust crate")
-            || ["reqwest", "tokio", "serde", "rusqlite", "axum", "ratatui"].iter().any(|c| query_lower.contains(c));
+            || ["reqwest", "tokio", "serde", "rusqlite", "axum", "ratatui"]
+                .iter()
+                .any(|c| query_lower.contains(c));
 
         if is_crate_query {
             // Extract probable crate name

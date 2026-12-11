@@ -54,9 +54,17 @@ impl EvidenceSynthesizer {
     }
 
     /// Compiles evidence rows into a `ResearchBrief` bounded by `MAX_BRIEF_CHARS` (6000 chars / ~1500 tokens).
-    pub fn compile_brief(&self, evidence: Vec<EvidenceRow>, citations: Vec<Citation>) -> ResearchBrief {
+    pub fn compile_brief(
+        &self,
+        evidence: Vec<EvidenceRow>,
+        citations: Vec<Citation>,
+    ) -> ResearchBrief {
         let mut sorted = evidence;
-        sorted.sort_by(|a, b| b.relevance_score.partial_cmp(&a.relevance_score).unwrap_or(std::cmp::Ordering::Equal));
+        sorted.sort_by(|a, b| {
+            b.relevance_score
+                .partial_cmp(&a.relevance_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         let mut selected = Vec::new();
         let mut total_chars = 0usize;
@@ -112,7 +120,7 @@ mod tests {
 
         for i in 0..20 {
             evidence.push(EvidenceRow {
-                id: i as i64,
+                id: i64::from(i),
                 content_hash: format!("hash_{}", i),
                 markdown_value: "a".repeat(400), // 400 chars per chunk
                 relevance_score: 0.9,
@@ -129,9 +137,24 @@ mod tests {
     fn brief_preserves_highest_relevance() {
         let synthesizer = EvidenceSynthesizer::new();
         let evidence = vec![
-            EvidenceRow { id: 1, content_hash: "1".to_string(), markdown_value: "low".to_string(), relevance_score: 0.3 },
-            EvidenceRow { id: 2, content_hash: "2".to_string(), markdown_value: "high".to_string(), relevance_score: 0.9 },
-            EvidenceRow { id: 3, content_hash: "3".to_string(), markdown_value: "mid".to_string(), relevance_score: 0.7 },
+            EvidenceRow {
+                id: 1,
+                content_hash: "1".to_string(),
+                markdown_value: "low".to_string(),
+                relevance_score: 0.3,
+            },
+            EvidenceRow {
+                id: 2,
+                content_hash: "2".to_string(),
+                markdown_value: "high".to_string(),
+                relevance_score: 0.9,
+            },
+            EvidenceRow {
+                id: 3,
+                content_hash: "3".to_string(),
+                markdown_value: "mid".to_string(),
+                relevance_score: 0.7,
+            },
         ];
 
         let brief = synthesizer.compile_brief(evidence, vec![]);

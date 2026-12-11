@@ -28,7 +28,10 @@ impl LogProvider for LinuxLogProvider {
 
         if !output.status.success() {
             // If journalctl fails, it might be due to permissions or not being present
-            return Err(format!("journalctl failed: {}", String::from_utf8_lossy(&output.stderr)));
+            return Err(format!(
+                "journalctl failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -40,27 +43,31 @@ impl LogProvider for LinuxLogProvider {
             }
             let raw: serde_json::Value = serde_json::from_str(line)
                 .map_err(|e| format!("Failed to parse journalctl JSON: {}", e))?;
-            
+
             // Map journalctl fields to LogEntry
             // journalctl uses __REALTIME_TIMESTAMP (microseconds) or SYSLOG_TIMESTAMP
-            let timestamp = raw.get("__REALTIME_TIMESTAMP")
+            let timestamp = raw
+                .get("__REALTIME_TIMESTAMP")
                 .and_then(|v| v.as_str())
                 .or_else(|| raw.get("SYSLOG_TIMESTAMP").and_then(|v| v.as_str()))
                 .unwrap_or("unknown")
                 .to_string();
-            
-            let source = raw.get("SYSLOG_IDENTIFIER")
+
+            let source = raw
+                .get("SYSLOG_IDENTIFIER")
                 .and_then(|v| v.as_str())
                 .or_else(|| raw.get("_COMM").and_then(|v| v.as_str()))
                 .unwrap_or("unknown")
                 .to_string();
-            
-            let level = raw.get("PRIORITY")
+
+            let level = raw
+                .get("PRIORITY")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown")
                 .to_string();
-            
-            let message = raw.get("MESSAGE")
+
+            let message = raw
+                .get("MESSAGE")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
@@ -89,9 +96,9 @@ impl LogProvider for WindowsLogProvider {
             return Err(format!("Log file not found: {}", log_path));
         }
 
-        let mut parser = EvtxParser::from_path(log_path)
-            .map_err(|e| format!("Failed to open evtx: {}", e))?;
-        
+        let mut parser =
+            EvtxParser::from_path(log_path).map_err(|e| format!("Failed to open evtx: {}", e))?;
+
         let mut entries = Vec::new();
         for record in parser.records_json() {
             if entries.len() >= limit {
@@ -100,9 +107,10 @@ impl LogProvider for WindowsLogProvider {
             let record = record.map_err(|e| format!("Failed to read record: {}", e))?;
             let raw: serde_json::Value = serde_json::from_str(&record.data)
                 .map_err(|e| format!("Failed to parse record JSON: {}", e))?;
-            
+
             // Map Windows Event fields (this structure can vary)
-            let timestamp = raw.get("Event")
+            let timestamp = raw
+                .get("Event")
                 .and_then(|e| e.get("System"))
                 .and_then(|s| s.get("TimeCreated"))
                 .and_then(|t| t.get("@SystemTime"))
@@ -110,7 +118,8 @@ impl LogProvider for WindowsLogProvider {
                 .unwrap_or("unknown")
                 .to_string();
 
-            let source = raw.get("Event")
+            let source = raw
+                .get("Event")
                 .and_then(|e| e.get("System"))
                 .and_then(|s| s.get("Provider"))
                 .and_then(|p| p.get("@Name"))
@@ -118,14 +127,16 @@ impl LogProvider for WindowsLogProvider {
                 .unwrap_or("unknown")
                 .to_string();
 
-            let level = raw.get("Event")
+            let level = raw
+                .get("Event")
                 .and_then(|e| e.get("System"))
                 .and_then(|s| s.get("Level"))
                 .and_then(|v| v.as_u64())
                 .map(|l| l.to_string())
                 .unwrap_or_else(|| "unknown".to_string());
-            
-            let message = raw.get("Event")
+
+            let message = raw
+                .get("Event")
                 .and_then(|e| e.get("EventData"))
                 .map(|d| d.to_string())
                 .unwrap_or_default();
@@ -161,7 +172,10 @@ pub fn get_system_logs(limit: usize) -> Result<Vec<LogEntry>, String> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
-        Err(format!("Unsupported OS for log retrieval: {}", std::env::consts::OS))
+        Err(format!(
+            "Unsupported OS for log retrieval: {}",
+            std::env::consts::OS
+        ))
     }
 }
 
@@ -189,7 +203,7 @@ mod tests {
                     assert!(!logs[0].source.is_empty());
                     assert!(!logs[0].message.is_empty());
                 }
-            },
+            }
             Err(e) => println!("Skipping live linux log test: {}", e),
         }
     }

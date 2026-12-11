@@ -27,9 +27,10 @@ fn setup_test_indexer() -> Indexer {
             doc_comment: None,
         },
     ];
-    let main_imports = vec![
-        ("src/main.rs".to_string(), "crate::tools::runtime".to_string()),
-    ];
+    let main_imports = vec![(
+        "src/main.rs".to_string(),
+        "crate::tools::runtime".to_string(),
+    )];
     indexer
         .store_file_symbols_pub("src/main.rs", "hash_main", &main_symbols, &main_imports)
         .unwrap();

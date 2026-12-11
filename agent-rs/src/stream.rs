@@ -151,7 +151,7 @@ mod tests {
         assert!(parser.push_bytes(part1).is_empty());
         assert!(parser.push_bytes(part2).is_empty());
         assert!(parser.push_bytes(part3).is_empty());
-        
+
         let events = parser.push_bytes(part4);
         assert_eq!(events.len(), 1);
         if let SseEvent::Data(data) = &events[0] {

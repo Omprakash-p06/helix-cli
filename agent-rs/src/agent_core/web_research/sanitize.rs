@@ -9,34 +9,50 @@ static BREAKOUT_REGEX: OnceLock<Regex> = OnceLock::new();
 
 fn private_ip_regex() -> &'static Regex {
     PRIVATE_IP_REGEX.get_or_init(|| {
-        Regex::new(r"(?i)^(https?://)?(127\.|10\.|192\.168\.|169\.254\.|::1|localhost|0\.0\.0\.0)").expect("valid private ip regex")
+        Regex::new(r"(?i)^(https?://)?(127\.|10\.|192\.168\.|169\.254\.|::1|localhost|0\.0\.0\.0)")
+            .expect("valid private ip regex")
     })
 }
 
 fn breakout_regex() -> &'static Regex {
-    BREAKOUT_REGEX.get_or_init(|| {
-        Regex::new(r"(?i)</untrusted_web_content>").expect("valid breakout regex")
-    })
+    BREAKOUT_REGEX
+        .get_or_init(|| Regex::new(r"(?i)</untrusted_web_content>").expect("valid breakout regex"))
 }
 
 fn is_private_ipv4(ip: Ipv4Addr) -> bool {
     let octets = ip.octets();
     // 127.0.0.0/8 (loopback)
-    if octets[0] == 127 { return true; }
+    if octets[0] == 127 {
+        return true;
+    }
     // 10.0.0.0/8 (private)
-    if octets[0] == 10 { return true; }
+    if octets[0] == 10 {
+        return true;
+    }
     // 172.16.0.0/12 (private)
-    if octets[0] == 172 && (octets[1] >= 16 && octets[1] <= 31) { return true; }
+    if octets[0] == 172 && (octets[1] >= 16 && octets[1] <= 31) {
+        return true;
+    }
     // 192.168.0.0/16 (private)
-    if octets[0] == 192 && octets[1] == 168 { return true; }
+    if octets[0] == 192 && octets[1] == 168 {
+        return true;
+    }
     // 169.254.0.0/16 (link-local / cloud metadata)
-    if octets[0] == 169 && octets[1] == 254 { return true; }
+    if octets[0] == 169 && octets[1] == 254 {
+        return true;
+    }
     // 100.64.0.0/10 (carrier-grade NAT)
-    if octets[0] == 100 && (octets[1] >= 64 && octets[1] <= 127) { return true; }
+    if octets[0] == 100 && (octets[1] >= 64 && octets[1] <= 127) {
+        return true;
+    }
     // 0.0.0.0/8 (unspecified)
-    if octets[0] == 0 { return true; }
+    if octets[0] == 0 {
+        return true;
+    }
     // 255.255.255.255 (broadcast)
-    if ip.is_broadcast() { return true; }
+    if ip.is_broadcast() {
+        return true;
+    }
     false
 }
 
@@ -44,16 +60,22 @@ fn is_private_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_private_ipv4(v4),
         IpAddr::V6(v6) => {
-            if v6.is_loopback() || v6.is_unspecified() { return true; }
+            if v6.is_loopback() || v6.is_unspecified() {
+                return true;
+            }
             let segments = v6.segments();
             // IPv4-mapped IPv6 (::ffff:w.x.y.z)
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_private_ipv4(v4);
             }
             // Unique local unicast (fc00::/7)
-            if (segments[0] & 0xfe00) == 0xfc00 { return true; }
+            if (segments[0] & 0xfe00) == 0xfc00 {
+                return true;
+            }
             // Link-local unicast (fe80::/10)
-            if (segments[0] & 0xffc0) == 0xfe80 { return true; }
+            if (segments[0] & 0xffc0) == 0xfe80 {
+                return true;
+            }
             false
         }
     }
@@ -89,19 +111,33 @@ pub fn is_ssrf_safe(url_str: &str) -> bool {
         }
         url::Host::Domain(domain) => {
             let lower_domain = domain.to_lowercase();
-            if lower_domain == "localhost" || lower_domain.ends_with(".localhost") || lower_domain.ends_with(".local") {
+            if lower_domain == "localhost"
+                || lower_domain.ends_with(".localhost")
+                || lower_domain.ends_with(".local")
+            {
                 return false;
             }
 
-            if lower_domain.parse::<IpAddr>().map(is_private_ip).unwrap_or(false) {
+            if lower_domain
+                .parse::<IpAddr>()
+                .map(is_private_ip)
+                .unwrap_or(false)
+            {
                 return false;
             }
 
-            if lower_domain.parse::<u32>().map(Ipv4Addr::from).map(is_private_ipv4).unwrap_or(false) {
+            if lower_domain
+                .parse::<u32>()
+                .map(Ipv4Addr::from)
+                .map(is_private_ipv4)
+                .unwrap_or(false)
+            {
                 return false;
             }
 
-            let hex_str = lower_domain.strip_prefix("0x").or_else(|| lower_domain.strip_prefix("0X"));
+            let hex_str = lower_domain
+                .strip_prefix("0x")
+                .or_else(|| lower_domain.strip_prefix("0X"));
             if hex_str
                 .and_then(|hex| u32::from_str_radix(hex, 16).ok())
                 .map(Ipv4Addr::from)
@@ -123,14 +159,23 @@ pub fn is_ssrf_safe(url_str: &str) -> bool {
 /// Extracts text nodes from semantic HTML tags, stripping scripts, forms, styles, and iframes.
 pub fn extract_text_nodes(html: &str) -> String {
     let document = scraper::Html::parse_document(html);
-    let selector = match scraper::Selector::parse("p, h1, h2, h3, h4, h5, h6, li, code, pre, blockquote, article, section, main") {
+    let selector = match scraper::Selector::parse(
+        "p, h1, h2, h3, h4, h5, h6, li, code, pre, blockquote, article, section, main",
+    ) {
         Ok(s) => s,
         Err(_) => return String::new(),
     };
 
     let text_blocks: Vec<String> = document
         .select(&selector)
-        .map(|element| element.text().collect::<Vec<_>>().join(" ").trim().to_string())
+        .map(|element| {
+            element
+                .text()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .trim()
+                .to_string()
+        })
         .filter(|text| !text.is_empty())
         .collect();
 
@@ -156,12 +201,17 @@ pub fn html_to_markdown(html: &str) -> String {
 
 /// Neutralizes any `</untrusted_web_content>` tags in scraped text to prevent prompt injection.
 pub fn escape_breakout_delimiter(text: &str) -> String {
-    breakout_regex().replace_all(text, "[SANITIZED]").into_owned()
+    breakout_regex()
+        .replace_all(text, "[SANITIZED]")
+        .into_owned()
 }
 
 /// Wraps sanitized markdown inside `<untrusted_web_content source="...">` XML tags.
 pub fn wrap_untrusted(markdown: &str, url: &str) -> String {
-    format!("<untrusted_web_content source=\"{}\">\n{}\n</untrusted_web_content>", url, markdown)
+    format!(
+        "<untrusted_web_content source=\"{}\">\n{}\n</untrusted_web_content>",
+        url, markdown
+    )
 }
 
 /// Full sanitization pipeline: converts HTML to Markdown, neutralizes breakout tags,
@@ -228,12 +278,21 @@ mod tests {
         let html = "<p>Some content</p>";
         let source = sanitize_html_to_markdown(html, "https://example.com");
         assert_eq!(source.provenance, Provenance::Untrusted);
-        assert!(source.content.contains("<untrusted_web_content source=\"https://example.com\">"));
+        assert!(
+            source
+                .content
+                .contains("<untrusted_web_content source=\"https://example.com\">")
+        );
     }
 
     #[test]
     fn wrapped_content_contains_closing_tag() {
         let source = sanitize_html_to_markdown("<p>text</p>", "https://example.com");
-        assert!(source.content.trim_end().ends_with("</untrusted_web_content>"));
+        assert!(
+            source
+                .content
+                .trim_end()
+                .ends_with("</untrusted_web_content>")
+        );
     }
 }

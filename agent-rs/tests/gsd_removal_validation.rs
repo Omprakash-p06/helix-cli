@@ -1,17 +1,28 @@
-use agent_rs::tui::commands::{default_commands, execute_command, CommandCategory};
 use agent_rs::tui::TuiAction;
+use agent_rs::tui::commands::{CommandCategory, default_commands, execute_command};
 
 #[test]
 fn test_no_gsd_references_in_command_palette() {
     let cmds = default_commands();
-    
+
     // Assert 0 commands start with /gsd or /gsd-
     let gsd_count = cmds.iter().filter(|c| c.name.starts_with("/gsd")).count();
-    assert_eq!(gsd_count, 0, "Command palette must not contain any /gsd commands");
+    assert_eq!(
+        gsd_count, 0,
+        "Command palette must not contain any /gsd commands"
+    );
 
     // Assert no GSD category exists in commands
-    let gsd_category_count = cmds.iter().filter(|c| c.category == CommandCategory::Tool || c.category == CommandCategory::Diagnostic).count();
-    assert!(gsd_category_count >= 4, "Must contain native Tool and Diagnostic category commands");
+    let gsd_category_count = cmds
+        .iter()
+        .filter(|c| {
+            c.category == CommandCategory::Tool || c.category == CommandCategory::Diagnostic
+        })
+        .count();
+    assert!(
+        gsd_category_count >= 4,
+        "Must contain native Tool and Diagnostic category commands"
+    );
 
     // Assert native Helix commands are present
     let names: Vec<&str> = cmds.iter().map(|c| c.name.as_str()).collect();
@@ -75,7 +86,16 @@ fn test_autofill_suggests_native_helix_commands() {
 fn test_zero_gsd_runtime_dependency() {
     // Assert that the codebase compiles and runs with zero references to gsd-sdk in the compiled binary
     let main_rs = include_str!("../src/main.rs");
-    assert!(!main_rs.contains("gsd-sdk"), "main.rs must not contain any reference to gsd-sdk");
-    assert!(!main_rs.contains("advance_phase"), "main.rs must not contain any reference to advance_phase");
-    assert!(!main_rs.contains("agent_core::orchestration"), "main.rs must not contain orchestration module");
+    assert!(
+        !main_rs.contains("gsd-sdk"),
+        "main.rs must not contain any reference to gsd-sdk"
+    );
+    assert!(
+        !main_rs.contains("advance_phase"),
+        "main.rs must not contain any reference to advance_phase"
+    );
+    assert!(
+        !main_rs.contains("agent_core::orchestration"),
+        "main.rs must not contain orchestration module"
+    );
 }

@@ -13,13 +13,13 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tower_http::cors::CorsLayer;
 
+use crate::agent_core::tool_runtime::{ToolLifecycle, ToolRequest, ToolRuntime};
+use crate::audit::AuditStore;
 use crate::config::AppConfig;
 use crate::security::policy::PolicyContext;
 use crate::tokens;
 use crate::tools::{self, ToolRegistry};
 use crate::types::{ChatMessage, ChatResponse, ServerFlavor};
-use crate::audit::AuditStore;
-use crate::agent_core::tool_runtime::{ToolRuntime, ToolRequest, ToolLifecycle};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -62,7 +62,7 @@ pub struct ContextResponse {
     pub git_branch: String,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
 pub async fn start_web_server(
     app_config: AppConfig,
     _persona: String,
@@ -119,7 +119,10 @@ pub async fn start_web_server(
     let listener = match tokio::net::TcpListener::bind(format!("127.0.0.1:{}", port)).await {
         Ok(l) => l,
         Err(err) => {
-            eprintln!("[!] Failed to bind Axum web server on port {}: {}", port, err);
+            eprintln!(
+                "[!] Failed to bind Axum web server on port {}: {}",
+                port, err
+            );
             return;
         }
     };
@@ -167,17 +170,31 @@ async fn chat_handler(
     let mut messages = payload.messages;
 
     tokio::spawn(async move {
-        let last_prompt = messages.last().and_then(|m| m.content.as_deref()).unwrap_or("");
+        let last_prompt = messages
+            .last()
+            .and_then(|m| m.content.as_deref())
+            .unwrap_or("");
         let model_caps = crate::agent_core::routing::ModelCapabilities::from_backend(
             &state.app_config.backend_capabilities,
             true,
         );
-        let decision = state.routing_classifier.classify(last_prompt, &state.hardware_capabilities, &model_caps);
-        if let crate::agent_core::routing::RoutingDecision::Deterministic { tool_name, args } = decision {
+        let decision = state.routing_classifier.classify(
+            last_prompt,
+            &state.hardware_capabilities,
+            &model_caps,
+        );
+        if let crate::agent_core::routing::RoutingDecision::Deterministic { tool_name, args } =
+            decision
+        {
             let tool_opt = state.tool_registry.get(&tool_name);
             if let Some(tool) = tool_opt {
                 let policy_ctx = crate::security::policy::PolicyContext::default();
-                let res = tool.execute(args, &state.app_config.dangerous_commands, state.app_config.require_confirmation, &policy_ctx);
+                let res = tool.execute(
+                    args,
+                    &state.app_config.dangerous_commands,
+                    state.app_config.require_confirmation,
+                    &policy_ctx,
+                );
                 let _ = tx
                     .send(Ok(Event::default()
                         .json_data(AgentEventPayload {
@@ -224,12 +241,15 @@ async fn chat_handler(
                 &state.app_config.model_name,
                 state.app_config.context_size,
                 current_tokens,
-            ).await {
+            )
+            .await
+            {
                 let _ = tx
                     .send(Ok(Event::default()
                         .json_data(AgentEventPayload {
                             r#type: "system".to_string(),
-                            content: "[Memory Alert] Compaction complete. History condensed.\n".to_string(),
+                            content: "[Memory Alert] Compaction complete. History condensed.\n"
+                                .to_string(),
                         })
                         .unwrap()))
                     .await;
@@ -365,9 +385,10 @@ async fn chat_handler(
                         confidence: 1.0,
                     };
 
-                    let (event_tx_inner, mut event_rx_inner) = mpsc::unbounded_channel::<ToolLifecycle>();
+                    let (event_tx_inner, mut event_rx_inner) =
+                        mpsc::unbounded_channel::<ToolLifecycle>();
                     let tx_outer = tx.clone();
-                    
+
                     // Spawn a task to forward lifecycle events
                     tokio::spawn(async move {
                         while let Some(ev) = event_rx_inner.recv().await {
@@ -382,31 +403,41 @@ async fn chat_handler(
                                 },
                                 ToolLifecycle::Result { success, .. } => AgentEventPayload {
                                     r#type: "tool_result".to_string(),
-                                    content: format!("Result: {}", if success { "Success" } else { "Failed" }),
+                                    content: format!(
+                                        "Result: {}",
+                                        if success { "Success" } else { "Failed" }
+                                    ),
                                 },
                             };
-                            let _ = tx_outer.send(Ok(Event::default().json_data(payload).unwrap())).await;
+                            let _ = tx_outer
+                                .send(Ok(Event::default().json_data(payload).unwrap()))
+                                .await;
                         }
                     });
 
                     let policy_context = PolicyContext {
                         permission_tier: state.app_config.permission_tier,
-                        trust_level: crate::security::policy::TrustLevel::from_permission_tier(state.app_config.permission_tier),
+                        trust_level: crate::security::policy::TrustLevel::from_permission_tier(
+                            state.app_config.permission_tier,
+                        ),
                         exec_mode: state.app_config.exec_mode.clone(),
                         workspace_root: tools::get_allowed_dir(),
                         sandbox_interpreters: state.app_config.sandbox_interpreters,
                     };
 
-                    let (_, tool_result, _) = state.tool_runtime.execute(
-                        req,
-                        state.app_config.dangerous_commands.clone(),
-                        state.app_config.require_confirmation,
-                        policy_context,
-                        state.audit_store.clone(),
-                        "web".to_string(),
-                        state.tool_registry.clone(),
-                        Some(event_tx_inner),
-                    ).await;
+                    let (_, tool_result, _) = state
+                        .tool_runtime
+                        .execute(
+                            req,
+                            state.app_config.dangerous_commands.clone(),
+                            state.app_config.require_confirmation,
+                            policy_context,
+                            state.audit_store.clone(),
+                            "web".to_string(),
+                            state.tool_registry.clone(),
+                            Some(event_tx_inner),
+                        )
+                        .await;
 
                     if !tool_result.success && func_name == "run_terminal_command" {
                         critic_injections.push(crate::critic_message(

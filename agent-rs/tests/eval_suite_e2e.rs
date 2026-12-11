@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
+use agent_rs::agent_core::web_research::EvidenceStore;
 use agent_rs::agent_core::web_research::planner::SearchTask;
 use agent_rs::agent_core::web_research::worker::WorkerPool;
-use agent_rs::agent_core::web_research::EvidenceStore;
 use tokio::sync::Mutex;
 
 /// Pipeline with SSRF-blocked URLs returns Ok(0) — no evidence stored
@@ -17,15 +17,24 @@ async fn sc8_pipeline_ssrf_blocked_returns_zero() {
     let pool = WorkerPool::new(2);
 
     let tasks = vec![
-        SearchTask { url: "http://127.0.0.1/admin".to_string(), query_hint: "test".to_string() },
-        SearchTask { url: "http://10.0.0.1/secret".to_string(), query_hint: "test".to_string() },
+        SearchTask {
+            url: "http://127.0.0.1/admin".to_string(),
+            query_hint: "test".to_string(),
+        },
+        SearchTask {
+            url: "http://10.0.0.1/secret".to_string(),
+            query_hint: "test".to_string(),
+        },
     ];
 
     let result = pool.run(tasks, store.clone()).await.unwrap();
     assert_eq!(result, 0, "SSRF-blocked tasks must return 0 processed");
 
     let evidence = store.lock().await.evidence_for_session("sc8");
-    assert!(evidence.is_empty(), "No evidence must be stored for SSRF-blocked URLs");
+    assert!(
+        evidence.is_empty(),
+        "No evidence must be stored for SSRF-blocked URLs"
+    );
 }
 
 /// FreshnessClassifier prevents research for fresh cache entries
@@ -38,12 +47,16 @@ fn sc8_pipeline_skips_fresh_cache() {
     let mut store = EvidenceStore::new(conn).unwrap();
 
     // Upsert a very recent cache entry (0 seconds ago)
-    store.upsert_freshness("how does tokio mpsc work", Some("sc8-test"), 604800).unwrap();
+    store
+        .upsert_freshness("how does tokio mpsc work", Some("sc8-test"), 604800)
+        .unwrap();
 
     let classifier = FreshnessClassifier::new();
     // Now cache is fresh → should NOT need live search
-    assert!(!classifier.needs_live_search("how does tokio mpsc work", &store),
-        "Fresh cache must suppress live search");
+    assert!(
+        !classifier.needs_live_search("how does tokio mpsc work", &store),
+        "Fresh cache must suppress live search"
+    );
 }
 
 /// ResearchBrief from synthesizer stays within token budget
@@ -54,21 +67,31 @@ fn sc8_synthesizer_respects_token_budget() {
 
     let synth = EvidenceSynthesizer::new();
     // 25 chunks of 400 chars each → total 10k chars, well over budget
-    let evidence: Vec<EvidenceRow> = (0..25).map(|i| EvidenceRow {
-        id: i,
-        content_hash: format!("hash{}", i),
-        markdown_value: "a".repeat(400),
-        relevance_score: 0.5,
-    }).collect();
+    let evidence: Vec<EvidenceRow> = (0..25)
+        .map(|i| EvidenceRow {
+            id: i,
+            content_hash: format!("hash{}", i),
+            markdown_value: "a".repeat(400),
+            relevance_score: 0.5,
+        })
+        .collect();
 
-    let citations: Vec<Citation> = (0..25).map(|i| Citation {
-        url: format!("https://example.com/{}", i),
-        locator: None,
-    }).collect();
+    let citations: Vec<Citation> = (0..25)
+        .map(|i| Citation {
+            url: format!("https://example.com/{}", i),
+            locator: None,
+        })
+        .collect();
 
     let brief = synth.compile_brief(evidence, citations);
-    assert!(brief.total_chars <= 6000, "Brief must stay <= 6000 chars (1500 tokens)");
-    assert!(brief.estimated_tokens() <= 2000, "Brief must stay <= 2000 estimated tokens");
+    assert!(
+        brief.total_chars <= 6000,
+        "Brief must stay <= 6000 chars (1500 tokens)"
+    );
+    assert!(
+        brief.estimated_tokens() <= 2000,
+        "Brief must stay <= 2000 estimated tokens"
+    );
 }
 
 /// BackendCapabilities context_window is populated from AppConfig.context_size
@@ -102,10 +125,23 @@ async fn sc8_live_model_produces_tool_call_response() {
         "max_tokens": 100,
         "temperature": 0.0
     });
-    let response = client.post(url).json(&body).send().await.expect("server must be running");
-    assert!(response.status().is_success(), "Live model must return 200 OK");
+    let response = client
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .expect("server must be running");
+    assert!(
+        response.status().is_success(),
+        "Live model must return 200 OK"
+    );
     let json: serde_json::Value = response.json().await.unwrap();
-    let content = json["choices"][0]["message"]["content"].as_str().unwrap_or("");
-    assert!(content.contains("primes") || content.contains("2") || content.contains("3"),
-        "Live model must produce expected content: {}", content);
+    let content = json["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        content.contains("primes") || content.contains("2") || content.contains("3"),
+        "Live model must produce expected content: {}",
+        content
+    );
 }
