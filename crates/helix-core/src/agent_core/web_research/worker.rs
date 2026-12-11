@@ -1,5 +1,3 @@
-#![allow(clippy::collapsible_if, reason = "TODO: document reason")]
-
 use crate::agent_core::web_research::planner::SearchTask;
 use crate::agent_core::web_research::sanitize::{is_ssrf_safe, sanitize_html_to_markdown};
 use crate::agent_core::web_research::store::EvidenceStore;
@@ -15,6 +13,7 @@ use tokio::time::{Duration, timeout};
 type SharedRateLimiter = Arc<RateLimiter<NotKeyed, InMemoryState, DefaultClock>>;
 
 /// Worker pool for processing concurrent web fetch tasks.
+#[derive(Debug)]
 pub struct WorkerPool {
     pub num_workers: usize,
     pub request_timeout_secs: u64,
@@ -98,16 +97,13 @@ impl WorkerPool {
                                 None,
                                 &content_hash,
                                 status_code,
+                            ) && let Ok(evidence_id) = store_guard.insert_evidence(
+                                &content_hash,
+                                &content_source.content,
+                                0.5,
                             ) {
-                                if let Ok(evidence_id) = store_guard.insert_evidence(
-                                    &content_hash,
-                                    &content_source.content,
-                                    0.5,
-                                ) {
-                                    let _ =
-                                        store_guard.insert_citation(evidence_id, source_id, None);
-                                    processed_count += 1;
-                                }
+                                let _ = store_guard.insert_citation(evidence_id, source_id, None);
+                                processed_count += 1;
                             }
                         }
                         Ok(Err(e)) => {
@@ -152,10 +148,10 @@ async fn reqwest_fetch(
     let response = client.get(url).send().await?;
     let status = response.status().as_u16();
 
-    if let Some(cl) = response.content_length() {
-        if cl as usize > max_bytes {
-            return Err("Response body exceeds max_body_bytes limit".into());
-        }
+    if let Some(cl) = response.content_length()
+        && usize::try_from(cl).is_ok_and(|len| len > max_bytes)
+    {
+        return Err("Response body exceeds max_body_bytes limit".into());
     }
 
     let bytes = response.bytes().await?;

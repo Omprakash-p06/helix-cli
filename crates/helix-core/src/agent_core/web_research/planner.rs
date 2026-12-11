@@ -6,6 +6,7 @@ pub struct SearchTask {
 }
 
 /// Planner for decomposing a natural language query into target fetch tasks.
+#[derive(Debug)]
 pub struct ResearchPlanner {
     max_sources: usize,
 }

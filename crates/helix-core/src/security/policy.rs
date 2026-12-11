@@ -72,7 +72,6 @@ impl TrustLevel {
     }
 }
 
-#[expect(dead_code, reason = "TODO: document reason")]
 #[derive(Debug, Clone)]
 pub struct PolicyContext {
     pub permission_tier: PermissionTier,
@@ -212,6 +211,14 @@ const DIAGNOSTIC_PATH_ALLOWLIST: &[&str] = &[
 pub struct PolicyEngine {
     workspace_root: PathBuf,
     sanitizer: Sanitizer<ShellArg>,
+}
+
+impl std::fmt::Debug for PolicyEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PolicyEngine")
+            .field("workspace_root", &self.workspace_root)
+            .finish_non_exhaustive()
+    }
 }
 
 pub fn command_matches_block_pattern(command: &str, pattern: &str) -> bool {

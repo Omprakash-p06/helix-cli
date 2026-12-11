@@ -53,6 +53,30 @@ pub struct ToolRuntime {
     pub safety_loop: Option<Arc<SafetyLoop>>,
 }
 
+impl std::fmt::Debug for ToolRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolRuntime")
+            .field(
+                "has_permission_requester",
+                &self.permission_requester.is_some(),
+            )
+            .field("safety_loop", &self.safety_loop)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ConfirmationFlag {
+    Required,
+    NotRequired,
+}
+
+impl ConfirmationFlag {
+    fn as_bool(self) -> bool {
+        matches!(self, Self::Required)
+    }
+}
+
 impl ToolRuntime {
     pub fn new(
         permission_requester: Option<Arc<dyn PermissionRequester>>,
@@ -66,7 +90,14 @@ impl ToolRuntime {
 
     /// Executes a single tool with standard lifecycle and audit hooks.
     /// Returns the tool result and the call ID.
-    #[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Explicit runtime, policy, audit, and lifecycle channel args until Phase 2 config struct"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "Public v1 ToolRuntime::execute signature preserved for existing CLI and test callers"
+    )]
     pub async fn execute(
         &self,
         req: ToolRequest,
@@ -102,10 +133,15 @@ impl ToolRuntime {
                 let registry_clone = registry.clone();
 
                 move || {
+                    let confirmation = if require_confirmation {
+                        ConfirmationFlag::Required
+                    } else {
+                        ConfirmationFlag::NotRequired
+                    };
                     self_clone.execute_sync(
                         req_clone,
                         &dangerous_commands_clone,
-                        require_confirmation,
+                        confirmation,
                         &policy_context_clone,
                         audit_store,
                         &path_clone,
@@ -146,12 +182,15 @@ impl ToolRuntime {
         (id, result, func_name)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal sync execution helper mirrors ToolRuntime::execute arguments"
+    )]
     fn execute_sync(
         &self,
         req: ToolRequest,
         dangerous_commands: &[String],
-        require_confirmation: bool,
+        confirmation: ConfirmationFlag,
         policy_context: &PolicyContext,
         audit_store: Option<Arc<AuditStore>>,
         path: &str,
@@ -279,7 +318,7 @@ impl ToolRuntime {
                             tool.execute(
                                 parsed_args,
                                 dangerous_commands,
-                                require_confirmation,
+                                confirmation.as_bool(),
                                 policy_context,
                             )
                         },
@@ -297,7 +336,7 @@ impl ToolRuntime {
                     tool.execute(
                         parsed_args,
                         dangerous_commands,
-                        require_confirmation,
+                        confirmation.as_bool(),
                         policy_context,
                     )
                 }
@@ -305,7 +344,7 @@ impl ToolRuntime {
                 tool.execute(
                     parsed_args,
                     dangerous_commands,
-                    require_confirmation,
+                    confirmation.as_bool(),
                     policy_context,
                 )
             }
@@ -316,7 +355,7 @@ impl ToolRuntime {
             }
         };
 
-        let duration_ms = start_time.elapsed().as_millis() as i64;
+        let duration_ms = i64::try_from(start_time.elapsed().as_millis()).unwrap_or(i64::MAX);
 
         if let Some(store) = &audit_store {
             let outcome = if result.success { "success" } else { "failure" };
@@ -458,7 +497,15 @@ mod tests {
         let handle_clone = handle;
         let _result = std::thread::spawn(move || {
             let _guard = handle_clone.enter();
-            runtime.execute_sync(req, &[], false, &ctx, None, "test_path", &registry)
+            runtime.execute_sync(
+                req,
+                &[],
+                ConfirmationFlag::NotRequired,
+                &ctx,
+                None,
+                "test_path",
+                &registry,
+            )
         })
         .join()
         .unwrap();
@@ -500,7 +547,15 @@ mod tests {
         let handle_clone = handle;
         let result = std::thread::spawn(move || {
             let _guard = handle_clone.enter();
-            runtime.execute_sync(req, &[], false, &ctx, None, "test_path", &registry)
+            runtime.execute_sync(
+                req,
+                &[],
+                ConfirmationFlag::NotRequired,
+                &ctx,
+                None,
+                "test_path",
+                &registry,
+            )
         })
         .join()
         .unwrap();
@@ -556,7 +611,15 @@ mod tests {
         let handle_clone = handle;
         let _ = std::thread::spawn(move || {
             let _guard = handle_clone.enter();
-            runtime.execute_sync(req, &[], false, &ctx, None, "test_path", &registry)
+            runtime.execute_sync(
+                req,
+                &[],
+                ConfirmationFlag::NotRequired,
+                &ctx,
+                None,
+                "test_path",
+                &registry,
+            )
         })
         .join()
         .unwrap();

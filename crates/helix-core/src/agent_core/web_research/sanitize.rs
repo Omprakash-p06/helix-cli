@@ -4,19 +4,24 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::OnceLock;
 use url::Url;
 
-static PRIVATE_IP_REGEX: OnceLock<Regex> = OnceLock::new();
-static BREAKOUT_REGEX: OnceLock<Regex> = OnceLock::new();
+static PRIVATE_IP_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
+static BREAKOUT_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
 
-fn private_ip_regex() -> &'static Regex {
-    PRIVATE_IP_REGEX.get_or_init(|| {
-        Regex::new(r"(?i)^(https?://)?(127\.|10\.|192\.168\.|169\.254\.|::1|localhost|0\.0\.0\.0)")
-            .expect("valid private ip regex")
-    })
+fn private_ip_regex() -> Option<&'static Regex> {
+    PRIVATE_IP_REGEX
+        .get_or_init(|| {
+            Regex::new(
+                r"(?i)^(https?://)?(127\.|10\.|192\.168\.|169\.254\.|::1|localhost|0\.0\.0\.0)",
+            )
+            .ok()
+        })
+        .as_ref()
 }
 
-fn breakout_regex() -> &'static Regex {
+fn breakout_regex() -> Option<&'static Regex> {
     BREAKOUT_REGEX
-        .get_or_init(|| Regex::new(r"(?i)</untrusted_web_content>").expect("valid breakout regex"))
+        .get_or_init(|| Regex::new(r"(?i)</untrusted_web_content>").ok())
+        .as_ref()
 }
 
 fn is_private_ipv4(ip: Ipv4Addr) -> bool {
@@ -149,7 +154,7 @@ pub fn is_ssrf_safe(url_str: &str) -> bool {
         }
     }
 
-    if private_ip_regex().is_match(url_str) {
+    if private_ip_regex().is_some_and(|re| re.is_match(url_str)) {
         return false;
     }
 
@@ -182,17 +187,22 @@ pub fn extract_text_nodes(html: &str) -> String {
     text_blocks.join("\n\n")
 }
 
-static SCRIPT_STYLE_REGEX: OnceLock<Regex> = OnceLock::new();
+static SCRIPT_STYLE_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
 
-fn script_style_regex() -> &'static Regex {
-    SCRIPT_STYLE_REGEX.get_or_init(|| {
-        Regex::new(r"(?is)<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<iframe\b[^>]*>.*?</iframe\s*>|<form\b[^>]*>.*?</form\s*>").expect("valid script_style regex")
-    })
+fn script_style_regex() -> Option<&'static Regex> {
+    SCRIPT_STYLE_REGEX
+        .get_or_init(|| {
+            Regex::new(r"(?is)<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<iframe\b[^>]*>.*?</iframe\s*>|<form\b[^>]*>.*?</form\s*>").ok()
+        })
+        .as_ref()
 }
 
 /// Converts HTML into clean Markdown after stripping script/style/iframe/form tags. Falls back to text node extraction if htmd fails.
 pub fn html_to_markdown(html: &str) -> String {
-    let clean_html = script_style_regex().replace_all(html, "");
+    let clean_html = match script_style_regex() {
+        Some(re) => re.replace_all(html, ""),
+        None => std::borrow::Cow::Borrowed(html),
+    };
     match htmd::convert(&clean_html) {
         Ok(md) => md,
         Err(_) => extract_text_nodes(&clean_html),
@@ -201,9 +211,10 @@ pub fn html_to_markdown(html: &str) -> String {
 
 /// Neutralizes any `</untrusted_web_content>` tags in scraped text to prevent prompt injection.
 pub fn escape_breakout_delimiter(text: &str) -> String {
-    breakout_regex()
-        .replace_all(text, "[SANITIZED]")
-        .into_owned()
+    match breakout_regex() {
+        Some(re) => re.replace_all(text, "[SANITIZED]").into_owned(),
+        None => text.to_string(),
+    }
 }
 
 /// Wraps sanitized markdown inside `<untrusted_web_content source="...">` XML tags.

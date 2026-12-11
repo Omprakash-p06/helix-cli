@@ -15,6 +15,7 @@ use crate::context::skeleton::{format_repo_skeleton, format_skeleton_entry};
 use crate::context::{ContextQuery, ContextResult, MatchReason};
 
 /// The retrieval engine — wraps Indexer and applies budget-bounded selection.
+#[derive(Debug)]
 pub struct RetrievalEngine<'a> {
     indexer: &'a Indexer,
 }

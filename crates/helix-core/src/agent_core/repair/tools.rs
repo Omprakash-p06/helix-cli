@@ -20,6 +20,7 @@ pub enum ServiceAction {
     Restart,
 }
 
+#[derive(Debug)]
 pub struct ServiceRepairTool;
 
 impl Tool for ServiceRepairTool {
@@ -121,6 +122,7 @@ pub enum PackageAction {
     Update,
 }
 
+#[derive(Debug)]
 pub struct PackageRepairTool;
 
 impl PackageRepairTool {
@@ -298,6 +300,7 @@ pub struct PermissionRepairInput {
     pub recursive: Option<bool>,
 }
 
+#[derive(Debug)]
 pub struct PermissionRepairTool;
 
 impl Tool for PermissionRepairTool {

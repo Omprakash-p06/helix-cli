@@ -28,6 +28,18 @@ pub struct AuditStore {
     conn: Mutex<Connection>,
 }
 
+impl std::fmt::Debug for AuditStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuditStore").finish_non_exhaustive()
+    }
+}
+
+fn lock_conn(mutex: &Mutex<Connection>) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    mutex
+        .lock()
+        .map_err(|_| rusqlite::Error::InvalidParameterName("audit mutex poisoned".to_string()))
+}
+
 impl AuditStore {
     pub fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
         let conn = Connection::open(path)?;
@@ -92,11 +104,14 @@ impl AuditStore {
     }
 
     pub fn get_last_hash(&self) -> Result<String> {
-        let conn = self.conn.lock().unwrap();
+        let conn = lock_conn(&self.conn)?;
         Self::get_last_hash_internal(&conn)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Matches audit_logs SQLite schema columns; refactor into AuditEventInput in Phase 2"
+    )]
     pub fn append_event(
         &self,
         actor: &str,
@@ -116,7 +131,7 @@ impl AuditStore {
             .unwrap_or_default()
             .as_secs() as i64;
 
-        let conn = self.conn.lock().unwrap();
+        let conn = lock_conn(&self.conn)?;
         let prev_hash = Self::get_last_hash_internal(&conn)?;
 
         // Calculate event hash for tamper evidence
@@ -220,7 +235,7 @@ impl AuditStore {
 
         query.push_str(" ORDER BY timestamp ASC");
 
-        let conn = self.conn.lock().unwrap();
+        let conn = lock_conn(&self.conn)?;
         let mut stmt = conn.prepare(&query)?;
 
         // Convert Vec<Box<dyn ToSql>> to a slice of &dyn ToSql
@@ -254,7 +269,7 @@ impl AuditStore {
     }
 
     pub fn verify_chain(&self) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
+        let conn = lock_conn(&self.conn)?;
         let mut stmt = conn.prepare(
             "SELECT timestamp, actor, path, event_type, tool_name, 
                                         decision, outcome, reason, remediation, 

@@ -15,7 +15,9 @@ pub trait LogProvider {
     fn get_logs(&self, limit: usize) -> Result<Vec<LogEntry>, String>;
 }
 
+#[derive(Debug)]
 pub struct LinuxLogProvider;
+#[derive(Debug)]
 pub struct WindowsLogProvider;
 
 impl LogProvider for LinuxLogProvider {

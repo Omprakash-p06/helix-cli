@@ -76,6 +76,12 @@ pub struct MemoryEngine {
     conn: Connection,
 }
 
+impl std::fmt::Debug for MemoryEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoryEngine").finish_non_exhaustive()
+    }
+}
+
 impl MemoryEngine {
     const SCHEMA: &'static str = r#"
         CREATE TABLE IF NOT EXISTS sessions (

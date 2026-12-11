@@ -28,6 +28,7 @@ pub enum HypothesisStatus {
     Disproven,
 }
 
+#[derive(Debug)]
 pub struct DiagnosticEngine {
     state: DiagnosticState,
     hypotheses: Vec<Hypothesis>,
@@ -190,7 +191,7 @@ impl DiagnosticEngine {
             } else {
                 // Evidence coverage: ratio of evidence supporting this hypothesis vs total evidence
                 // Clamped to 1.0 just in case
-                (h.evidence.len() as f64 / 3.0).min(1.0) // Heuristic: 3 pieces of evidence is "full" coverage for a single hypothesis
+                (f64::from(u32::try_from(h.evidence.len()).unwrap_or(u32::MAX)) / 3.0).min(1.0) // Heuristic: 3 pieces of evidence is "full" coverage for a single hypothesis
             };
 
             h.confidence = calculate_confidence(token_probs, reliability, coverage);

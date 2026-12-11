@@ -278,9 +278,11 @@ fn execute_list_directory(input: ListDirectoryInput) -> ToolResult {
             } else {
                 let size = path.metadata().map(|m| m.len()).unwrap_or(0);
                 let size_str = if size > 1024 * 1024 {
-                    format!("{:.1}MB", size as f64 / 1048576.0)
+                    let tenths = size.saturating_mul(10) / 1_048_576;
+                    format!("{}.{}MB", tenths / 10, tenths % 10)
                 } else if size > 1024 {
-                    format!("{:.1}KB", size as f64 / 1024.0)
+                    let tenths = size.saturating_mul(10) / 1024;
+                    format!("{}.{}KB", tenths / 10, tenths % 10)
                 } else {
                     format!("{size}B")
                 };

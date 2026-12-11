@@ -17,6 +17,10 @@ pub struct HardwareCapabilities {
 
 impl HardwareCapabilities {
     /// Detect capabilities from system properties.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "Public v1 hardware capability constructor preserved for existing callers and tests"
+    )]
     pub fn from_environment(vram_gb: f32, is_cpu_only: bool, cpu_cores: usize) -> Self {
         Self {
             vram_gb,
@@ -32,6 +36,10 @@ impl HardwareCapabilities {
     }
 
     /// Construct capabilities directly from the active RuntimeProfile.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "Public v1 runtime profile adapter preserved for existing callers and tests"
+    )]
     pub fn from_runtime_profile(
         profile: &RuntimeProfile,
         vram_gb: f32,
@@ -72,6 +80,10 @@ pub struct ModelCapabilities {
 }
 
 impl ModelCapabilities {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "Public v1 backend capability adapter preserved for existing callers and tests"
+    )]
     pub fn from_backend(backend: &BackendCapabilities, is_online: bool) -> Self {
         Self {
             model_id: backend.model_id.clone(),

@@ -144,7 +144,8 @@ impl Guardian {
             .filter(|vote| vote.verdict == VoteVerdict::Allow)
             .count();
         let total = votes.len().max(1);
-        let ratio = allow_count as f32 / total as f32;
+        let ratio = f32::from(u16::try_from(allow_count).unwrap_or(u16::MAX))
+            / f32::from(u16::try_from(total).unwrap_or(u16::MAX));
 
         if ratio >= threshold {
             GuardianDecision::Allow {
@@ -236,12 +237,10 @@ mod tests {
         let guardian = Guardian::new(3);
         let action = make_action(RiskLevel::Critical);
         let decision = guardian.evaluate(&action).await;
-        match decision {
-            GuardianDecision::Deny { votes, .. } => {
-                assert_eq!(votes.len(), 3);
-            }
-            _ => panic!("Critical risk should require unanimous, expected Deny"),
-        }
+        assert!(
+            matches!(decision, GuardianDecision::Deny { ref votes, .. } if votes.len() == 3),
+            "Critical risk should require unanimous, expected Deny"
+        );
     }
 
     #[tokio::test]

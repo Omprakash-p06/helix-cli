@@ -52,6 +52,10 @@ impl RuntimeProfile {
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "Public v1 runtime profile selector preserved for existing callers and tests"
+)]
 pub fn select_runtime_profile(is_cpu_only: bool, cpu_cores: usize) -> RuntimeProfile {
     if is_cpu_only {
         if cpu_cores <= 4 {

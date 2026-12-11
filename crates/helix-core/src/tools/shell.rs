@@ -5,6 +5,12 @@ use super::*;
 pub struct RunTerminalCommandInput {
     pub command: String,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfirmationPolicy {
+    Required,
+    Bypassed,
+}
+
 pub(super) struct RunTerminalCommandTool;
 impl Tool for RunTerminalCommandTool {
     fn name(&self) -> String {
@@ -24,9 +30,16 @@ impl Tool for RunTerminalCommandTool {
         _ctx: &PolicyContext,
     ) -> ToolResult {
         match serde_json::from_value::<RunTerminalCommandInput>(args) {
-            Ok(input) => {
-                execute_run_terminal_command(input, dangerous_commands, require_confirmation, _ctx)
-            }
+            Ok(input) => execute_run_terminal_command(
+                input,
+                dangerous_commands,
+                if require_confirmation {
+                    ConfirmationPolicy::Required
+                } else {
+                    ConfirmationPolicy::Bypassed
+                },
+                _ctx,
+            ),
             Err(e) => ToolResult {
                 success: false,
                 output: format!("Schema error: {}", e),
@@ -37,7 +50,7 @@ impl Tool for RunTerminalCommandTool {
 fn execute_run_terminal_command(
     input: RunTerminalCommandInput,
     dangerous_commands: &[String],
-    require_confirmation: bool,
+    confirmation: ConfirmationPolicy,
     _policy_context: &PolicyContext,
 ) -> ToolResult {
     let cmd = input.command;
@@ -56,7 +69,7 @@ fn execute_run_terminal_command(
         .iter()
         .any(|bad| command_matches_block_pattern(&cmd, bad));
 
-    if is_dangerous && require_confirmation {
+    if is_dangerous && confirmation == ConfirmationPolicy::Required {
         println!("⚠️  DANGEROUS COMMAND BLOCKED: {}", cmd);
         return ToolResult {
             success: false,

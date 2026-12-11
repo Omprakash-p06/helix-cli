@@ -4,6 +4,12 @@ pub enum SseEvent {
     Done,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlushMode {
+    Incremental,
+    FlushPartial,
+}
+
 #[derive(Debug, Default)]
 pub struct SseParser {
     buffer: Vec<u8>,
@@ -16,14 +22,14 @@ impl SseParser {
 
     pub fn push_bytes(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
         self.buffer.extend_from_slice(bytes);
-        self.drain_events(false)
+        self.drain_events(FlushMode::Incremental)
     }
 
     pub fn finish(&mut self) -> Vec<SseEvent> {
-        self.drain_events(true)
+        self.drain_events(FlushMode::FlushPartial)
     }
 
-    fn drain_events(&mut self, flush_partial: bool) -> Vec<SseEvent> {
+    fn drain_events(&mut self, flush_mode: FlushMode) -> Vec<SseEvent> {
         let mut events = Vec::new();
 
         while let Some(newline_idx) = self.buffer.iter().position(|&b| b == b'\n') {
@@ -38,7 +44,7 @@ impl SseParser {
             }
         }
 
-        if flush_partial && !self.buffer.is_empty() {
+        if flush_mode == FlushMode::FlushPartial && !self.buffer.is_empty() {
             let line_bytes = std::mem::take(&mut self.buffer);
             let line = String::from_utf8_lossy(&line_bytes);
             let trimmed = line.trim_end_matches('\r');
@@ -154,10 +160,6 @@ mod tests {
 
         let events = parser.push_bytes(part4);
         assert_eq!(events.len(), 1);
-        if let SseEvent::Data(data) = &events[0] {
-            assert_eq!(data, "👋");
-        } else {
-            panic!("Expected Data event");
-        }
+        assert_eq!(events, vec![SseEvent::Data("👋".to_string())]);
     }
 }

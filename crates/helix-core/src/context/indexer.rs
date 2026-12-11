@@ -26,6 +26,14 @@ pub struct Indexer {
     workspace_root: PathBuf,
 }
 
+impl std::fmt::Debug for Indexer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Indexer")
+            .field("workspace_root", &self.workspace_root)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Indexer {
     /// SQL schema for the symbol cache and import edge tables.
     const SCHEMA: &'static str = r#"
@@ -434,8 +442,12 @@ pub fn parse_rust_file(source: &str, file_path: &str) -> Vec<SymbolNode> {
         };
 
         let node = outer.node;
-        let start_line = node.start_position().row as u32 + 1;
-        let end_line = node.end_position().row as u32 + 1;
+        let start_line = u32::try_from(node.start_position().row)
+            .unwrap_or(u32::MAX)
+            .saturating_add(1);
+        let end_line = u32::try_from(node.end_position().row)
+            .unwrap_or(u32::MAX)
+            .saturating_add(1);
 
         let symbol_name = if let Some(nc) = name_capture {
             let start = nc.node.start_byte();

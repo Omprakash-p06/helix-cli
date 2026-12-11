@@ -2,9 +2,10 @@ use crate::agent_core::web_research::store::EvidenceStore;
 use regex::Regex;
 
 /// Rule-based freshness classifier for determining if a query requires live web research.
+#[derive(Debug)]
 pub struct FreshnessClassifier {
-    stale_keywords: Regex,
-    error_patterns: Regex,
+    stale_keywords: Option<Regex>,
+    error_patterns: Option<Regex>,
     cache_ttl_secs: i64,
     dynamic_ttl_secs: i64,
 }
@@ -14,11 +15,11 @@ impl FreshnessClassifier {
     pub fn new() -> Self {
         let stale_keywords = Regex::new(
             r"(?i)\b(latest|new release|migration|deprecated|breaking change|rust 2024|MSRV|cve|security advisory|yanked)\b"
-        ).expect("valid stale_keywords regex");
+        ).ok();
 
         let error_patterns = Regex::new(
             r"(?i)(error\[E\d{4}\]|trait .* not implemented|no method named|cannot find type|unresolved import)"
-        ).expect("valid error_patterns regex");
+        ).ok();
 
         Self {
             stale_keywords,
@@ -31,7 +32,11 @@ impl FreshnessClassifier {
     /// Determines if a natural language query requires live web research.
     pub fn needs_live_search(&self, query: &str, store: &EvidenceStore) -> bool {
         // 1. If query contains stale keywords, check if cached result exists and its age
-        if self.stale_keywords.is_match(query) {
+        if self
+            .stale_keywords
+            .as_ref()
+            .is_some_and(|re| re.is_match(query))
+        {
             if let Some(age) = store.query_age(query) {
                 if age > self.dynamic_ttl_secs {
                     return true;
@@ -42,7 +47,11 @@ impl FreshnessClassifier {
         }
 
         // 2. If query matches compiler error patterns (signals API drift)
-        if self.error_patterns.is_match(query) {
+        if self
+            .error_patterns
+            .as_ref()
+            .is_some_and(|re| re.is_match(query))
+        {
             return true;
         }
 
@@ -57,7 +66,11 @@ impl FreshnessClassifier {
 
     /// Returns the recommended TTL in seconds for a query.
     pub fn select_ttl(&self, query: &str) -> i64 {
-        if self.stale_keywords.is_match(query) {
+        if self
+            .stale_keywords
+            .as_ref()
+            .is_some_and(|re| re.is_match(query))
+        {
             self.dynamic_ttl_secs
         } else {
             self.cache_ttl_secs

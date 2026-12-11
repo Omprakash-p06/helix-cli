@@ -45,6 +45,7 @@ impl ResearchBrief {
 }
 
 /// Synthesizes stored evidence into a token-budgeted `ResearchBrief`.
+#[derive(Debug)]
 pub struct EvidenceSynthesizer;
 
 impl EvidenceSynthesizer {

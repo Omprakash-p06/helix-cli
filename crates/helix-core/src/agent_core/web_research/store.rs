@@ -15,6 +15,12 @@ pub struct EvidenceStore {
     conn: Connection,
 }
 
+impl std::fmt::Debug for EvidenceStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EvidenceStore").finish_non_exhaustive()
+    }
+}
+
 impl EvidenceStore {
     /// Constructs a new `EvidenceStore` and runs database schema migrations.
     pub fn new(conn: Connection) -> SqlResult<Self> {

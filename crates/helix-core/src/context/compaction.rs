@@ -18,13 +18,13 @@ pub async fn compact_conversation_if_needed(
     context_size: usize,
     current_tokens: usize,
 ) -> Option<Vec<ChatMessage>> {
-    let threshold = (context_size as f32 * 0.70) as usize;
+    let threshold = context_size.saturating_mul(70) / 100;
 
     if current_tokens <= threshold || messages.len() <= 5 {
         return None;
     }
 
-    let mid_point = 1 + ((messages.len() - 1) as f32 * 0.60) as usize;
+    let mid_point = 1 + ((messages.len() - 1).saturating_mul(60) / 100);
     let mut compaction_messages = vec![messages[0].clone()];
     compaction_messages.extend_from_slice(&messages[1..mid_point]);
     compaction_messages.push(ChatMessage {

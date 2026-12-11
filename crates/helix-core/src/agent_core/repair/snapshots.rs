@@ -15,8 +15,15 @@ impl From<std::io::Error> for SnapshotError {
 }
 
 // backup_dir / sources are only read on Linux (tar snapshot path); the Windows
-// VSS path does not touch them, hence allow(dead_code) for Windows builds.
-#[expect(dead_code, reason = "TODO: document reason")]
+// VSS path does not touch them, hence cfg_attr(dead_code) for non-Linux builds.
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(
+        dead_code,
+        reason = "backup_dir and sources are only read in the Linux tar snapshot path"
+    )
+)]
+#[derive(Debug)]
 pub struct SnapshotManager {
     backup_dir: PathBuf,
     sources: Vec<PathBuf>,
@@ -114,8 +121,11 @@ impl SnapshotManager {
                 ));
             }
 
+            let snapshot_str = snapshot_path.to_str().ok_or_else(|| {
+                SnapshotError::CommandFailed("Snapshot path is not valid UTF-8".to_string())
+            })?;
             let output = Command::new("tar")
-                .args(["-xzf", snapshot_path.to_str().unwrap(), "-C", "/"])
+                .args(["-xzf", snapshot_str, "-C", "/"])
                 .output()?;
 
             if output.status.success() {
@@ -161,13 +171,9 @@ mod tests {
 
         let result = manager.create_snapshot();
 
-        match result {
-            Ok(path) => {
-                assert!(path.contains("snapshot_"));
-                assert!(path.ends_with(".tar.gz"));
-                assert!(Path::new(&path).exists());
-            }
-            Err(e) => panic!("Unexpected error: {:?}", e),
-        }
+        let path = result.expect("snapshot creation should succeed");
+        assert!(path.contains("snapshot_"));
+        assert!(path.ends_with(".tar.gz"));
+        assert!(Path::new(&path).exists());
     }
 }

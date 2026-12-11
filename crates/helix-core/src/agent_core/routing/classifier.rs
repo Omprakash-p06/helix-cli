@@ -2,12 +2,13 @@ use crate::agent_core::routing::*;
 use crate::context::ContextBudgetTier;
 use regex::Regex;
 
+#[derive(Debug)]
 pub struct RoutingClassifier {
-    git_pattern: Regex,
-    cargo_pattern: Regex,
-    diagnose_pattern: Regex,
-    find_caller_pattern: Regex,
-    research_pattern: Regex,
+    git_pattern: Option<Regex>,
+    cargo_pattern: Option<Regex>,
+    diagnose_pattern: Option<Regex>,
+    find_caller_pattern: Option<Regex>,
+    research_pattern: Option<Regex>,
 }
 
 impl Default for RoutingClassifier {
@@ -19,11 +20,12 @@ impl Default for RoutingClassifier {
 impl RoutingClassifier {
     pub fn new() -> Self {
         Self {
-            git_pattern: Regex::new(r"(?i)^git\s+(status|log|diff|branch)").unwrap(),
-            cargo_pattern: Regex::new(r"(?i)^(cargo\s+(test|check|clippy)|pytest)").unwrap(),
-            diagnose_pattern: Regex::new(r"(?i)^(diagnose|system\s+info|specs|health)").unwrap(),
-            find_caller_pattern: Regex::new(r"(?i)^(find\s+caller|where\s+is\s+(\w+)\s+used)").unwrap(),
-            research_pattern: Regex::new(r"(?i)\b(latest|new release|migration|deprecated|breaking change|rust 2024|MSRV|cve|security advisory|yanked|crates\.io|version|docs|documentation)\b").unwrap(),
+            git_pattern: Regex::new(r"(?i)^git\s+(status|log|diff|branch)").ok(),
+            cargo_pattern: Regex::new(r"(?i)^(cargo\s+(test|check|clippy)|pytest)").ok(),
+            diagnose_pattern: Regex::new(r"(?i)^(diagnose|system\s+info|specs|health)").ok(),
+            find_caller_pattern: Regex::new(r"(?i)^(find\s+caller|where\s+is\s+(\w+)\s+used)")
+                .ok(),
+            research_pattern: Regex::new(r"(?i)\b(latest|new release|migration|deprecated|breaking change|rust 2024|MSRV|cve|security advisory|yanked|crates\.io|version|docs|documentation)\b").ok(),
         }
     }
 
@@ -36,19 +38,35 @@ impl RoutingClassifier {
         let input = user_input.trim();
 
         // 1. Check deterministic patterns
-        if self.git_pattern.is_match(input) || self.cargo_pattern.is_match(input) {
+        if self
+            .git_pattern
+            .as_ref()
+            .is_some_and(|re| re.is_match(input))
+            || self
+                .cargo_pattern
+                .as_ref()
+                .is_some_and(|re| re.is_match(input))
+        {
             return RoutingDecision::Deterministic {
                 tool_name: "run_terminal_command".to_string(),
                 args: serde_json::json!({ "command": input }),
             };
         }
-        if self.diagnose_pattern.is_match(input) {
+        if self
+            .diagnose_pattern
+            .as_ref()
+            .is_some_and(|re| re.is_match(input))
+        {
             return RoutingDecision::Deterministic {
                 tool_name: "get_system_stats".to_string(),
                 args: serde_json::json!({}),
             };
         }
-        if let Some(caps) = self.find_caller_pattern.captures(input) {
+        if let Some(caps) = self
+            .find_caller_pattern
+            .as_ref()
+            .and_then(|re| re.captures(input))
+        {
             let symbol = caps.get(2).map(|m| m.as_str()).unwrap_or(input);
             return RoutingDecision::Deterministic {
                 tool_name: "search_codebase".to_string(),
@@ -65,7 +83,10 @@ impl RoutingClassifier {
         }
 
         // 3. Select context tier from hardware capabilities and determine research need
-        let research_required = self.research_pattern.is_match(input);
+        let research_required = self
+            .research_pattern
+            .as_ref()
+            .is_some_and(|re| re.is_match(input));
         let tier = hardware.recommended_context_tier();
         match tier {
             ContextBudgetTier::LocalLite => RoutingDecision::LocalLite {

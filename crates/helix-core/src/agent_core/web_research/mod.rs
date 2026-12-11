@@ -15,6 +15,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 /// Facade orchestrating the full web research pipeline (FreshnessClassifier -> ResearchPlanner -> WorkerPool).
+#[derive(Debug)]
 pub struct WebResearchPipeline {
     pub planner: ResearchPlanner,
     pub pool: WorkerPool,

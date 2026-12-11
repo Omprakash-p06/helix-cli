@@ -184,7 +184,7 @@ pub async fn probe_backend_capabilities(
         function_calling: false,
         streaming: true,        // llama-server always supports streaming
         grammar_sampling: true, // llama.cpp always supports GBNF
-        context_window: app_config.context_size as u32,
+        context_window: u32::try_from(app_config.context_size).unwrap_or(u32::MAX),
         model_id: String::new(),
     };
 
@@ -232,7 +232,7 @@ pub async fn probe_backend_capabilities(
             .as_u64()
             .filter(|&c| c > 0)
         {
-            caps.context_window = ctx as u32;
+            caps.context_window = u32::try_from(ctx).unwrap_or(u32::MAX);
         }
     }
 

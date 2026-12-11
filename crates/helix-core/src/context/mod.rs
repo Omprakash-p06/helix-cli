@@ -112,6 +112,7 @@ use rusqlite::Connection;
 ///
 /// Lazily initialized — call `ContextEngine::new()` once at startup;
 /// then call `initialize()` to build/restore the index and enable memory.
+#[derive(Debug)]
 pub struct ContextEngine {
     pub db_path: std::path::PathBuf,
     pub workspace_root: std::path::PathBuf,

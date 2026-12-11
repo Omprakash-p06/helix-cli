@@ -25,6 +25,7 @@ pub struct NetworkInterfaceInfo {
     pub addr: Vec<String>,
 }
 
+#[derive(Debug)]
 pub struct SystemProvider {
     sys: System,
 }

@@ -72,6 +72,10 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> String;
     fn description(&self) -> String;
     fn schema(&self) -> Value;
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "Public Tool trait signature preserved for existing integration test contracts"
+    )]
     fn execute(
         &self,
         args: Value,
@@ -87,6 +91,14 @@ pub trait Tool: Send + Sync {
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: HashMap<String, Box<dyn Tool>>,
+}
+
+impl std::fmt::Debug for ToolRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolRegistry")
+            .field("tool_count", &self.tools.len())
+            .finish()
+    }
 }
 
 impl ToolRegistry {
@@ -108,6 +120,10 @@ impl ToolRegistry {
         self.tools.values().map(|b| b.as_ref()).collect()
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "Public ToolRegistry payload builder preserved for existing callers and tests"
+    )]
     pub fn build_tools_payload(&self, persona: &str, strict_tools: bool) -> Value {
         let mut tools = Vec::new();
         for tool in self.list_tools() {
@@ -469,7 +485,8 @@ fn execute_get_system_stats() -> ToolResult {
     let cpu_usage: f32 = if cpus.is_empty() {
         0.0
     } else {
-        cpus.iter().map(|c| c.cpu_usage()).sum::<f32>() / cpus.len() as f32
+        cpus.iter().map(|c| c.cpu_usage()).sum::<f32>()
+            / f32::from(u16::try_from(cpus.len()).unwrap_or(u16::MAX))
     };
     let os_name = System::name().unwrap_or_else(|| "Unknown".to_string());
     let uptime_secs = System::uptime();

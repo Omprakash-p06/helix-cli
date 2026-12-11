@@ -25,6 +25,7 @@ struct TokenizeResponse {
 
 /// Thread-safe in-process LRU cache for token counts.
 /// Cache lookup is O(1) in map, O(capacity) on hit for LRU queue update (negligible for cap=256).
+#[derive(Debug)]
 struct TokenLruCache {
     capacity: usize,
     map: HashMap<u64, usize>,
@@ -79,6 +80,7 @@ impl TokenLruCache {
 
 /// Unified TokenCounter facade providing exact model-specific token counts
 /// with LRU caching and resilient fallback.
+#[derive(Debug)]
 pub struct TokenCounter {
     client: HttpClient,
     tokenize_url: String,

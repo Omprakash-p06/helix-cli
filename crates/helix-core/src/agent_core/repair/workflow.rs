@@ -2,6 +2,7 @@ use crate::agent_core::repair::snapshots::SnapshotManager;
 use crate::agent_core::tool_runtime::ToolResult;
 use std::sync::Arc;
 
+#[derive(Debug)]
 pub struct SafetyLoop {
     pub snapshot_manager: Arc<SnapshotManager>,
 }

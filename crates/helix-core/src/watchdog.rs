@@ -19,6 +19,7 @@ pub enum WatchdogState {
     Unhealthy,
 }
 
+#[derive(Debug)]
 pub struct Watchdog {
     state: WatchdogState,
     max_restarts: u32,
