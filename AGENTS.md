@@ -37,6 +37,52 @@ These are the canonical repository rules for Codex, Claude Code, Gemini CLI, Ope
 
 ---
 
+## 2.5 OhMyRust Pre-Change & Post-Change Protocol
+
+`ohmyrust` is mandatory around every Rust code change. These rules are in addition to the Section 8 quality gates.
+
+**Target directory note:** Until Wave 4 moves `Cargo.toml` to the repo root, always pass `--cwd agent-rs` to `ohmyrust` commands. Once the 3-crate workspace root `Cargo.toml` exists, switch to `--cwd .`.
+
+### Pre-change check (before editing Rust code)
+
+Run a baseline audit on the target crate/files so you know the current error/warning count and never introduce regressions:
+
+```bash
+ohmyrust audit --cwd agent-rs --rule PROD_UNWRAP,SILENT_ERROR_DROP,MUTEX_ACROSS_AWAIT,HARDCODED_SECRET
+```
+
+Record the score and error count. Compare like-for-like: the post-change count must be measured with the same command and scope as the baseline.
+
+### Post-change check (before committing or declaring done)
+
+1. Run auto-fixes (formatting, `#[allow]` reasons, clippy fixes):
+
+   ```bash
+   ohmyrust fix --cwd agent-rs --apply
+   ```
+
+2. Verify zero new high-severity violations (`PROD_UNWRAP`, `SILENT_ERROR_DROP`, `MUTEX_ACROSS_AWAIT`, `HARDCODED_SECRET`, `UNDOCUMENTED_UNSAFE`):
+
+   ```bash
+   ohmyrust audit --cwd agent-rs
+   ```
+
+   *Rule:* The error count must be **equal to or lower than** the pre-change baseline, and **zero** new errors are allowed in any file you touched. Never add `ohmyrust waive` entries without explicit user approval and a non-trivial reason (>=12 chars).
+
+3. Check dependency duplicates when modifying `Cargo.toml`:
+
+   ```bash
+   ohmyrust deps --cwd agent-rs --json
+   ```
+
+4. Reclaim `./target` disk space after test/build runs:
+
+   ```bash
+   ohmyrust clean --cwd agent-rs --apply --min-mb 500
+   ```
+
+---
+
 ## 3. Make safe, scoped changes
 
 - **Git Branching, PR & Review Protocol (Mandatory Rule)**: Commit all changes to a new branch (`feat/<scope>-<desc>`, `fix/<scope>-<desc>`, `refactor/<scope>-<desc>`)—never commit working code directly to `main`. Never merge branches into `main` without creating a Pull Request (PR) and conducting a comprehensive review with verification evidence and CI results.
@@ -127,7 +173,10 @@ cargo clean
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+ohmyrust audit --cwd agent-rs
+ohmyrust clean --cwd agent-rs --apply --min-mb 500
 ```
+* **Reporting requirement:** Finish by reporting the before/after `ohmyrust audit` score and error count, alongside the exact commands and pass/fail results of every gate. If a check cannot run, say why and what remains unverified.
 
 
 * **Additional Hygiene Checks (Run on PRs / Dependency Changes)**:

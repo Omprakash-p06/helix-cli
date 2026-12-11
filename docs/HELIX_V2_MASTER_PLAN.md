@@ -56,6 +56,9 @@ cargo install cargo-sweep cargo-machete
 ```
 * Run `cargo machete` inside `agent-rs/` and delete every unused crate from `Cargo.toml`.
 * Run `cargo sweep --time 7` weekly to purge stale incremental artifacts.
+* Also set `[profile.dev.package."*"] debug = 0` so third-party dependencies carry no debug info while first-party code keeps line tables. This cuts `target/` by ~80% and makes `mold` linking much faster. (`[profile.test]` inherits from `[profile.dev]`.)
+
+**Mandatory integration-test consolidation:** `agent-rs/tests/` currently contains 26 separate `.rs` files. Cargo compiles each into its own standalone test binary that statically links `tokio`, `reqwest`, `rusqlite`, `bollard`, and `tree-sitter` with full debug symbols (~300–400 MB each, ~10.5 GiB total). Consolidate them into **one** entry point: `tests/integration.rs`, with the former files as `mod` submodules (for example `tests/integration/main.rs` plus `tests/integration/*.rs`). Delete the superseded top-level files in the same change so no duplicates remain. Verify with `cargo test --lib` and `cargo test --test integration`; this reduces Cargo from 26 linked binaries to 1 and permanently removes the disk spike.
 
 ### 2.3. Wave 3 — Automated Dead-Code Sweep
 1. Temporarily add `#![deny(dead_code, unused_imports, unused_variables)]` to the top of `agent-rs/src/lib.rs` and `agent-rs/src/main.rs`.
