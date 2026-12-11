@@ -3,6 +3,10 @@ use helix_core::context::retrieval::{RetrievalEngine, format_results_with_debug}
 use helix_core::context::{ContextBudgetTier, ContextQuery, MatchReason};
 use rusqlite::Connection;
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Test helper unwraps in-memory SQLite indexer setup"
+)]
 fn setup_test_indexer() -> Indexer {
     let conn = Connection::open_in_memory().unwrap();
     let mut indexer = Indexer::new(conn, ".").unwrap();

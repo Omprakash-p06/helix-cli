@@ -29,7 +29,7 @@ fn docker_available() -> bool {
 fn temp_db_path() -> PathBuf {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_nanos();
     std::env::temp_dir().join(format!("helix-secure-execution-{unique}.db"))
 }

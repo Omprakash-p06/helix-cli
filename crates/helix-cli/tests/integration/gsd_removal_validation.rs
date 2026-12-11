@@ -43,31 +43,31 @@ fn test_native_command_dispatch_contract() {
 
     // Verify /diagnose maps to SystemCommand
     let diag_cmd = cmds.iter().find(|c| c.name == "/diagnose").unwrap();
-    match execute_command(diag_cmd) {
-        Some(TuiAction::SystemCommand(cmd)) => assert_eq!(cmd, "/diagnose"),
-        other => panic!("Expected SystemCommand(/diagnose), got {:?}", other),
-    }
+    assert!(matches!(
+        execute_command(diag_cmd),
+        Some(TuiAction::SystemCommand(ref cmd)) if cmd == "/diagnose"
+    ));
 
     // Verify /status maps to SystemCommand
     let status_cmd = cmds.iter().find(|c| c.name == "/status").unwrap();
-    match execute_command(status_cmd) {
-        Some(TuiAction::SystemCommand(cmd)) => assert_eq!(cmd, "/status"),
-        other => panic!("Expected SystemCommand(/status), got {:?}", other),
-    }
+    assert!(matches!(
+        execute_command(status_cmd),
+        Some(TuiAction::SystemCommand(ref cmd)) if cmd == "/status"
+    ));
 
     // Verify /research maps to SystemCommand
     let research_cmd = cmds.iter().find(|c| c.name == "/research").unwrap();
-    match execute_command(research_cmd) {
-        Some(TuiAction::SystemCommand(cmd)) => assert_eq!(cmd, "/research"),
-        other => panic!("Expected SystemCommand(/research), got {:?}", other),
-    }
+    assert!(matches!(
+        execute_command(research_cmd),
+        Some(TuiAction::SystemCommand(ref cmd)) if cmd == "/research"
+    ));
 
     // Verify /context maps to SystemCommand
     let context_cmd = cmds.iter().find(|c| c.name == "/context").unwrap();
-    match execute_command(context_cmd) {
-        Some(TuiAction::SystemCommand(cmd)) => assert_eq!(cmd, "/context"),
-        other => panic!("Expected SystemCommand(/context), got {:?}", other),
-    }
+    assert!(matches!(
+        execute_command(context_cmd),
+        Some(TuiAction::SystemCommand(ref cmd)) if cmd == "/context"
+    ));
 }
 
 #[test]

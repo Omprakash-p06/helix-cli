@@ -150,7 +150,8 @@ fn sc3_retention_recall_rate_3_cycles() {
             .iter()
             .filter(|c| memories.iter().any(|m| m.content == **c))
             .count();
-        let recall_rate = found as f64 / constraints.len() as f64;
+        let recall_rate = f64::from(u32::try_from(found).unwrap_or(u32::MAX))
+            / f64::from(u32::try_from(constraints.len()).unwrap_or(u32::MAX));
         assert!(
             recall_rate >= 0.90,
             "SC3 recall rate must be >=90% after 3 cycles. Got {}/{} ({:.0}%): {:?}",

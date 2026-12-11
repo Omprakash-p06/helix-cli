@@ -48,10 +48,15 @@ fn sample_messages() -> Vec<ChatMessage> {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "Integration test sets HELIX_SESSION_DIR under a process-local Mutex"
+)]
 fn latest_round_trip_persists_messages() {
     let _guard = env_lock().lock().expect("env lock");
     let dir = test_dir("roundtrip");
     let _ = fs::remove_dir_all(&dir);
+    // SAFETY: env_lock() serializes process-global HELIX_SESSION_DIR mutation across tests.
     unsafe {
         std::env::set_var("HELIX_SESSION_DIR", &dir);
     }
@@ -72,11 +77,16 @@ fn latest_round_trip_persists_messages() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "Integration test sets HELIX_SESSION_DIR under a process-local Mutex"
+)]
 fn malformed_latest_file_returns_error() {
     let _guard = env_lock().lock().expect("env lock");
     let dir = test_dir("malformed");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create dir");
+    // SAFETY: env_lock() serializes process-global HELIX_SESSION_DIR mutation across tests.
     unsafe {
         std::env::set_var("HELIX_SESSION_DIR", &dir);
     }
@@ -101,10 +111,15 @@ fn malformed_latest_file_returns_error() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "Integration test sets HELIX_SESSION_DIR under a process-local Mutex"
+)]
 fn save_and_load_named_session_works() {
     let _guard = env_lock().lock().expect("env lock");
     let dir = test_dir("named");
     let _ = fs::remove_dir_all(&dir);
+    // SAFETY: env_lock() serializes process-global HELIX_SESSION_DIR mutation across tests.
     unsafe {
         std::env::set_var("HELIX_SESSION_DIR", &dir);
     }
@@ -121,10 +136,15 @@ fn save_and_load_named_session_works() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "Integration test sets HELIX_SESSION_DIR under a process-local Mutex"
+)]
 fn save_named_rejects_traversal_names() {
     let _guard = env_lock().lock().expect("env lock");
     let dir = test_dir("sanitize");
     let _ = fs::remove_dir_all(&dir);
+    // SAFETY: env_lock() serializes process-global HELIX_SESSION_DIR mutation across tests.
     unsafe {
         std::env::set_var("HELIX_SESSION_DIR", &dir);
     }

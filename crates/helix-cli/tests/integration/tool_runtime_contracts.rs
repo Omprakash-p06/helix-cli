@@ -225,18 +225,16 @@ async fn test_tool_runtime_lifecycle_events() {
         .await;
 
     let ev1 = rx.recv().await.unwrap();
-    if let ToolLifecycle::Start { id, name } = ev1 {
-        assert_eq!(id, "event_test");
-        assert_eq!(name, "get_system_stats");
-    } else {
-        panic!("Expected Start event");
-    }
+    assert!(
+        matches!(ev1, ToolLifecycle::Start { ref id, ref name } if id == "event_test" && name == "get_system_stats"),
+        "Expected Start event, got {:?}",
+        ev1
+    );
 
     let ev2 = rx.recv().await.unwrap();
-    if let ToolLifecycle::Result { id, success, .. } = ev2 {
-        assert_eq!(id, "event_test");
-        assert!(success);
-    } else {
-        panic!("Expected Result event");
-    }
+    assert!(
+        matches!(ev2, ToolLifecycle::Result { ref id, success: true, .. } if id == "event_test"),
+        "Expected Result event, got {:?}",
+        ev2
+    );
 }

@@ -11,7 +11,8 @@ use helix_core::types::ServerFlavor;
 use reqwest::Client;
 use serde_json::json;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+use tokio::sync::Mutex;
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -127,8 +128,12 @@ async fn status_and_context_endpoints_return_expected_contracts() {
 }
 
 #[tokio::test]
+#[expect(
+    unsafe_code,
+    reason = "Integration test mutates AGENT_PERSONA under an async Mutex guard"
+)]
 async fn tools_handler_matches_registry_discovery_payload() {
-    let _guard = env_lock().lock().expect("env lock");
+    let _guard = env_lock().lock().await;
     // SAFETY: the env lock above serialises this process-global mutation, and
     // the variable is removed before the test returns.
     unsafe {

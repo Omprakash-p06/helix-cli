@@ -83,15 +83,19 @@ async fn test_probe_backend_url_resolution() {
     let client = reqwest::Client::new();
 
     // 1. With /v1 suffix
-    let mut config_with_v1 = AppConfig::default();
-    config_with_v1.base_url = "http://127.0.0.1:9999/v1".to_string();
+    let config_with_v1 = AppConfig {
+        base_url: "http://127.0.0.1:9999/v1".to_string(),
+        ..AppConfig::default()
+    };
     let caps1 = probe_backend_capabilities(&config_with_v1, &client).await;
     assert!(caps1.streaming);
     assert!(caps1.grammar_sampling);
 
     // 2. Without /v1 suffix
-    let mut config_without_v1 = AppConfig::default();
-    config_without_v1.base_url = "http://127.0.0.1:9999".to_string();
+    let config_without_v1 = AppConfig {
+        base_url: "http://127.0.0.1:9999".to_string(),
+        ..AppConfig::default()
+    };
     let caps2 = probe_backend_capabilities(&config_without_v1, &client).await;
     assert!(caps2.streaming);
     assert!(caps2.grammar_sampling);

@@ -8,6 +8,10 @@ use helix_core::types::Provenance;
 use std::fs;
 use std::path::Path;
 
+#[expect(
+    clippy::panic,
+    reason = "Test fixture reader fails loudly when an expected source file is missing"
+)]
 fn read(path: &str) -> String {
     let full = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     fs::read_to_string(&full)

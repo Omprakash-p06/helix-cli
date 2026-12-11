@@ -15,12 +15,7 @@ fn test_sse_parser_split_utf8_complex() {
     assert!(parser.push_bytes(part2).is_empty());
 
     let events = parser.push_bytes(part3);
-    assert_eq!(events.len(), 1);
-    if let SseEvent::Data(data) = &events[0] {
-        assert_eq!(data, "Hello 👋 World");
-    } else {
-        panic!("Expected Data event");
-    }
+    assert_eq!(events, vec![SseEvent::Data("Hello 👋 World".to_string())]);
 }
 
 #[test]
