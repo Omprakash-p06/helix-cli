@@ -1,0 +1,45 @@
+[package]
+name = "helix-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bollard.workspace = true
+chrono.workspace = true
+evtx.workspace = true
+futures-util.workspace = true
+gbnf.workspace = true
+governor.workspace = true
+hex.workspace = true
+htmd.workspace = true
+ignore.workspace = true
+network-interface.workspace = true
+nonzero_ext.workspace = true
+path-security.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+schemars.workspace = true
+scraper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+service-manager.workspace = true
+sha2.workspace = true
+shell-sanitize.workspace = true
+shell-words.workspace = true
+soft-canonicalize.workspace = true
+streaming-iterator.workspace = true
+sysinfo.workspace = true
+tiktoken-rs.workspace = true
+tokio.workspace = true
+tree-sitter.workspace = true
+tree-sitter-rust.workspace = true
+url.workspace = true
+windows-service.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

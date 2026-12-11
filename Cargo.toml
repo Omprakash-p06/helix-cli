@@ -1,0 +1,97 @@
+[workspace]
+resolver = "2"
+members = ["crates/helix-core", "crates/helix-cli", "crates/helix-gui"]
+default-members = ["crates/helix-core", "crates/helix-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+async-trait = "0.1"
+axum = "0.7"
+bollard = "0.20.2"
+chrono = "0.4.44"
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.27"
+evtx = "0.8.1"
+futures-util = "0.3"
+gbnf = "0.2.6"
+governor = { version = "0.6", features = ["std"] }
+hex = "0.4.3"
+htmd = "0.1"
+ignore = "0.4"
+inquire = "0.9"
+mockall = "0.13"
+network-interface = "1.1.3"
+nonzero_ext = "0.3"
+num_cpus = "1.17.0"
+path-security = "0.2.0"
+ratatui = "0.26"
+regex = "1"
+reqwest = { version = "0.12.9", features = ["json", "stream"] }
+rusqlite = { version = "0.39.0", features = ["bundled"] }
+rustyline = { version = "15", features = ["with-file-history"] }
+schemars = "1.2.1"
+scraper = "0.21"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+service-manager = "0.11"
+sha2 = "0.11.0"
+shell-sanitize = "0.1.0"
+shell-words = "1"
+soft-canonicalize = "0.5.6"
+streaming-iterator = "0.1"
+sysinfo = "0.38.4"
+tempfile = "3.10"
+tiktoken-rs = "0.9.1"
+tokio = { version = "1.43.0", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+tokio-stream = "0.1"
+tower-http = { version = "0.5", features = ["cors"] }
+tree-sitter = "0.24"
+tree-sitter-rust = "0.23"
+tui-input = "0.8"
+url = "2.5"
+windows-service = "0.8.0"
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+# Safety & explicitness
+undocumented_unsafe_blocks = "deny"
+allow_attributes = "warn"
+allow_attributes_without_reason = "deny"
+redundant_clone = "warn"
+
+# No panics in production paths (tests exempted via clippy.toml)
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+# Prevent silent lossy casts
+cast_possible_truncation = "warn"
+cast_precision_loss = "warn"
+cast_sign_loss = "warn"
+cast_lossless = "warn"
+
+# Readability, async safety & hygiene
+await_holding_lock = "deny"
+large_futures = "warn"
+fn_params_excessive_bools = "deny"
+dbg_macro = "deny"
+todo = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = "z"

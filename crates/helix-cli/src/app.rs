@@ -1,0 +1,240 @@
+//! Application wiring: initialise shared services, then dispatch a command.
+
+use std::sync::Arc;
+
+use helix_core::agent_core::diagnostics::reasoning::DiagnosticEngine;
+use helix_core::agent_core::routing::HardwareCapabilities;
+use helix_core::agent_core::routing::classifier::RoutingClassifier;
+use helix_core::agent_core::tool_runtime::ToolRuntime;
+use helix_core::{ServerFlavor, audit, config, runtime_profile, tokens, tools, watchdog};
+use reqwest::Client;
+use serde_json::{Value, json};
+
+use crate::cli::Cli;
+use crate::commands;
+use crate::runtime_client::{
+    detect_server_flavor, should_enable_tool_grammar, system_prompt_for_mode,
+};
+
+/// Long-lived services shared by every command handler.
+pub struct App {
+    pub client: Client,
+    pub app_config: config::AppConfig,
+    pub registry: Arc<tools::ToolRegistry>,
+    pub audit_store: Option<Arc<audit::AuditStore>>,
+    pub tool_runtime: Arc<ToolRuntime>,
+    pub diagnostic_engine: Arc<tokio::sync::Mutex<DiagnosticEngine>>,
+    pub token_counter: Arc<tokens::TokenCounter>,
+    pub routing_classifier: Arc<RoutingClassifier>,
+    pub hardware_capabilities: HardwareCapabilities,
+    pub watchdog: watchdog::Watchdog,
+    pub runtime_profile: runtime_profile::RuntimeProfile,
+    pub ctx_engine: helix_core::context::ContextEngine,
+    pub persona: String,
+    pub exec_mode: String,
+    pub is_chat_mode: bool,
+    pub server_flavor: ServerFlavor,
+    pub strict_tools: bool,
+    pub tools_payload: Value,
+    pub generated_grammar: String,
+    pub system_prompt: String,
+    pub url: String,
+}
+
+impl App {
+    async fn init() -> Result<Self, Box<dyn std::error::Error>> {
+        println!("Loading configuration from python runtime...");
+        let mut app_config = config::AppConfig::load_from_python()?;
+        let client = Client::builder().user_agent("HelixAgent/0.1.0").build()?;
+
+        let probed_caps = config::probe_backend_capabilities(&app_config, &client).await;
+        app_config.backend_capabilities = probed_caps;
+        println!(
+            "[Runtime] Backend capabilities probed: model={}, function_calling={}, context_window={}",
+            app_config.backend_capabilities.model_id,
+            app_config.backend_capabilities.function_calling,
+            app_config.backend_capabilities.context_window,
+        );
+
+        let mut system = sysinfo::System::new_all();
+        system.refresh_cpu_usage();
+        let cpu_cores = system.cpus().len();
+        let is_cpu_only = std::env::var("HELIX_GPU_LAYERS")
+            .ok()
+            .and_then(|v| v.parse::<i32>().ok())
+            .map(|v| v == 0)
+            .unwrap_or(false);
+
+        let runtime_profile = runtime_profile::select_runtime_profile(is_cpu_only, cpu_cores);
+        println!(
+            "[Runtime] Selected profile: {} ({} CPU cores detected)",
+            runtime_profile.as_str(),
+            cpu_cores
+        );
+
+        let watchdog = watchdog::Watchdog::new(3, 300);
+
+        let registry = Arc::new(tools::create_default_registry());
+
+        let audit_store = if app_config.audit_enabled {
+            match audit::AuditStore::new(&app_config.audit_db_path) {
+                Ok(store) => Some(Arc::new(store)),
+                Err(e) => {
+                    eprintln!("[Audit Warning] Failed to initialize audit store: {}", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let permission_requester: Option<Arc<dyn helix_core::types::PermissionRequester>> =
+            if app_config.exec_mode != "server" {
+                Some(Arc::new(crate::tui::approval::InquirePermissionRequester))
+            } else {
+                None
+            };
+        let snapshot_manager = Arc::new(
+            helix_core::agent_core::repair::snapshots::SnapshotManager::new(".helix/backups"),
+        );
+        let safety_loop = Arc::new(helix_core::agent_core::repair::workflow::SafetyLoop::new(
+            snapshot_manager,
+        ));
+        let tool_runtime = Arc::new(ToolRuntime::new(permission_requester, Some(safety_loop)));
+
+        let diagnostic_engine = Arc::new(tokio::sync::Mutex::new(
+            helix_core::agent_core::diagnostics::reasoning::DiagnosticEngine::new(
+                audit_store.clone(),
+            ),
+        ));
+
+        let token_counter = Arc::new(tokens::TokenCounter::new(&app_config.base_url));
+        let routing_classifier = Arc::new(RoutingClassifier::new());
+        let hardware_capabilities = HardwareCapabilities::from_runtime_profile(
+            &runtime_profile,
+            if is_cpu_only { 0.0 } else { 8.0 },
+            is_cpu_only,
+            cpu_cores,
+        );
+
+        let workspace_root = tools::get_allowed_dir();
+        let helix_dir = workspace_root.join(".helix");
+        let context_db_path = helix_dir.join("helix_context.db");
+        println!(
+            "\n[Context] Initializing symbol index... (incremental — only changed files re-indexed)"
+        );
+        let mut ctx_engine =
+            helix_core::context::ContextEngine::new(&context_db_path, &workspace_root)?;
+        let ctx_stats = ctx_engine.initialize().unwrap_or_else(|e| {
+            eprintln!(
+                "  [!] Context engine initialization failed: {} — continuing without index",
+                e
+            );
+            helix_core::context::IndexStats::default()
+        });
+        println!(
+            "  [✓] Index complete: {} files indexed, {} skipped, {} symbols found",
+            ctx_stats.indexed, ctx_stats.skipped, ctx_stats.symbols_found
+        );
+
+        let repo_skeleton = ctx_engine.build_repo_skeleton(5_000);
+
+        let dot_path = format!(
+            "misc/architecture_{}.dot",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        if let Some(idx) = &ctx_engine.indexer {
+            let dot = idx.export_dot_graph();
+            let _ = std::fs::write(&dot_path, &dot);
+            println!("  [✓] Architecture graph exported to {}", dot_path);
+        }
+
+        let persona = std::env::var("AGENT_PERSONA").unwrap_or_else(|_| "os_assistant".to_string());
+        let exec_mode = app_config.exec_mode.clone();
+        let is_chat_mode = exec_mode == "chat";
+        let url = format!(
+            "{}/chat/completions",
+            app_config.base_url.trim_end_matches('/')
+        );
+        let server_flavor = detect_server_flavor(&client, &app_config.base_url).await;
+        let strict_tools = server_flavor != ServerFlavor::KoboldCpp;
+        let tools_payload = if is_chat_mode {
+            json!([])
+        } else {
+            registry.build_tools_payload(&persona, strict_tools)
+        };
+        if server_flavor == ServerFlavor::KoboldCpp {
+            println!(
+                "[Runtime] Detected KoboldCPP endpoint. Stripping 'strict' tags for schema compatibility, but enforcing native GBNF grammar for 100% accuracy."
+            );
+        }
+
+        let generated_grammar = if should_enable_tool_grammar(is_chat_mode, server_flavor) {
+            println!("[Runtime] Compiling JSON schemata to GBNF Grammar...");
+            tools::generate_tool_grammar(&tools_payload)
+        } else {
+            String::new()
+        };
+        if !is_chat_mode && generated_grammar.is_empty() {
+            println!(
+                "[Runtime] Tool grammar disabled for this backend; using native tool-calling."
+            );
+        }
+
+        let mut system_prompt = system_prompt_for_mode(&exec_mode, &persona, &app_config);
+        system_prompt.push_str(&format!("\n\n{}", repo_skeleton));
+
+        Ok(Self {
+            client,
+            app_config,
+            registry,
+            audit_store,
+            tool_runtime,
+            diagnostic_engine,
+            token_counter,
+            routing_classifier,
+            hardware_capabilities,
+            watchdog,
+            runtime_profile,
+            ctx_engine,
+            persona,
+            exec_mode,
+            is_chat_mode,
+            server_flavor,
+            strict_tools,
+            tools_payload,
+            generated_grammar,
+            system_prompt,
+            url,
+        })
+    }
+}
+
+pub async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = App::init().await?;
+    let ui_mode = std::env::var("HELIX_UI_MODE").unwrap_or_else(|_| "terminal".to_string());
+
+    if ui_mode == "web" {
+        commands::web::run(app).await;
+        return Ok(());
+    }
+
+    if cli.audit_query {
+        match &app.audit_store {
+            Some(store) => commands::audit::run(store)?,
+            None => println!("[!] Audit logging is disabled in current configuration."),
+        }
+        return Ok(());
+    }
+
+    let initial_prompt = cli.prompt.clone();
+    let eval_mode = initial_prompt.is_some();
+
+    if ui_mode == "tui" {
+        commands::chat::run_tui(&mut app, cli.layout_mode(), initial_prompt, eval_mode).await?;
+    } else {
+        commands::chat::run_terminal(&mut app, initial_prompt, eval_mode).await?;
+    }
+
+    Ok(())
+}
