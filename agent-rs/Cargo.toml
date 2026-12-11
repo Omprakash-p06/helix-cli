@@ -11,6 +11,13 @@ path = "src/lib.rs"
 name = "helix-agent"
 path = "src/main.rs"
 
+# One integration-test binary: modules live in tests/integration/*.rs.
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
 [dependencies]
 async-openai = "0.33.1"
 async-trait = "0.1"
@@ -105,3 +112,9 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = "z"

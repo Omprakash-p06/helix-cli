@@ -1,11 +1,6 @@
-#[path = "../src/runtime_profile.rs"]
-mod runtime_profile;
-#[path = "../src/watchdog.rs"]
-mod watchdog;
-
-use runtime_profile::{RuntimeProfile, select_runtime_profile};
+use agent_rs::runtime_profile::{RuntimeProfile, select_runtime_profile};
+use agent_rs::watchdog::{Watchdog, WatchdogState};
 use std::time::Duration;
-use watchdog::{Watchdog, WatchdogState};
 
 #[test]
 fn runtime_profile_string_ids_are_stable() {

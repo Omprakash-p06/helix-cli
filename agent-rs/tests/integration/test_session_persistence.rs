@@ -3,15 +3,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-#[path = "../src/types.rs"]
-mod types;
-
-mod session {
-    include!("../src/session.rs");
-}
-
-use session::{has_latest, latest_path, load_latest, load_named, save_latest, save_named};
-use types::ChatMessage;
+use agent_rs::session::{
+    has_latest, latest_path, load_latest, load_named, save_latest, save_named,
+};
+use agent_rs::types::ChatMessage;
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();

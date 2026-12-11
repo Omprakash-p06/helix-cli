@@ -131,7 +131,7 @@ pub async fn start_web_server(
     }
 }
 
-async fn status_handler(State(state): State<AppState>) -> Json<StatusResponse> {
+pub async fn status_handler(State(state): State<AppState>) -> Json<StatusResponse> {
     Json(StatusResponse {
         status: "ok".into(),
         version: "0.1.0".into(),
@@ -140,14 +140,14 @@ async fn status_handler(State(state): State<AppState>) -> Json<StatusResponse> {
     })
 }
 
-async fn tools_handler(State(state): State<AppState>) -> Json<Value> {
+pub async fn tools_handler(State(state): State<AppState>) -> Json<Value> {
     Json(state.tool_registry.build_tools_payload(
         &std::env::var("AGENT_PERSONA").unwrap_or_else(|_| "os_assistant".to_string()),
         state.server_flavor != ServerFlavor::KoboldCpp,
     ))
 }
 
-async fn context_handler() -> Json<ContextResponse> {
+pub async fn context_handler() -> Json<ContextResponse> {
     let workspace_root = tools::get_allowed_dir().to_string_lossy().to_string();
     let git_branch = std::process::Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])

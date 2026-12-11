@@ -85,7 +85,7 @@ fn test_autofill_suggests_native_helix_commands() {
 #[test]
 fn test_zero_gsd_runtime_dependency() {
     // Assert that the codebase compiles and runs with zero references to gsd-sdk in the compiled binary
-    let main_rs = include_str!("../src/main.rs");
+    let main_rs = include_str!("../../src/main.rs");
     assert!(
         !main_rs.contains("gsd-sdk"),
         "main.rs must not contain any reference to gsd-sdk"

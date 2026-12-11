@@ -1,7 +1,4 @@
-#[path = "../src/stream.rs"]
-mod stream;
-
-use stream::{SseEvent, SseParser};
+use agent_rs::stream::{SseEvent, SseParser};
 
 #[test]
 fn test_sse_parser_split_utf8_complex() {

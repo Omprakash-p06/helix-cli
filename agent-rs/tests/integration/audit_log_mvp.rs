@@ -1,7 +1,4 @@
-#[path = "../src/audit.rs"]
-mod audit;
-
-use audit::AuditStore;
+use agent_rs::audit::AuditStore;
 use std::fs;
 
 #[test]
