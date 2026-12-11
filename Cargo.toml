@@ -9,6 +9,7 @@ edition = "2024"
 
 [workspace.dependencies]
 anyhow = "1"
+ast-grep-core = "0.51"
 async-trait = "0.1"
 bollard = "0.20.2"
 chrono = "0.4.44"
@@ -18,7 +19,10 @@ eventsource-stream = "0.2"
 evtx = "0.8.1"
 futures-util = "0.3"
 gbnf = "0.2.6"
+gix = { version = "0.90", default-features = false, features = ["blob-diff", "revision", "sha1"] }
 governor = { version = "0.6", features = ["std"] }
+grep-regex = "0.1"
+grep-searcher = "0.1"
 hex = "0.4.3"
 htmd = "0.1"
 ignore = "0.4"
@@ -32,6 +36,7 @@ path-security = "0.2.0"
 ratatui = "0.29"
 redb = "5.0"
 regex = "1"
+rmcp = { version = "3.13", features = ["client", "transport-child-process"] }
 reqwest = { version = "0.12.9", default-features = false, features = ["json", "rustls-tls", "stream"] }
 rusqlite = { version = "0.39.0", features = ["bundled"] }
 rustyline = { version = "15", features = ["with-file-history"] }
@@ -51,8 +56,8 @@ tiktoken-rs = "0.9.1"
 tokio = { version = "1.43.0", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process"] }
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["rt"] }
-tree-sitter = "0.24"
-tree-sitter-rust = "0.23"
+tree-sitter = "0.27"
+tree-sitter-rust = "0.24"
 tui-input = "0.13"
 url = "2.5"
 windows-service = "0.8.0"

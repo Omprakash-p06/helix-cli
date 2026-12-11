@@ -1,12 +1,20 @@
-//! Tree-sitter symbol indexer and SQLite symbol cache.
+//! Structural symbol indexer with a SQLite symbol cache.
 //!
-//! Uses `tree-sitter-rust` grammar to extract symbols from `.rs` files,
-//! with SHA-256-based incremental invalidation to avoid re-parsing unchanged files.
+//! File discovery uses `ignore` (so `.gitignore` is honoured), content scans
+//! use `grep-searcher`, and symbol extraction walks the concrete syntax tree
+//! through `ast-grep-core` with the `tree-sitter-rust` grammar. SHA-256-based
+//! incremental invalidation avoids re-parsing unchanged files.
 
+use std::path::{Path, PathBuf};
+
+use ast_grep_core::matcher::PatternBuilder;
+use ast_grep_core::tree_sitter::{LanguageExt, StrDoc, TSLanguage};
+use ast_grep_core::{AstGrep, Doc, Language, Node, Pattern, PatternError};
+use grep_regex::RegexMatcherBuilder;
+use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
 use rusqlite::{Connection, Result as SqlResult, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
 
 /// A single extracted symbol from the codebase.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -18,6 +26,14 @@ pub struct SymbolNode {
     pub line_start: u32,
     pub line_end: u32,
     pub doc_comment: Option<String>,
+}
+
+/// A raw text hit produced by `grep-searcher` content scans.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContentMatch {
+    pub file_path: String,
+    pub line: u64,
+    pub text: String,
 }
 
 /// The main indexer — builds and queries the symbol cache.
@@ -268,6 +284,50 @@ impl Indexer {
         .unwrap_or_default()
     }
 
+    /// Fast `.gitignore`-respecting content search over the workspace root.
+    ///
+    /// Walks files with `ignore` and scans them with `grep-searcher`, so a
+    /// pattern search never needs a full symbol re-index.
+    pub fn search_content(
+        &self,
+        pattern: &str,
+        max_results: usize,
+    ) -> anyhow::Result<Vec<ContentMatch>> {
+        let matcher = RegexMatcherBuilder::new()
+            .case_insensitive(true)
+            .build(pattern)
+            .map_err(|err| anyhow::anyhow!("invalid search pattern: {err}"))?;
+        let mut searcher = SearcherBuilder::new()
+            .binary_detection(BinaryDetection::quit(b'\x00'))
+            .build();
+        let walker = ignore::WalkBuilder::new(&self.workspace_root)
+            .hidden(true)
+            .git_ignore(true)
+            // Honour `.gitignore` even when the root is not itself a git repo.
+            .require_git(false)
+            .build();
+
+        let mut matches = Vec::new();
+        for entry in walker.flatten() {
+            if matches.len() >= max_results {
+                break;
+            }
+            let path = entry.path();
+            let is_file = entry.file_type().map(|ft| ft.is_file()).unwrap_or(false);
+            if !is_file || !is_searchable_file(path) {
+                continue;
+            }
+            let mut sink = ContentSink {
+                file_path: path.to_string_lossy().to_string(),
+                limit: max_results,
+                matches: &mut matches,
+            };
+            // One unreadable or binary file must not abort the whole scan.
+            let _ = searcher.search_path(&matcher, path, &mut sink);
+        }
+        Ok(matches)
+    }
+
     fn is_cached(&self, file_path: &str, hash: &str) -> SqlResult<bool> {
         let existing: Option<String> = self
             .conn
@@ -374,176 +434,159 @@ impl Indexer {
     }
 }
 
-/// Parse a Rust source file and extract all top-level symbols using Tree-sitter.
-pub fn parse_rust_file(source: &str, file_path: &str) -> Vec<SymbolNode> {
-    use streaming_iterator::StreamingIterator;
-    use tree_sitter::{Parser, Query, QueryCursor};
+/// Collects matched lines from a `grep-searcher` scan, stopping at `limit`.
+struct ContentSink<'a> {
+    file_path: String,
+    limit: usize,
+    matches: &'a mut Vec<ContentMatch>,
+}
 
-    let mut parser = Parser::new();
-    let language = tree_sitter_rust::LANGUAGE.into();
-    if parser.set_language(&language).is_err() {
-        return vec![];
+impl Sink for ContentSink<'_> {
+    type Error = std::io::Error;
+
+    fn matched(
+        &mut self,
+        _searcher: &Searcher,
+        matched: &SinkMatch<'_>,
+    ) -> Result<bool, Self::Error> {
+        let text = String::from_utf8_lossy(matched.bytes())
+            .trim_end()
+            .to_string();
+        self.matches.push(ContentMatch {
+            file_path: self.file_path.clone(),
+            line: matched.line_number().unwrap_or_default(),
+            text,
+        });
+        Ok(self.matches.len() < self.limit)
+    }
+}
+
+/// Skip files that are too large or obviously binary for a text scan.
+fn is_searchable_file(path: &Path) -> bool {
+    const MAX_BYTES: u64 = 2 * 1024 * 1024;
+    std::fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.len() <= MAX_BYTES)
+        .unwrap_or(false)
+}
+
+/// Minimal `ast-grep` language binding for Rust, backed by `tree-sitter-rust`.
+#[derive(Debug, Clone, Copy)]
+pub struct RustLanguage;
+
+impl RustLanguage {
+    fn ts_language(self) -> TSLanguage {
+        tree_sitter_rust::LANGUAGE.into()
+    }
+}
+
+impl Language for RustLanguage {
+    fn kind_to_id(&self, kind: &str) -> u16 {
+        self.ts_language().id_for_node_kind(kind, true)
     }
 
-    let tree = match parser.parse(source, None) {
-        Some(t) => t,
-        None => return vec![],
-    };
+    fn field_to_id(&self, field: &str) -> Option<u16> {
+        self.ts_language()
+            .field_id_for_name(field)
+            .map(|id| id.get())
+    }
 
-    // Combined query for all top-level symbol types
-    let query_src = r#"
-        (function_item name: (identifier) @name) @fn
-        (struct_item name: (type_identifier) @name) @struct
-        (enum_item name: (type_identifier) @name) @enum
-        (trait_item name: (type_identifier) @name) @trait
-        (impl_item) @impl
-        (mod_item name: (identifier) @name) @mod
-        (use_declaration) @use
-    "#;
+    fn build_pattern(&self, builder: &PatternBuilder) -> Result<Pattern, PatternError> {
+        builder.build(|src| StrDoc::try_new(src, *self))
+    }
+}
 
-    let query = match Query::new(&language, query_src) {
-        Ok(q) => q,
-        Err(_) => return vec![],
-    };
+impl LanguageExt for RustLanguage {
+    fn get_ts_language(&self) -> TSLanguage {
+        self.ts_language()
+    }
+}
 
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
+/// Parse a Rust source file and extract its symbols structurally.
+///
+/// Walks the concrete syntax tree via `ast-grep-core` rather than matching
+/// text, so nested `impl` items and malformed files are handled the same way
+/// the compiler sees them.
+pub fn parse_rust_file(source: &str, file_path: &str) -> Vec<SymbolNode> {
+    let root: AstGrep<StrDoc<RustLanguage>> = RustLanguage.ast_grep(source);
 
     let mut symbols = Vec::new();
-
-    while let Some(m) = matches.next() {
-        let outer_node = m.captures.iter().find(|c| {
-            let cn = query.capture_names()[c.index as usize];
-            matches!(
-                cn,
-                "fn" | "struct" | "enum" | "trait" | "impl" | "mod" | "use"
-            )
-        });
-        let name_capture = m
-            .captures
-            .iter()
-            .find(|c| query.capture_names()[c.index as usize] == "name");
-
-        let outer = match outer_node {
-            Some(c) => c,
-            None => continue,
-        };
-        let outer_kind = query.capture_names()[outer.index as usize];
-
-        let symbol_kind = match outer_kind {
-            "fn" => "fn",
-            "struct" => "struct",
-            "enum" => "enum",
-            "trait" => "trait",
-            "impl" => "impl",
-            "mod" => "mod",
-            "use" => "use",
+    for node in root.root().dfs() {
+        let symbol_kind = match node.kind().as_ref() {
+            "function_item" => "fn",
+            "struct_item" => "struct",
+            "enum_item" => "enum",
+            "trait_item" => "trait",
+            "impl_item" => "impl",
+            "mod_item" => "mod",
+            "use_declaration" => "use",
             _ => continue,
         };
 
-        let node = outer.node;
-        let start_line = u32::try_from(node.start_position().row)
-            .unwrap_or(u32::MAX)
-            .saturating_add(1);
-        let end_line = u32::try_from(node.end_position().row)
-            .unwrap_or(u32::MAX)
-            .saturating_add(1);
-
-        let symbol_name = if let Some(nc) = name_capture {
-            let start = nc.node.start_byte();
-            let end = nc.node.end_byte();
-            source.get(start..end).unwrap_or("?").to_string()
-        } else {
-            // For impl blocks: derive name from type
-            let raw = source
-                .get(node.start_byte()..node.end_byte().min(node.start_byte() + 60))
-                .unwrap_or("impl ?");
-            raw.lines().next().unwrap_or("impl ?").trim().to_string()
+        let text = node.text().to_string();
+        let symbol_name = match node.field("name") {
+            Some(name) => name.text().to_string(),
+            None => text.lines().next().unwrap_or("impl ?").trim().to_string(),
         };
-
-        // Build skeleton: find body node and elide it
-        let signature = build_signature(source, node, symbol_kind);
 
         symbols.push(SymbolNode {
             file_path: file_path.to_string(),
             symbol_name,
             symbol_kind: symbol_kind.to_string(),
-            signature,
-            line_start: start_line,
-            line_end: end_line,
-            doc_comment: None, // TODO: extract doc comments in a follow-up
+            signature: build_signature(&node, &text),
+            line_start: one_based_line(node.start_pos().line()),
+            line_end: one_based_line(node.end_pos().line()),
+            doc_comment: None,
         });
     }
 
     symbols
 }
 
-/// Extract import edges from `use` declarations in a Rust source file.
+/// Extract import edges for every `use` declaration in a Rust source file.
 ///
-/// Returns a list of `(from_file, to_path)` pairs where `from_file` is the
-/// absolute/normalized path of the current file and `to_path` is the text of
-/// the import path (e.g. "std::collections::HashMap", "crate::context::Indexer").
-///
-/// Uses a dedicated Tree-sitter query targeting `use_declaration` nodes to
-/// capture their argument (the scoped identifier path). This is separate from
-/// `parse_rust_file` — it focuses only on import relationships for the
-/// dependency graph.
+/// Returns `(from_file, to_path)` pairs where `to_path` is the literal import
+/// path text (`std::collections::HashMap`, `crate::context::Indexer`, ...).
 pub fn extract_import_edges(source: &str, file_path: &str) -> Vec<(String, String)> {
-    use streaming_iterator::StreamingIterator;
-    use tree_sitter::{Parser, Query, QueryCursor};
+    let root: AstGrep<StrDoc<RustLanguage>> = RustLanguage.ast_grep(source);
 
-    let mut parser = Parser::new();
-    let language = tree_sitter_rust::LANGUAGE.into();
-    if parser.set_language(&language).is_err() {
-        return vec![];
-    }
-
-    let tree = match parser.parse(source, None) {
-        Some(t) => t,
-        None => return vec![],
-    };
-
-    let query = match Query::new(&language, "(use_declaration) @import_path") {
-        Ok(q) => q,
-        Err(_) => return vec![],
-    };
-
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
-
-    let mut edges = Vec::new();
-    while let Some(m) = matches.next() {
-        if let Some(capture) = m.captures.first() {
-            let start = capture.node.start_byte();
-            let end = capture.node.end_byte();
-            if let Some(path) = source.get(start..end) {
-                let clean_path = path.trim_start_matches("use ").trim_end_matches(';').trim();
-                edges.push((file_path.to_string(), clean_path.to_string()));
-            }
-        }
-    }
-    edges
+    root.root()
+        .dfs()
+        .filter(|node| node.kind() == "use_declaration")
+        .filter_map(|node| {
+            let text = node.text();
+            let clean = text
+                .trim_start_matches("use ")
+                .trim_end_matches(';')
+                .trim()
+                .to_string();
+            (!clean.is_empty()).then(|| (file_path.to_string(), clean))
+        })
+        .collect()
 }
 
-/// Build a skeleton signature by eliding the body block if present.
-fn build_signature(source: &str, node: tree_sitter::Node, _kind: &str) -> String {
-    // Find child named "body" or "block" to elide
-    let body_child = node.children(&mut node.walk()).find(|c| {
+/// Build a body-elided signature for a symbol node.
+fn build_signature<D: Doc>(node: &Node<'_, D>, text: &str) -> String {
+    let body = node.children().find(|child| {
         matches!(
-            c.kind(),
+            child.kind().as_ref(),
             "block" | "declaration_list" | "enum_variant_list" | "field_declaration_list"
         )
     });
 
-    let full_source = source.get(node.start_byte()..node.end_byte()).unwrap_or("");
-
-    if let Some(body) = body_child {
-        let body_rel_start = body.start_byte() - node.start_byte();
-        let body_rel_end = body.end_byte() - node.start_byte();
-        crate::context::skeleton::elide_body(full_source, body_rel_start, body_rel_end)
-    } else {
-        full_source.to_string()
+    match body {
+        Some(body) => {
+            let node_start = node.range().start;
+            let body_start = body.range().start.saturating_sub(node_start);
+            let body_end = body.range().end.saturating_sub(node_start);
+            crate::context::skeleton::elide_body(text, body_start, body_end)
+        }
+        None => text.to_string(),
     }
+}
+
+/// Convert a zero-based syntax-tree row to the one-based line users see.
+fn one_based_line(row: usize) -> u32 {
+    u32::try_from(row).unwrap_or(u32::MAX).saturating_add(1)
 }
 
 /// Compute SHA-256 hex digest of a string.
@@ -660,6 +703,85 @@ pub struct Greeter {
             elapsed.as_secs() < 3,
             "Symbol lookup must complete in <3s, got {:?}",
             elapsed
+        );
+    }
+
+    #[test]
+    fn test_search_content_respects_gitignore() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "ignored.rs\n").unwrap();
+        std::fs::write(dir.path().join("kept.rs"), "fn needle_here() {}\n").unwrap();
+        std::fs::write(dir.path().join("ignored.rs"), "fn needle_here() {}\n").unwrap();
+
+        let conn = Connection::open_in_memory().unwrap();
+        let indexer = Indexer::new(conn, dir.path()).unwrap();
+        let hits = indexer.search_content("needle_here", 10).unwrap();
+
+        assert_eq!(hits.len(), 1, "gitignored files must be skipped");
+        assert!(hits[0].file_path.ends_with("kept.rs"));
+        assert_eq!(hits[0].line, 1);
+        assert!(hits[0].text.contains("needle_here"));
+    }
+
+    #[test]
+    fn test_search_content_honours_result_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let body: String = (0..10)
+            .map(|i| format!("fn repeated_{i}() {{}}\n"))
+            .collect();
+        std::fs::write(dir.path().join("many.rs"), body).unwrap();
+
+        let conn = Connection::open_in_memory().unwrap();
+        let indexer = Indexer::new(conn, dir.path()).unwrap();
+        let hits = indexer.search_content("repeated_", 3).unwrap();
+
+        assert_eq!(hits.len(), 3, "search must stop at max_results");
+    }
+
+    #[test]
+    fn test_parse_rust_file_extracts_impl_and_use_symbols() {
+        let source = r#"
+use std::fmt;
+
+impl Greeter {
+    pub fn greet(&self) -> String {
+        "hi".to_string()
+    }
+}
+"#;
+        let symbols = parse_rust_file(source, "src/nested.rs");
+        assert!(
+            symbols
+                .iter()
+                .any(|s| s.symbol_kind == "impl" && s.symbol_name.starts_with("impl")),
+            "impl blocks must be captured: {symbols:?}"
+        );
+        assert!(
+            symbols
+                .iter()
+                .any(|s| s.symbol_kind == "fn" && s.symbol_name == "greet"),
+            "nested functions inside impl blocks must be captured"
+        );
+        assert!(
+            symbols.iter().any(|s| s.symbol_kind == "use"),
+            "use declarations must be captured"
+        );
+    }
+
+    #[test]
+    fn test_parse_rust_file_elides_bodies_and_sets_lines() {
+        let source = "pub fn alpha() {\n    let x = 1;\n}\n";
+        let symbols = parse_rust_file(source, "src/alpha.rs");
+        let alpha = symbols
+            .iter()
+            .find(|s| s.symbol_name == "alpha")
+            .expect("alpha must be indexed");
+        assert_eq!(alpha.line_start, 1);
+        assert_eq!(alpha.line_end, 3);
+        assert!(
+            !alpha.signature.contains("let x = 1;"),
+            "signature must elide the body: {}",
+            alpha.signature
         );
     }
 
