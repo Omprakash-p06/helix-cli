@@ -1,5 +1,7 @@
 # Project: Helix OS Agent — Autonomous Local Troubleshooting Stack
 
+> **Canonical application plan:** [docs/HELIX_V2_MASTER_PLAN.md](../docs/HELIX_V2_MASTER_PLAN.md) is the final source of truth for v2.0 scope, architecture, and target design. This file tracks GSD milestone context; if the two conflict, flag the conflict and follow the master plan.
+
 ## Vision
 Helix OS Agent is a local-first, autonomous AI system administrator designed to troubleshoot, diagnose, and repair operating system issues entirely on consumer hardware. It is a **multi-model orchestrator** capable of running any local LLM (GGUF) provided in the `models/` folder or downloaded from Hugging Face. Orchestrated by GSD 2.0, it provides a privacy-first, secure, and verifiable alternative to cloud-based system management tools.
 

@@ -12,7 +12,7 @@ These are the canonical repository rules for Codex, Claude Code, Gemini CLI, Ope
 
 ## 1. Establish project and task context
 
-- Before acting, read `.planning/STATE.md` and `HELIX_V2_MASTER_PLAN.md` to confirm the task belongs to the active phase/wave. Read `.planning/PROJECT.md`, `.planning/ROADMAP.md`, `.planning/REQUIREMENTS.md`, and relevant ADRs under `docs/adr/` before implementation.
+- Before acting, read `.planning/STATE.md` and `docs/HELIX_V2_MASTER_PLAN.md` to confirm the task belongs to the active phase/wave. `docs/HELIX_V2_MASTER_PLAN.md` is the **final source of truth** for application scope, architecture, and target design and wins over any conflicting planning doc, ADR, or recalled memory; `.planning/STATE.md` wins only for current execution status. Report any conflict before implementing. Read `.planning/PROJECT.md`, `.planning/ROADMAP.md`, `.planning/REQUIREMENTS.md`, and relevant ADRs under `docs/adr/` before implementation.
 - Treat planned modules (such as `crates/helix-gui` or Phase 2 MCP Git reviewers) as plans, not proof that source code exists. Inspect the actual repository and ask only when a scope or contract is genuinely ambiguous.
 - State a narrow goal and identify affected files, crates, functions, callers/callees, data contracts, configuration, and side effects before changing code.
 
@@ -53,6 +53,7 @@ These are the canonical repository rules for Codex, Claude Code, Gemini CLI, Ope
   - `crates/helix-core`: Core library containing `model_hub/` (hardware profiler, HF `spec_reader`, composite ranker, `redb` catalog), `runtime/` (Magnitude `:10100` daemon + `llama-server` fallback + probe), `security/` (sandbox, policy, capabilities), `context/` (repo indexer, memory, retrieval), `tools/` (`rmcp` bridge, fs, shell), and `agent_core/`. Zero TUI or GUI dependencies.
   - `crates/helix-cli`: Thin CLI/TUI binary (`clap` + `ratatui`). `main.rs` must stay `< 150` lines (init + dispatch only).
   - `crates/helix-gui` (Phase 2+): Standalone desktop GUI (`gpui` + `gpui-kit`). Excluded from `default-members` in root `Cargo.toml` so CLI/core builds never pull in Wayland/X11/Vulkan crates.
+- **GPUI Design-Taste Gate (Mandatory)**: Any agent working inside `crates/helix-gui` MUST read `.agents/skills/gpui-taste/SKILL.md` before writing or modifying UI code, and MUST keep `crates/helix-gui` excluded from `default-members` in the root `Cargo.toml`.
 - **No Legacy Regression**:
   - Do NOT add new code to `scripts/` (Python wrapper layer) or `web-ui/` (deprecated React UI). All new functionality belongs in Rust.
 - **Strict Rust Discipline (`ohmyrust` / Clippy / Deny)**:
@@ -108,7 +109,7 @@ cargo clean
 
 * **Protected Assets**:
 * `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CODEX.md`, `OPENCODE.md`
-* `HELIX_V2_MASTER_PLAN.md`
+* `docs/HELIX_V2_MASTER_PLAN.md`
 * `.planning/` (GSD project roadmap, states, and specifications)
 * `docs/adr/` (Architecture Decision Records)
 

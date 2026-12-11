@@ -1,5 +1,9 @@
 # Helix CLI v2.0 — Master Refactoring & Architecture Plan
 
+> **Canonical source of truth (authoritative).** This document is the final authority for the scope, architecture, engineering constraints, and target design of all upcoming `helix-cli` application work. Any conflicts with `.planning/PROJECT.md`, `.planning/ROADMAP.md`, `.planning/REQUIREMENTS.md`, ADRs, older notes, or agent memory must be resolved in favor of this file, and the conflict must be reported before implementation begins. `.planning/STATE.md` remains authoritative only for current execution status and phase progress. Changes to this plan require an explicit user decision and a conventional commit that updates this file; agents must not silently reinterpret it. Historical command examples (for example, the Phase 0 waves below) describe the intended work and may already be complete — check the repository and `.planning/STATE.md` for current status before executing them.
+
+---
+
 ## 1. Project Name & Purpose
 
 * **Project Name:** `helix-cli` (`v2.0.0`)
@@ -435,3 +439,72 @@ jobs:
 
 * **Primary:** Native single binary distributed via **GitHub Releases**, **Cargo** (`cargo install helix-cli`), and **Homebrew**.
 * **Secondary (Headless/Remote):** Minimal distroless **Docker** image (`ghcr.io/omprakash-p06/helix-cli`) for running `helix` + `magnitude serve` on remote Linux workstations.
+
+---
+
+## 14. Phased Release Plan & Milestones
+
+Delivery is organized as four tagged milestones. A tag is cut only when every exit criterion below is verified and the Section 8 quality gates pass; never tag a branch that has not met them. Record the exact commands and results for each gate.
+
+### 14.1 `v2.0.0-alpha.1` — Slop Purge & Workspace Split
+
+**Exit criteria**
+- Dead files, `web-ui/`, and the duplicate `agent-rs/.planning/` are removed; the root `.planning/` remains canonical.
+- `main.rs` is `< 150` lines, and `tui.rs` and `tools.rs` are split into their module directories.
+- A 3-crate Cargo workspace exists: `crates/helix-core`, `crates/helix-cli`, and a `crates/helix-gui` stub that is excluded from `default-members`.
+- `ohmyrust` lints and `cargo machete` pass with **0 warnings**.
+
+**Git tag:** `v2.0.0-alpha.1`
+
+### 14.2 `v2.0.0` — Hardware-Adaptive Local Runtime
+
+**Exit criteria**
+- `model_hub/` is complete: `profiler.rs`, `spec_reader.rs`, `ranker.rs`, and the `redb` model catalog.
+- `runtime/` is complete: `magnitude.rs` managing `:10100`, `llamacpp.rs` fallback, and `probe.rs` performing a 10-second `tok/s` measurement plus 1-shot tool-call verification.
+- The legacy Python layer is deleted: `scripts/`, `setup.py`, and `start.py`.
+- A single-binary release is produced via `cargo-dist`.
+
+**Git tag:** `v2.0.0`
+
+### 14.3 `v2.1.0` — OS & Git Review Agent
+
+**Exit criteria**
+- `rmcp` client integrated with the official MCP servers `server-filesystem`, `server-git`, and `server-github`.
+- `gix` (gitoxide) diff parser wired into `agent_core/git_reviewer.rs`.
+- Every reviewer action is gated by `security/policy.rs` + `tui/approval.rs` + `agent_core/repair/snapshots.rs`.
+
+**Git tag:** `v2.1.0`
+
+### 14.4 `v2.2.0` — Native GPUI Desktop App
+
+**Exit criteria**
+- `crates/helix-gui` implemented with `gpui-kit` providing a T3 Code-style dockable workspace, streaming chat/tool log, and inline diff viewer.
+- Headless UI interaction tests run in CI without a display server.
+
+**Git tag:** `v2.2.0`
+
+---
+
+## 15. GPUI Desktop Implementation Plan (`crates/helix-gui`)
+
+The desktop UI follows the architecture below. Any agent writing UI code in this crate must also read `.agents/skills/gpui-taste/SKILL.md` before changing views, themes, layouts, or interactions.
+
+### 15.1 Crate Stack
+
+Depend on the umbrella **`gpui-kit`** crate. It pins matching `gpui` snapshots together with `gpui-base`, `gpui-component`, and default icons, so `helix-gui` never drifts onto mismatched GPUI versions. Do not add independent `gpui` or component-crate pins that can diverge from that set. `helix-gui` remains excluded from `default-members` in the root `Cargo.toml`.
+
+### 15.2 Pane Layout (`DockArea` + `TabGroup`)
+
+- **Left sidebar (`ResizableState`):** Use min/preferred/max width constraints — never raw `%` widths. Contains the repo tree (`TreeState`), an active model / VRAM / battery telemetry badge, and the session list.
+- **Center primary pane:** Streaming chat and tool-execution log rendered with `VirtualList` for 120 FPS scrolling. Mutating OS/Git tools surface explicit approval cards before execution.
+- **Right / split inspector pane (`EditorState`):** Rope + Tree-sitter code/diff viewer for reviewing agent edits and Git PR hunks.
+
+### 15.3 State & Render Discipline
+
+- Keep fine-grained GPUI `Entity` boundaries around fast-changing areas — token stream, scroll region, telemetry — so `cx.notify()` repaints only the dirty pane.
+- Connect to `helix-core` through async Tokio channels bridged into GPUI's foreground executor; do not block the UI thread on core work.
+
+### 15.4 Testing
+
+- Write headless interaction tests with `gpui_kit::test` covering keyboard shortcuts, Escape overlay dismissal, and approval button states.
+- These tests must run in CI without a display server.
