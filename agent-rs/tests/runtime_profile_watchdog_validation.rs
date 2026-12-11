@@ -4,8 +4,8 @@ mod runtime_profile;
 mod watchdog;
 
 use runtime_profile::{RuntimeProfile, select_runtime_profile};
-use watchdog::{Watchdog, WatchdogState};
 use std::time::Duration;
+use watchdog::{Watchdog, WatchdogState};
 
 #[test]
 fn runtime_profile_string_ids_are_stable() {

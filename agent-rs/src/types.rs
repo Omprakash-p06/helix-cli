@@ -81,4 +81,3 @@ pub fn provenance_filter(sources: &[ContentSource]) -> Vec<ContentSource> {
         .cloned()
         .collect()
 }
-

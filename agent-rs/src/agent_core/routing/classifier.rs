@@ -1,6 +1,6 @@
-use regex::Regex;
 use crate::agent_core::routing::*;
 use crate::context::ContextBudgetTier;
+use regex::Regex;
 
 pub struct RoutingClassifier {
     git_pattern: Regex,

@@ -78,7 +78,9 @@ impl Guardian {
         for specialist_id in 0..self.specialist_count {
             let action = action.clone();
             let action_id = action_id.clone();
-            join_set.spawn(async move { Self::call_specialist(action_id, specialist_id, action).await });
+            join_set.spawn(
+                async move { Self::call_specialist(action_id, specialist_id, action).await },
+            );
         }
 
         let mut votes = Vec::with_capacity(self.specialist_count);
@@ -91,14 +93,26 @@ impl Guardian {
         votes
     }
 
-    async fn call_specialist(action_id: String, specialist_id: usize, action: GuardianAction) -> GuardianVote {
+    async fn call_specialist(
+        action_id: String,
+        specialist_id: usize,
+        action: GuardianAction,
+    ) -> GuardianVote {
         let verdict = match action.risk_level {
             RiskLevel::Low | RiskLevel::Medium => VoteVerdict::Allow,
             RiskLevel::High => {
-                if specialist_id.is_multiple_of(4) { VoteVerdict::Deny } else { VoteVerdict::Allow }
+                if specialist_id.is_multiple_of(4) {
+                    VoteVerdict::Deny
+                } else {
+                    VoteVerdict::Allow
+                }
             }
             RiskLevel::Critical => {
-                if specialist_id == 0 { VoteVerdict::Allow } else { VoteVerdict::Deny }
+                if specialist_id == 0 {
+                    VoteVerdict::Allow
+                } else {
+                    VoteVerdict::Deny
+                }
             }
         };
 
@@ -125,14 +139,23 @@ impl Guardian {
             RiskLevel::Low => 0.0,
         };
 
-        let allow_count = votes.iter().filter(|vote| vote.verdict == VoteVerdict::Allow).count();
+        let allow_count = votes
+            .iter()
+            .filter(|vote| vote.verdict == VoteVerdict::Allow)
+            .count();
         let total = votes.len().max(1);
         let ratio = allow_count as f32 / total as f32;
 
         if ratio >= threshold {
-            GuardianDecision::Allow { votes: votes.to_vec(), ratio }
+            GuardianDecision::Allow {
+                votes: votes.to_vec(),
+                ratio,
+            }
         } else {
-            GuardianDecision::Deny { votes: votes.to_vec(), ratio }
+            GuardianDecision::Deny {
+                votes: votes.to_vec(),
+                ratio,
+            }
         }
     }
 }
@@ -162,8 +185,14 @@ impl GuardianAction {
 
 #[derive(Debug, Clone)]
 pub enum GuardianDecision {
-    Allow { votes: Vec<GuardianVote>, ratio: f32 },
-    Deny { votes: Vec<GuardianVote>, ratio: f32 },
+    Allow {
+        votes: Vec<GuardianVote>,
+        ratio: f32,
+    },
+    Deny {
+        votes: Vec<GuardianVote>,
+        ratio: f32,
+    },
 }
 
 #[cfg(test)]

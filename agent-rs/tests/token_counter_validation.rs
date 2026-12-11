@@ -6,10 +6,10 @@ async fn test_token_counter_fallback_on_offline_server() {
     // Port 9999 should not have a running llama-server
     let counter = TokenCounter::new("http://127.0.0.1:9999");
     let text = "fn compute_something_useful() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }";
-    
+
     let initial_fallback = counter.fallback_invocations();
     let tokens = counter.count_tokens(text).await;
-    
+
     assert!(tokens > 0, "Token count must be > 0 via fallback");
     assert!(
         counter.fallback_invocations() > initial_fallback,

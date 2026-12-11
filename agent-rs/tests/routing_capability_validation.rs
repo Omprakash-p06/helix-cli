@@ -5,13 +5,22 @@ use agent_rs::context::ContextBudgetTier;
 #[test]
 fn test_capabilities_recommended_tier_lite_for_low_vram() {
     let low_vram_hw = HardwareCapabilities::from_environment(4.0, false, 8);
-    assert_eq!(low_vram_hw.recommended_context_tier(), ContextBudgetTier::LocalLite);
+    assert_eq!(
+        low_vram_hw.recommended_context_tier(),
+        ContextBudgetTier::LocalLite
+    );
 
     let cpu_only_hw = HardwareCapabilities::from_environment(0.0, true, 4);
-    assert_eq!(cpu_only_hw.recommended_context_tier(), ContextBudgetTier::LocalLite);
+    assert_eq!(
+        cpu_only_hw.recommended_context_tier(),
+        ContextBudgetTier::LocalLite
+    );
 
     let high_vram_hw = HardwareCapabilities::from_environment(16.0, false, 16);
-    assert_eq!(high_vram_hw.recommended_context_tier(), ContextBudgetTier::LocalStandard);
+    assert_eq!(
+        high_vram_hw.recommended_context_tier(),
+        ContextBudgetTier::LocalStandard
+    );
 }
 
 #[test]
@@ -65,7 +74,13 @@ fn test_classifier_routes_coding_request_to_llm() {
 
     let decision = classifier.classify("Refactor the parser function to use nom", &hw, &model);
     assert!(
-        matches!(decision, RoutingDecision::LocalStandard { context_budget: 32000, .. }),
+        matches!(
+            decision,
+            RoutingDecision::LocalStandard {
+                context_budget: 32000,
+                ..
+            }
+        ),
         "Expected LocalStandard LLM routing for coding request, got {:?}",
         decision
     );

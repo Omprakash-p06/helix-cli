@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub struct ProcessOwnership {
     pub pid: u32,
     pub port: u16,
-    pub started_by: String,  // e.g., "helix-agent"
+    pub started_by: String, // e.g., "helix-agent"
     pub start_time_unix: u64,
 }
 
@@ -57,17 +57,32 @@ impl Watchdog {
         match self.state {
             WatchdogState::Healthy => {
                 self.state = WatchdogState::Degraded;
-                (self.state, "Health probe failed. Entering Degraded state.".to_string())
+                (
+                    self.state,
+                    "Health probe failed. Entering Degraded state.".to_string(),
+                )
             }
             WatchdogState::Degraded | WatchdogState::Recovering => {
                 if self.restart_count >= self.max_restarts {
                     self.state = WatchdogState::Cooldown;
-                    (self.state, format!("Restart budget (max: {}) exceeded. Entering Cooldown.", self.max_restarts))
+                    (
+                        self.state,
+                        format!(
+                            "Restart budget (max: {}) exceeded. Entering Cooldown.",
+                            self.max_restarts
+                        ),
+                    )
                 } else {
                     self.state = WatchdogState::Recovering;
                     self.restart_count += 1;
                     self.last_restart = Some(now);
-                    (self.state, format!("Initiating recovery attempt {}/{}", self.restart_count, self.max_restarts))
+                    (
+                        self.state,
+                        format!(
+                            "Initiating recovery attempt {}/{}",
+                            self.restart_count, self.max_restarts
+                        ),
+                    )
                 }
             }
             WatchdogState::Cooldown => {
@@ -75,19 +90,33 @@ impl Watchdog {
                     if now.duration_since(last_fail) >= self.cooldown_duration {
                         self.state = WatchdogState::Healthy;
                         self.restart_count = 0;
-                        (self.state, "Cooldown period ended. Resetting to Healthy for retry.".to_string())
+                        (
+                            self.state,
+                            "Cooldown period ended. Resetting to Healthy for retry.".to_string(),
+                        )
                     } else {
-                        (self.state, format!("Still in Cooldown. {}s remaining.", 
-                            self.cooldown_duration.as_secs().saturating_sub(now.duration_since(last_fail).as_secs())))
+                        (
+                            self.state,
+                            format!(
+                                "Still in Cooldown. {}s remaining.",
+                                self.cooldown_duration
+                                    .as_secs()
+                                    .saturating_sub(now.duration_since(last_fail).as_secs())
+                            ),
+                        )
                     }
                 } else {
                     self.state = WatchdogState::Healthy;
-                    (self.state, "Recovered from unknown cooldown state.".to_string())
+                    (
+                        self.state,
+                        "Recovered from unknown cooldown state.".to_string(),
+                    )
                 }
             }
-            WatchdogState::Unhealthy => {
-                (self.state, "System marked as Unhealthy. Manual intervention may be required.".to_string())
-            }
+            WatchdogState::Unhealthy => (
+                self.state,
+                "System marked as Unhealthy. Manual intervention may be required.".to_string(),
+            ),
         }
     }
 

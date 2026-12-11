@@ -1,8 +1,8 @@
-use serde::{Deserialize, Serialize};
-use crate::audit::{AuditStore, hash_payload};
-use crate::agent_core::diagnostics::logs::{get_system_logs};
-use crate::agent_core::diagnostics::system::{SystemProvider};
+use crate::agent_core::diagnostics::logs::get_system_logs;
+use crate::agent_core::diagnostics::system::SystemProvider;
 use crate::agent_core::repair::scoring::calculate_confidence;
+use crate::audit::{AuditStore, hash_payload};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum DiagnosticState {
@@ -48,7 +48,7 @@ impl DiagnosticEngine {
     pub fn transition(&mut self, next_state: DiagnosticState) {
         let old_state = format!("{:?}", self.state);
         let new_state = format!("{:?}", next_state);
-        
+
         self.state = next_state;
 
         if let Some(ref audit) = self.audit_store {
@@ -95,7 +95,10 @@ impl DiagnosticEngine {
     pub fn collect_log_evidence(&mut self, limit: usize) -> Result<(), String> {
         let logs = get_system_logs(limit)?;
         for entry in logs {
-            self.add_evidence(format!("[{}] {} {}: {}", entry.timestamp, entry.level, entry.source, entry.message));
+            self.add_evidence(format!(
+                "[{}] {} {}: {}",
+                entry.timestamp, entry.level, entry.source, entry.message
+            ));
         }
         Ok(())
     }
@@ -103,16 +106,24 @@ impl DiagnosticEngine {
     pub fn collect_system_evidence(&mut self) {
         let mut provider = SystemProvider::new();
         let stats = provider.get_system_stats();
-        self.add_evidence(format!("System Stats: CPU Usage: {:.2}%, Mem: {}/{} bytes", 
-            stats.global_cpu_usage, stats.used_memory, stats.total_memory));
-        
+        self.add_evidence(format!(
+            "System Stats: CPU Usage: {:.2}%, Mem: {}/{} bytes",
+            stats.global_cpu_usage, stats.used_memory, stats.total_memory
+        ));
+
         let procs = provider.list_processes();
         // Just add top 5 processes by CPU as evidence
         let mut procs = procs;
-        procs.sort_by(|a, b| b.cpu_usage.partial_cmp(&a.cpu_usage).unwrap_or(std::cmp::Ordering::Equal));
+        procs.sort_by(|a, b| {
+            b.cpu_usage
+                .partial_cmp(&a.cpu_usage)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         for proc in procs.iter().take(5) {
-            self.add_evidence(format!("Process: {} (PID: {}), CPU: {:.2}%, Status: {}", 
-                proc.name, proc.pid, proc.cpu_usage, proc.status));
+            self.add_evidence(format!(
+                "Process: {} (PID: {}), CPU: {:.2}%, Status: {}",
+                proc.name, proc.pid, proc.cpu_usage, proc.status
+            ));
         }
     }
 
@@ -154,7 +165,10 @@ impl DiagnosticEngine {
                     "DiagnosticEngine",
                     Some("allow"),
                     Some("success"),
-                    Some(&format!("Hypothesis {} updated to {:?}: {}", h.description, status, evidence)),
+                    Some(&format!(
+                        "Hypothesis {} updated to {:?}: {}",
+                        h.description, status, evidence
+                    )),
                     None,
                     &hash_payload(&format!("{:?}:{}", status, evidence)),
                     None,
@@ -164,7 +178,12 @@ impl DiagnosticEngine {
         }
     }
 
-    pub fn update_hypothesis_confidence(&mut self, index: usize, token_probs: f64, reliability: f64) {
+    pub fn update_hypothesis_confidence(
+        &mut self,
+        index: usize,
+        token_probs: f64,
+        reliability: f64,
+    ) {
         if let Some(h) = self.hypotheses.get_mut(index) {
             let coverage = if self.evidence_collected.is_empty() {
                 0.0
@@ -173,7 +192,7 @@ impl DiagnosticEngine {
                 // Clamped to 1.0 just in case
                 (h.evidence.len() as f64 / 3.0).min(1.0) // Heuristic: 3 pieces of evidence is "full" coverage for a single hypothesis
             };
-            
+
             h.confidence = calculate_confidence(token_probs, reliability, coverage);
         }
     }
@@ -183,10 +202,12 @@ impl DiagnosticEngine {
     }
 
     pub fn synthesize_diagnosis(&self) -> String {
-        let proven: Vec<_> = self.hypotheses.iter()
+        let proven: Vec<_> = self
+            .hypotheses
+            .iter()
             .filter(|h| h.status == HypothesisStatus::Proven)
             .collect();
-        
+
         let final_diagnosis = if proven.is_empty() {
             "No conclusive diagnosis reached.".to_string()
         } else {
@@ -237,9 +258,13 @@ mod tests {
         engine.transition(DiagnosticState::Test);
         assert_eq!(engine.get_state(), DiagnosticState::Test);
 
-        engine.update_hypothesis(0, HypothesisStatus::Proven, "Checked /var/www/static and it is empty".to_string());
+        engine.update_hypothesis(
+            0,
+            HypothesisStatus::Proven,
+            "Checked /var/www/static and it is empty".to_string(),
+        );
         engine.transition(DiagnosticState::Synthesize);
-        
+
         let diagnosis = engine.synthesize_diagnosis();
         assert!(diagnosis.contains("Missing static files"));
         assert!(diagnosis.contains("Checked /var/www/static and it is empty"));

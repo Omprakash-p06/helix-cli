@@ -1,8 +1,8 @@
+use agent_rs::ChatMessage;
 use agent_rs::audit::AuditStore;
-use agent_rs::config::{probe_backend_capabilities, AppConfig};
+use agent_rs::config::{AppConfig, probe_backend_capabilities};
 use agent_rs::context::compaction::compact_conversation_if_needed;
 use agent_rs::context::memory::MemoryEngine;
-use agent_rs::ChatMessage;
 use rusqlite::Connection;
 use std::sync::Arc;
 use std::thread;
@@ -71,15 +71,8 @@ async fn test_compaction_empty_choices_handled_gracefully() {
     ];
 
     // Current tokens (1000) exceeds threshold (700) and messages.len() = 6 > 5
-    let result = compact_conversation_if_needed(
-        &messages,
-        &client,
-        &url,
-        "test-model",
-        1000,
-        900,
-    )
-    .await;
+    let result =
+        compact_conversation_if_needed(&messages, &client, &url, "test-model", 1000, 900).await;
 
     // Should return None without panicking on empty choices
     assert!(result.is_none());
@@ -93,15 +86,15 @@ async fn test_probe_backend_url_resolution() {
     let mut config_with_v1 = AppConfig::default();
     config_with_v1.base_url = "http://127.0.0.1:9999/v1".to_string();
     let caps1 = probe_backend_capabilities(&config_with_v1, &client).await;
-    assert_eq!(caps1.streaming, true);
-    assert_eq!(caps1.grammar_sampling, true);
+    assert!(caps1.streaming);
+    assert!(caps1.grammar_sampling);
 
     // 2. Without /v1 suffix
     let mut config_without_v1 = AppConfig::default();
     config_without_v1.base_url = "http://127.0.0.1:9999".to_string();
     let caps2 = probe_backend_capabilities(&config_without_v1, &client).await;
-    assert_eq!(caps2.streaming, true);
-    assert_eq!(caps2.grammar_sampling, true);
+    assert!(caps2.streaming);
+    assert!(caps2.grammar_sampling);
 }
 
 #[test]
@@ -142,7 +135,9 @@ fn test_audit_concurrent_appends_preserve_chain() {
     }
 
     // Verify all 100 events were appended with valid hash chain
-    let events = store.query_events(None, None, None, None, None, None).unwrap();
+    let events = store
+        .query_events(None, None, None, None, None, None)
+        .unwrap();
     assert_eq!(events.len(), 100);
 
     // Validate the hash chain has zero forks or invalid hashes

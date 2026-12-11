@@ -177,7 +177,7 @@ impl MemoryEngine {
     pub fn load_session(&self, session_id: &str) -> Vec<MemoryEntry> {
         let mut stmt = match self.conn.prepare(
             "SELECT id, session_id, kind, content, created_at, importance FROM memory
-             WHERE session_id = ?1 ORDER BY importance DESC, created_at DESC"
+             WHERE session_id = ?1 ORDER BY importance DESC, created_at DESC",
         ) {
             Ok(s) => s,
             Err(_) => return vec![],
@@ -199,7 +199,7 @@ impl MemoryEngine {
     /// List all active sessions.
     pub fn list_active_sessions(&self) -> Vec<Session> {
         let mut stmt = match self.conn.prepare(
-            "SELECT id, goal, status, created_at, updated_at FROM sessions WHERE status = 'active'"
+            "SELECT id, goal, status, created_at, updated_at FROM sessions WHERE status = 'active'",
         ) {
             Ok(s) => s,
             Err(_) => return vec![],
@@ -224,7 +224,7 @@ impl MemoryEngine {
              FROM memory m
              JOIN memory_fts ON m.id = memory_fts.rowid
              WHERE memory_fts MATCH ?1
-             ORDER BY rank LIMIT 20"
+             ORDER BY rank LIMIT 20",
         ) {
             Ok(s) => s,
             Err(_) => return vec![],
@@ -246,36 +246,45 @@ impl MemoryEngine {
     /// Resume a session after compaction — returns a formatted context block
     /// for LLM re-injection at the top of a fresh context window.
     pub fn resume_session(&self, session_id: &str) -> String {
-        let session = self.conn.query_row(
-            "SELECT id, goal, status, created_at, updated_at FROM sessions WHERE id = ?1",
-            params![session_id],
-            |row| Ok(Session {
-                id: row.get(0)?,
-                goal: row.get(1)?,
-                status: row.get(2)?,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
-            }),
-        ).ok();
+        let session = self
+            .conn
+            .query_row(
+                "SELECT id, goal, status, created_at, updated_at FROM sessions WHERE id = ?1",
+                params![session_id],
+                |row| {
+                    Ok(Session {
+                        id: row.get(0)?,
+                        goal: row.get(1)?,
+                        status: row.get(2)?,
+                        created_at: row.get(3)?,
+                        updated_at: row.get(4)?,
+                    })
+                },
+            )
+            .ok();
 
         let memories = self.load_session(session_id);
         let edits: Vec<(String, String)> = {
             match self.conn.prepare(
                 "SELECT file_path, edit_kind FROM edit_ledger WHERE session_id = ?1
-                 AND reverted = 0 ORDER BY applied_at DESC LIMIT 10"
+                 AND reverted = 0 ORDER BY applied_at DESC LIMIT 10",
             ) {
-                Ok(mut stmt) => {
-                    stmt.query_map(params![session_id], |row| {
+                Ok(mut stmt) => stmt
+                    .query_map(params![session_id], |row| {
                         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    }).map(|r| r.flatten().collect()).unwrap_or_default()
-                }
+                    })
+                    .map(|r| r.flatten().collect())
+                    .unwrap_or_default(),
                 Err(_) => Vec::new(),
             }
         };
 
         let mut out = String::from("=== SESSION CONTEXT (RESUMED AFTER COMPACTION) ===\n");
         if let Some(s) = &session {
-            out.push_str(&format!("Goal: {}\n", s.goal.as_deref().unwrap_or("(none)")));
+            out.push_str(&format!(
+                "Goal: {}\n",
+                s.goal.as_deref().unwrap_or("(none)")
+            ));
             out.push_str(&format!("Status: {}\n", s.status));
         }
         if !memories.is_empty() {
@@ -305,7 +314,9 @@ fn unix_now() -> i64 {
 fn generate_uuid() -> String {
     // Deterministic enough for local use without uuid crate dependency
     use std::time::{SystemTime, UNIX_EPOCH};
-    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let t = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     format!("{:x}-{:x}", t.as_secs(), t.subsec_nanos())
 }
 
@@ -322,8 +333,16 @@ mod tests {
     fn test_new_session_and_load() {
         let engine = in_memory_engine();
         let sid = engine.new_session("Fix memory leak in session.rs").unwrap();
-        engine.record(&sid, MemoryKind::Constraint, "Never modify audit schema").unwrap();
-        engine.record(&sid, MemoryKind::Failure, "Attempt 1: Arc<Mutex<>> race condition").unwrap();
+        engine
+            .record(&sid, MemoryKind::Constraint, "Never modify audit schema")
+            .unwrap();
+        engine
+            .record(
+                &sid,
+                MemoryKind::Failure,
+                "Attempt 1: Arc<Mutex<>> race condition",
+            )
+            .unwrap();
 
         let memories = engine.load_session(&sid);
         assert_eq!(memories.len(), 2, "Must have 2 memory entries");
@@ -352,8 +371,20 @@ mod tests {
             let conn = Connection::open(&db_file).unwrap();
             let engine = MemoryEngine::new(conn).unwrap();
             session_id = engine.new_session("Fix memory leak in session.rs").unwrap();
-            engine.record(&session_id, MemoryKind::Constraint, "Never modify audit schema").unwrap();
-            engine.record(&session_id, MemoryKind::Failure, "Attempt 1: Arc<Mutex<>> race condition").unwrap();
+            engine
+                .record(
+                    &session_id,
+                    MemoryKind::Constraint,
+                    "Never modify audit schema",
+                )
+                .unwrap();
+            engine
+                .record(
+                    &session_id,
+                    MemoryKind::Failure,
+                    "Attempt 1: Arc<Mutex<>> race condition",
+                )
+                .unwrap();
         } // Drop = simulated context reset / compaction
 
         // Phase 2: resume in fresh engine instance
@@ -365,10 +396,14 @@ mod tests {
             assert_eq!(sessions[0].id, session_id);
 
             let memories = engine.load_session(&session_id);
-            assert!(memories.iter().any(|m| m.kind == MemoryKind::Constraint),
-                "Constraint must survive compaction");
-            assert!(memories.iter().any(|m| m.kind == MemoryKind::Failure),
-                "Failure record must survive compaction");
+            assert!(
+                memories.iter().any(|m| m.kind == MemoryKind::Constraint),
+                "Constraint must survive compaction"
+            );
+            assert!(
+                memories.iter().any(|m| m.kind == MemoryKind::Failure),
+                "Failure record must survive compaction"
+            );
         }
 
         let _ = std::fs::remove_file(&db_file); // cleanup
@@ -378,12 +413,26 @@ mod tests {
     fn test_resume_session_format() {
         let engine = in_memory_engine();
         let sid = engine.new_session("Diagnose high CPU usage").unwrap();
-        engine.record(&sid, MemoryKind::Observation, "CPU at 95% on process helix-agent").unwrap();
-        engine.record_edit(&sid, "src/main.rs", "replace", Some("- old\n+ new")).unwrap();
+        engine
+            .record(
+                &sid,
+                MemoryKind::Observation,
+                "CPU at 95% on process helix-agent",
+            )
+            .unwrap();
+        engine
+            .record_edit(&sid, "src/main.rs", "replace", Some("- old\n+ new"))
+            .unwrap();
 
         let resume = engine.resume_session(&sid);
-        assert!(resume.contains("SESSION CONTEXT"), "Must contain session context header");
-        assert!(resume.contains("Diagnose high CPU usage"), "Must contain session goal");
+        assert!(
+            resume.contains("SESSION CONTEXT"),
+            "Must contain session context header"
+        );
+        assert!(
+            resume.contains("Diagnose high CPU usage"),
+            "Must contain session goal"
+        );
         assert!(resume.contains("observation"), "Must contain memory kind");
     }
 
@@ -391,22 +440,49 @@ mod tests {
     fn test_fts5_search() {
         let engine = in_memory_engine();
         let sid = engine.new_session("Debug auth issue").unwrap();
-        engine.record(&sid, MemoryKind::Observation, "JWT token validation fails on expired tokens").unwrap();
-        engine.record(&sid, MemoryKind::Decision, "Use RS256 algorithm for token signing").unwrap();
+        engine
+            .record(
+                &sid,
+                MemoryKind::Observation,
+                "JWT token validation fails on expired tokens",
+            )
+            .unwrap();
+        engine
+            .record(
+                &sid,
+                MemoryKind::Decision,
+                "Use RS256 algorithm for token signing",
+            )
+            .unwrap();
 
         let results = engine.search_memory("token");
         // FTS5 should find both entries containing "token"
-        assert!(!results.is_empty(), "FTS5 search for 'token' must return results");
+        assert!(
+            !results.is_empty(),
+            "FTS5 search for 'token' must return results"
+        );
     }
 
     #[test]
     fn test_edit_ledger() {
         let engine = in_memory_engine();
         let sid = engine.new_session("Apply security patch").unwrap();
-        engine.record_edit(&sid, "src/security/policy.rs", "replace", Some("diff content")).unwrap();
-        engine.record_edit(&sid, "src/tools.rs", "insert", None).unwrap();
+        engine
+            .record_edit(
+                &sid,
+                "src/security/policy.rs",
+                "replace",
+                Some("diff content"),
+            )
+            .unwrap();
+        engine
+            .record_edit(&sid, "src/tools.rs", "insert", None)
+            .unwrap();
 
         let resume = engine.resume_session(&sid);
-        assert!(resume.contains("src/security/policy.rs"), "Edit ledger must appear in resume");
+        assert!(
+            resume.contains("src/security/policy.rs"),
+            "Edit ledger must appear in resume"
+        );
     }
 }

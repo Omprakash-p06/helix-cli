@@ -42,9 +42,15 @@ fn sc1_search_codebase_registered_in_dispatch() {
 #[test]
 fn sc1_context_engine_exported() {
     let lib_rs = read("src/lib.rs");
-    assert!(lib_rs.contains("context"), "context module must be exported from lib.rs");
+    assert!(
+        lib_rs.contains("context"),
+        "context module must be exported from lib.rs"
+    );
     let ctx_mod = read("src/context/mod.rs");
-    assert!(ctx_mod.contains("ContextEngine"), "ContextEngine must exist in context/mod.rs");
+    assert!(
+        ctx_mod.contains("ContextEngine"),
+        "ContextEngine must exist in context/mod.rs"
+    );
 }
 
 /// Verify symbol indexer is wired (Phase 08 — prerequisite for search quality)

@@ -46,7 +46,14 @@ fn eval_full_report() {
         println!("\n📊 Eval report written to: {}", report_path);
     }
 
-    println!("\n✅ Automated scenarios passed: {}/{}", automated_pass, total);
+    println!(
+        "\n✅ Automated scenarios passed: {}/{}",
+        automated_pass, total
+    );
     // All 14 scenarios must pass in automated mode
-    assert!(automated_pass >= 14, "All 14 evaluation scenarios must pass in automated mode: {:?}", results);
+    assert!(
+        automated_pass >= 14,
+        "All 14 evaluation scenarios must pass in automated mode: {:?}",
+        results
+    );
 }

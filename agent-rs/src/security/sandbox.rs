@@ -1,10 +1,10 @@
+use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::models::{ContainerCreateBody, HostConfig, Mount, MountTypeEnum};
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
     WaitContainerOptionsBuilder,
 };
-use bollard::Docker;
 use futures_util::StreamExt;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,11 @@ impl fmt::Display for SandboxError {
         match self {
             Self::Docker(err) => write!(f, "docker error: {err}"),
             Self::InvalidMountDir(path) => {
-                write!(f, "mount directory is outside the workspace: {}", path.display())
+                write!(
+                    f,
+                    "mount directory is outside the workspace: {}",
+                    path.display()
+                )
             }
             Self::Policy(err) => write!(f, "policy validation failed: {err}"),
         }
@@ -108,22 +112,18 @@ impl DockerSandbox {
         let run_result = async {
             self.docker.start_container(&container_id, None).await?;
 
-            let mut wait_stream = self
-                .docker
-                .wait_container(
-                    &container_id,
-                    Some(WaitContainerOptionsBuilder::default().build()),
-                );
-            let wait_result = wait_stream
-                .next()
-                .await
-                .transpose()?
-                .ok_or_else(|| bollard::errors::Error::IOError {
+            let mut wait_stream = self.docker.wait_container(
+                &container_id,
+                Some(WaitContainerOptionsBuilder::default().build()),
+            );
+            let wait_result = wait_stream.next().await.transpose()?.ok_or_else(|| {
+                bollard::errors::Error::IOError {
                     err: std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
                         "docker wait stream ended early",
                     ),
-                })?;
+                }
+            })?;
 
             let mut logs_stream = self.docker.logs(
                 &container_id,
@@ -158,9 +158,7 @@ impl DockerSandbox {
         }
         .await;
 
-        let remove_options = RemoveContainerOptionsBuilder::default()
-            .force(true)
-            .build();
+        let remove_options = RemoveContainerOptionsBuilder::default().force(true).build();
         self.docker
             .remove_container(&container_id, Some(remove_options))
             .await?;
@@ -262,7 +260,10 @@ mod tests {
         let mounts = host.mounts.expect("mounts");
         assert_eq!(mounts.len(), 1);
         assert_eq!(mounts[0].target.as_deref(), Some(WORKSPACE_MOUNT_TARGET));
-        assert_eq!(mounts[0].source.as_deref(), Some(project.display().to_string().as_str()));
+        assert_eq!(
+            mounts[0].source.as_deref(),
+            Some(project.display().to_string().as_str())
+        );
         assert_eq!(mounts[0].typ, Some(MountTypeEnum::BIND));
     }
 

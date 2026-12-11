@@ -48,14 +48,26 @@ pub fn has_latest() -> bool {
     latest_path().exists()
 }
 
-pub fn save_latest(model_name: &str, exec_mode: &str, ui_mode: &str, messages: &[ChatMessage]) -> Result<PathBuf, String> {
+pub fn save_latest(
+    model_name: &str,
+    exec_mode: &str,
+    ui_mode: &str,
+    messages: &[ChatMessage],
+) -> Result<PathBuf, String> {
     let path = latest_path();
     save_to_path(&path, model_name, exec_mode, ui_mode, messages)?;
     Ok(path)
 }
 
-pub fn save_named(name: &str, model_name: &str, exec_mode: &str, ui_mode: &str, messages: &[ChatMessage]) -> Result<PathBuf, String> {
-    let path = named_path(name).ok_or_else(|| "Invalid session name. Use letters, numbers, '-', '_' only.".to_string())?;
+pub fn save_named(
+    name: &str,
+    model_name: &str,
+    exec_mode: &str,
+    ui_mode: &str,
+    messages: &[ChatMessage],
+) -> Result<PathBuf, String> {
+    let path = named_path(name)
+        .ok_or_else(|| "Invalid session name. Use letters, numbers, '-', '_' only.".to_string())?;
     save_to_path(&path, model_name, exec_mode, ui_mode, messages)?;
     Ok(path)
 }
@@ -65,13 +77,21 @@ pub fn load_latest() -> Result<SessionEnvelope, String> {
 }
 
 pub fn load_named(name: &str) -> Result<SessionEnvelope, String> {
-    let path = named_path(name).ok_or_else(|| "Invalid session name. Use letters, numbers, '-', '_' only.".to_string())?;
+    let path = named_path(name)
+        .ok_or_else(|| "Invalid session name. Use letters, numbers, '-', '_' only.".to_string())?;
     load_from_path(&path)
 }
 
-fn save_to_path(path: &Path, model_name: &str, exec_mode: &str, ui_mode: &str, messages: &[ChatMessage]) -> Result<(), String> {
+fn save_to_path(
+    path: &Path,
+    model_name: &str,
+    exec_mode: &str,
+    ui_mode: &str,
+    messages: &[ChatMessage],
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create session directory: {}", e))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create session directory: {}", e))?;
     }
 
     let mut envelope = SessionEnvelope::new(model_name, exec_mode, ui_mode, messages);
@@ -101,8 +121,8 @@ fn load_from_path(path: &Path) -> Result<SessionEnvelope, String> {
     let raw = fs::read_to_string(path)
         .map_err(|e| format!("Failed to read session file {}: {}", path.display(), e))?;
 
-    let envelope: SessionEnvelope = serde_json::from_str(&raw)
-        .map_err(|e| format!("Session file is malformed: {}", e))?;
+    let envelope: SessionEnvelope =
+        serde_json::from_str(&raw).map_err(|e| format!("Session file is malformed: {}", e))?;
 
     if envelope.version != SESSION_SCHEMA_VERSION {
         return Err(format!(

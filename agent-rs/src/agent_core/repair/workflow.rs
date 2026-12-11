@@ -1,5 +1,5 @@
-use crate::agent_core::repair::snapshots::{SnapshotManager};
-use crate::agent_core::tool_runtime::{ToolResult};
+use crate::agent_core::repair::snapshots::SnapshotManager;
+use crate::agent_core::tool_runtime::ToolResult;
 use std::sync::Arc;
 
 pub struct SafetyLoop {
@@ -22,7 +22,9 @@ impl SafetyLoop {
         V: FnOnce(&ToolResult) -> bool,
     {
         // 1. Snapshot
-        let snapshot_id = self.snapshot_manager.create_snapshot()
+        let snapshot_id = self
+            .snapshot_manager
+            .create_snapshot()
             .map_err(|e| format!("Failed to create pre-repair snapshot: {:?}", e))?;
 
         // 2. Execution
@@ -34,8 +36,14 @@ impl SafetyLoop {
         } else {
             // 4. Rollback
             match self.snapshot_manager.restore_snapshot(&snapshot_id) {
-                Ok(_) => Err(format!("Repair failed validation, system rolled back. Output: {}", result.output)),
-                Err(e) => Err(format!("Repair failed AND rollback failed: {:?}. Output: {}", e, result.output)),
+                Ok(_) => Err(format!(
+                    "Repair failed validation, system rolled back. Output: {}",
+                    result.output
+                )),
+                Err(e) => Err(format!(
+                    "Repair failed AND rollback failed: {:?}. Output: {}",
+                    e, result.output
+                )),
             }
         }
     }
@@ -45,15 +53,15 @@ impl SafetyLoop {
 mod tests {
     use super::*;
     use crate::agent_core::repair::snapshots::SnapshotManager;
-    use tempfile::tempdir;
     use std::sync::Arc;
+    use tempfile::tempdir;
 
     #[test]
     #[cfg(target_os = "linux")] // tar snapshot/rollback path is Linux-only (Windows VSS restore is not implemented)
     fn test_safety_loop_rollback_on_failure() {
         let backup_dir = tempdir().unwrap();
         let source_dir = tempdir().unwrap();
-        
+
         // Create a dummy file to backup
         let file_path = source_dir.path().join("test.txt");
         {
@@ -64,7 +72,7 @@ mod tests {
 
         let manager = Arc::new(SnapshotManager::with_sources(
             backup_dir.path().to_path_buf(),
-            vec![source_dir.path().to_path_buf()]
+            vec![source_dir.path().to_path_buf()],
         ));
         let safety_loop = SafetyLoop::new(manager);
 
@@ -81,7 +89,7 @@ mod tests {
         let validation = |_res: &ToolResult| false;
 
         let result = safety_loop.execute_transactional(execution, validation);
-        
+
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("system rolled back"));
 
@@ -96,11 +104,14 @@ mod tests {
         // as per Task 2 requirements.
         let confidence = 0.7;
         let mut reason = "Fixing service".to_string();
-        
+
         if confidence < 0.8 {
-            reason = format!("LOW CONFIDENCE WARNING: confidence is {:.2}\n{}", confidence, reason);
+            reason = format!(
+                "LOW CONFIDENCE WARNING: confidence is {:.2}\n{}",
+                confidence, reason
+            );
         }
-        
+
         assert!(reason.contains("LOW CONFIDENCE WARNING"));
     }
 }

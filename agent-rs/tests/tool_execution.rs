@@ -1,7 +1,6 @@
 // Nyquist validation tests for Phase 17: Non-Blocking Tool Execution
 // Covers: TOOL-01, TOOL-02, TOOL-03, TOOL-04, TOOL-05
 
-
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // TOOL-01: Async tool execution via spawn_blocking
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -126,7 +125,7 @@ mod tui_event_construction {
     #[test]
     fn tool_start_before_tool_result_ordering() {
         // Simulate the event sequence that should occur
-        let events = vec!["ToolStart", "ToolResult"];
+        let events = ["ToolStart", "ToolResult"];
         let start_idx = events.iter().position(|e| *e == "ToolStart").unwrap();
         let result_idx = events.iter().position(|e| *e == "ToolResult").unwrap();
         assert!(start_idx < result_idx, "ToolStart must precede ToolResult");
@@ -149,8 +148,8 @@ mod chat_message_construction {
         let role = "tool";
         let content = Some(output);
         let tool_calls: Option<String> = None;
-        let tool_call_id = Some(id.clone());
-        let name = Some(func_name.clone());
+        let tool_call_id = Some(id);
+        let name = Some(func_name);
 
         assert_eq!(role, "tool");
         assert_eq!(content, Some("tool output".to_string()));
@@ -179,7 +178,7 @@ mod chat_message_construction {
     /// TOOL-03: Multiple tool results maintain distinct tool_call_ids
     #[test]
     fn multiple_tool_messages_have_unique_ids() {
-        let results = vec![
+        let results = [
             ("call_1", "result_a", "read_file"),
             ("call_2", "result_b", "list_directory"),
             ("call_3", "result_c", "get_system_stats"),
@@ -309,7 +308,7 @@ mod timeout_handling {
     /// TOOL-05: Different tool names produce distinct timeout messages
     #[test]
     fn distinct_timeout_messages_per_tool() {
-        let tools = vec!["read_file", "write_file", "run_terminal_command"];
+        let tools = ["read_file", "write_file", "run_terminal_command"];
         let messages: Vec<String> = tools
             .iter()
             .map(|name| format!("Tool '{}' timed out after 30 seconds", name))
@@ -329,7 +328,7 @@ mod parallel_failure_strategy {
     /// D-03: Mixed success/failure results all get reported
     #[test]
     fn all_results_reported_including_failures() {
-        let results = vec![
+        let results = [
             ("call_1", true, "success output"),
             ("call_2", false, "timeout error"),
             ("call_3", true, "another success"),

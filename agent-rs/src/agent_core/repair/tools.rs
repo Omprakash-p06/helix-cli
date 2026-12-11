@@ -1,9 +1,9 @@
+use crate::security::policy::PolicyContext;
+use crate::tools::{Tool, ToolResult};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use service_manager::*;
-use crate::tools::{Tool, ToolResult};
-use crate::security::policy::PolicyContext;
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -23,12 +23,18 @@ pub enum ServiceAction {
 pub struct ServiceRepairTool;
 
 impl Tool for ServiceRepairTool {
-    fn name(&self) -> String { "service_repair".into() }
-    fn description(&self) -> String { 
-        "Manages system services (start, stop, restart). Requires human approval.".into() 
+    fn name(&self) -> String {
+        "service_repair".into()
     }
-    fn schema(&self) -> Value { schemars::schema_for!(ServiceRepairInput).into() }
-    fn is_transactional(&self) -> bool { true }
+    fn description(&self) -> String {
+        "Manages system services (start, stop, restart). Requires human approval.".into()
+    }
+    fn schema(&self) -> Value {
+        schemars::schema_for!(ServiceRepairInput).into()
+    }
+    fn is_transactional(&self) -> bool {
+        true
+    }
     fn execute(
         &self,
         args: Value,
@@ -40,29 +46,36 @@ impl Tool for ServiceRepairTool {
             Ok(input) => {
                 let manager = match <dyn ServiceManager>::native() {
                     Ok(m) => m,
-                    Err(e) => return ToolResult {
-                        success: false,
-                        output: format!("Failed to get native service manager: {}", e),
-                    },
+                    Err(e) => {
+                        return ToolResult {
+                            success: false,
+                            output: format!("Failed to get native service manager: {}", e),
+                        };
+                    }
                 };
 
                 let label: ServiceLabel = match input.service_name.parse() {
                     Ok(l) => l,
-                    Err(e) => return ToolResult {
-                        success: false,
-                        output: format!("Invalid service name: {}", e),
-                    },
+                    Err(e) => {
+                        return ToolResult {
+                            success: false,
+                            output: format!("Invalid service name: {}", e),
+                        };
+                    }
                 };
 
                 let result = match input.action {
                     ServiceAction::Start => manager.start(ServiceStartCtx { label }),
                     ServiceAction::Stop => manager.stop(ServiceStopCtx { label }),
                     ServiceAction::Restart => {
-                        // Service-manager 0.11 doesn't have a direct restart? 
+                        // Service-manager 0.11 doesn't have a direct restart?
                         // Let me check if it has. If not, stop then start.
                         // Actually, looking at typical service-manager API, it might have it or not.
                         // If it doesn't, we do stop then start.
-                        manager.stop(ServiceStopCtx { label: label.clone() })
+                        manager
+                            .stop(ServiceStopCtx {
+                                label: label.clone(),
+                            })
                             .and_then(|_| manager.start(ServiceStartCtx { label }))
                     }
                 };
@@ -70,15 +83,24 @@ impl Tool for ServiceRepairTool {
                 match result {
                     Ok(_) => ToolResult {
                         success: true,
-                        output: format!("Successfully performed {:?} on service {}", input.action, input.service_name),
+                        output: format!(
+                            "Successfully performed {:?} on service {}",
+                            input.action, input.service_name
+                        ),
                     },
                     Err(e) => ToolResult {
                         success: false,
-                        output: format!("Failed to {:?} service {}: {}", input.action, input.service_name, e),
+                        output: format!(
+                            "Failed to {:?} service {}: {}",
+                            input.action, input.service_name, e
+                        ),
                     },
                 }
             }
-            Err(e) => ToolResult { success: false, output: format!("Schema error: {}", e) },
+            Err(e) => ToolResult {
+                success: false,
+                output: format!("Schema error: {}", e),
+            },
         }
     }
 }
@@ -114,7 +136,10 @@ impl PackageRepairTool {
                 if std::path::Path::new(lock).exists() {
                     // Try to see if we can open it for writing (to check if it's actually locked)
                     // But simpler: just report it exists.
-                    return Err(format!("Package manager lock file exists: {}. Another process might be running.", lock));
+                    return Err(format!(
+                        "Package manager lock file exists: {}. Another process might be running.",
+                        lock
+                    ));
                 }
             }
         }
@@ -128,20 +153,39 @@ impl PackageRepairTool {
                 PackageAction::Remove => "uninstall",
                 PackageAction::Update => "upgrade",
             };
-            let mut args = vec![action_cmd.to_string(), input.package_name.clone(), "-y".into()];
+            let mut args = vec![
+                action_cmd.to_string(),
+                input.package_name.clone(),
+                "-y".into(),
+            ];
             if input.dry_run.unwrap_or(false) {
                 args.push("--what-if".into());
             }
             Ok(("choco".into(), args))
         } else {
             // Check for apt or dnf
-            let (cmd, install_arg, remove_arg, update_arg, dry_run_arg) = if std::process::Command::new("apt-get").arg("--version").output().is_ok() {
-                ("apt-get", "install", "remove", "upgrade", "-s")
-            } else if std::process::Command::new("dnf").arg("--version").output().is_ok() {
-                ("dnf", "install", "remove", "upgrade", "--setopt=tsflags=test")
-            } else {
-                return Err("No supported package manager found (apt or dnf)".into());
-            };
+            let (cmd, install_arg, remove_arg, update_arg, dry_run_arg) =
+                if std::process::Command::new("apt-get")
+                    .arg("--version")
+                    .output()
+                    .is_ok()
+                {
+                    ("apt-get", "install", "remove", "upgrade", "-s")
+                } else if std::process::Command::new("dnf")
+                    .arg("--version")
+                    .output()
+                    .is_ok()
+                {
+                    (
+                        "dnf",
+                        "install",
+                        "remove",
+                        "upgrade",
+                        "--setopt=tsflags=test",
+                    )
+                } else {
+                    return Err("No supported package manager found (apt or dnf)".into());
+                };
 
             let action_arg = match input.action {
                 PackageAction::Install => install_arg,
@@ -149,7 +193,11 @@ impl PackageRepairTool {
                 PackageAction::Update => update_arg,
             };
 
-            let mut args = vec![action_arg.to_string(), "-y".into(), input.package_name.clone()];
+            let mut args = vec![
+                action_arg.to_string(),
+                "-y".into(),
+                input.package_name.clone(),
+            ];
             if input.dry_run.unwrap_or(false) {
                 args.push(dry_run_arg.into());
             }
@@ -159,12 +207,18 @@ impl PackageRepairTool {
 }
 
 impl Tool for PackageRepairTool {
-    fn name(&self) -> String { "package_repair".into() }
-    fn description(&self) -> String { 
-        "Installs, removes, or updates system packages. Requires human approval.".into() 
+    fn name(&self) -> String {
+        "package_repair".into()
     }
-    fn schema(&self) -> Value { schemars::schema_for!(PackageRepairInput).into() }
-    fn is_transactional(&self) -> bool { true }
+    fn description(&self) -> String {
+        "Installs, removes, or updates system packages. Requires human approval.".into()
+    }
+    fn schema(&self) -> Value {
+        schemars::schema_for!(PackageRepairInput).into()
+    }
+    fn is_transactional(&self) -> bool {
+        true
+    }
     fn execute(
         &self,
         args: Value,
@@ -174,40 +228,62 @@ impl Tool for PackageRepairTool {
     ) -> ToolResult {
         let input: PackageRepairInput = match serde_json::from_value(args) {
             Ok(i) => i,
-            Err(e) => return ToolResult { success: false, output: format!("Schema error: {}", e) },
+            Err(e) => {
+                return ToolResult {
+                    success: false,
+                    output: format!("Schema error: {}", e),
+                };
+            }
         };
 
         if let Err(e) = self.check_locks() {
-            return ToolResult { success: false, output: e };
+            return ToolResult {
+                success: false,
+                output: e,
+            };
         }
 
         let (cmd, cmd_args) = match self.get_command(&input) {
             Ok(c) => c,
-            Err(e) => return ToolResult { success: false, output: e },
+            Err(e) => {
+                return ToolResult {
+                    success: false,
+                    output: e,
+                };
+            }
         };
 
         println!("Executing package repair: {} {:?}", cmd, cmd_args);
-        
-        let output = std::process::Command::new(&cmd)
-            .args(&cmd_args)
-            .output();
+
+        let output = std::process::Command::new(&cmd).args(&cmd_args).output();
 
         match output {
             Ok(out) => {
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 let success = out.status.success();
-                
+
                 let mut combined = String::new();
-                if !stdout.is_empty() { combined.push_str(&format!("STDOUT:\n{}\n", stdout)); }
-                if !stderr.is_empty() { combined.push_str(&format!("STDERR:\n{}\n", stderr)); }
-                
+                if !stdout.is_empty() {
+                    combined.push_str(&format!("STDOUT:\n{}\n", stdout));
+                }
+                if !stderr.is_empty() {
+                    combined.push_str(&format!("STDERR:\n{}\n", stderr));
+                }
+
                 ToolResult {
                     success,
-                    output: if combined.is_empty() { "Command completed with no output.".into() } else { combined },
+                    output: if combined.is_empty() {
+                        "Command completed with no output.".into()
+                    } else {
+                        combined
+                    },
                 }
             }
-            Err(e) => ToolResult { success: false, output: format!("Failed to execute {}: {}", cmd, e) },
+            Err(e) => ToolResult {
+                success: false,
+                output: format!("Failed to execute {}: {}", cmd, e),
+            },
         }
     }
 }
@@ -225,12 +301,18 @@ pub struct PermissionRepairInput {
 pub struct PermissionRepairTool;
 
 impl Tool for PermissionRepairTool {
-    fn name(&self) -> String { "permission_repair".into() }
-    fn description(&self) -> String { 
-        "Modifies file/directory permissions or ownership. Requires human approval.".into() 
+    fn name(&self) -> String {
+        "permission_repair".into()
     }
-    fn schema(&self) -> Value { schemars::schema_for!(PermissionRepairInput).into() }
-    fn is_transactional(&self) -> bool { true }
+    fn description(&self) -> String {
+        "Modifies file/directory permissions or ownership. Requires human approval.".into()
+    }
+    fn schema(&self) -> Value {
+        schemars::schema_for!(PermissionRepairInput).into()
+    }
+    fn is_transactional(&self) -> bool {
+        true
+    }
     fn execute(
         &self,
         args: Value,
@@ -240,7 +322,12 @@ impl Tool for PermissionRepairTool {
     ) -> ToolResult {
         let input: PermissionRepairInput = match serde_json::from_value(args) {
             Ok(i) => i,
-            Err(e) => return ToolResult { success: false, output: format!("Schema error: {}", e) },
+            Err(e) => {
+                return ToolResult {
+                    success: false,
+                    output: format!("Schema error: {}", e),
+                };
+            }
         };
 
         let mut results = Vec::new();
@@ -252,13 +339,16 @@ impl Tool for PermissionRepairTool {
                 cmd.arg("-R");
             }
             cmd.arg(mode).arg(&input.path);
-            
+
             match cmd.output() {
                 Ok(out) => {
                     if out.status.success() {
                         results.push(format!("Successfully changed mode of {}", input.path));
                     } else {
-                        results.push(format!("Failed to change mode: {}", String::from_utf8_lossy(&out.stderr)));
+                        results.push(format!(
+                            "Failed to change mode: {}",
+                            String::from_utf8_lossy(&out.stderr)
+                        ));
                     }
                 }
                 Err(e) => results.push(format!("Error executing chmod: {}", e)),
@@ -271,7 +361,7 @@ impl Tool for PermissionRepairTool {
             if input.recursive.unwrap_or(false) {
                 cmd.arg("-R");
             }
-            
+
             let owner = input.owner.unwrap_or_default();
             let group = input.group.unwrap_or_default();
             let arg = if !owner.is_empty() && !group.is_empty() {
@@ -281,7 +371,7 @@ impl Tool for PermissionRepairTool {
             } else {
                 format!(":{}", group)
             };
-            
+
             cmd.arg(arg).arg(&input.path);
 
             match cmd.output() {
@@ -289,7 +379,10 @@ impl Tool for PermissionRepairTool {
                     if out.status.success() {
                         results.push(format!("Successfully changed ownership of {}", input.path));
                     } else {
-                        results.push(format!("Failed to change ownership: {}", String::from_utf8_lossy(&out.stderr)));
+                        results.push(format!(
+                            "Failed to change ownership: {}",
+                            String::from_utf8_lossy(&out.stderr)
+                        ));
                     }
                 }
                 Err(e) => results.push(format!("Error executing chown: {}", e)),
@@ -297,7 +390,10 @@ impl Tool for PermissionRepairTool {
         }
 
         if results.is_empty() {
-            return ToolResult { success: false, output: "No action specified (mode, owner, or group must be provided)".into() };
+            return ToolResult {
+                success: false,
+                output: "No action specified (mode, owner, or group must be provided)".into(),
+            };
         }
 
         ToolResult {
@@ -310,14 +406,16 @@ impl Tool for PermissionRepairTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use crate::security::policy::PermissionTier;
+    use serde_json::json;
     use std::path::PathBuf;
 
     fn mock_ctx() -> PolicyContext {
         PolicyContext {
             permission_tier: PermissionTier::FullExec,
-            trust_level: crate::security::policy::TrustLevel::from_permission_tier(PermissionTier::FullExec),
+            trust_level: crate::security::policy::TrustLevel::from_permission_tier(
+                PermissionTier::FullExec,
+            ),
             exec_mode: "agentic".to_string(),
             workspace_root: PathBuf::from("."),
             sandbox_interpreters: true,
@@ -356,7 +454,7 @@ mod tests {
             action: PackageAction::Install,
             dry_run: Some(true),
         };
-        
+
         let result = tool.get_command(&input);
         if cfg!(target_os = "windows") {
             let (cmd, args) = result.unwrap();

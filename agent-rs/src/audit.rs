@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, Result};
+use rusqlite::{Connection, Result, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -31,7 +31,7 @@ pub struct AuditStore {
 impl AuditStore {
     pub fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
         let conn = Connection::open(path)?;
-        
+
         conn.execute(
             "CREATE TABLE IF NOT EXISTS audit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -54,17 +54,35 @@ impl AuditStore {
         )?;
 
         // Create indexes for efficient filtering
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_logs (timestamp)", [])?;
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_path ON audit_logs (path)", [])?;
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_tool ON audit_logs (tool_name)", [])?;
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_decision ON audit_logs (decision)", [])?;
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_outcome ON audit_logs (outcome)", [])?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_logs (timestamp)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_audit_path ON audit_logs (path)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_audit_tool ON audit_logs (tool_name)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_audit_decision ON audit_logs (decision)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_audit_outcome ON audit_logs (outcome)",
+            [],
+        )?;
 
-        Ok(AuditStore { conn: Mutex::new(conn) })
+        Ok(AuditStore {
+            conn: Mutex::new(conn),
+        })
     }
 
     fn get_last_hash_internal(conn: &Connection) -> Result<String> {
-        let mut stmt = conn.prepare("SELECT event_hash FROM audit_logs ORDER BY id DESC LIMIT 1")?;
+        let mut stmt =
+            conn.prepare("SELECT event_hash FROM audit_logs ORDER BY id DESC LIMIT 1")?;
         let mut rows = stmt.query([])?;
         if let Some(row) = rows.next()? {
             row.get(0)
@@ -78,7 +96,7 @@ impl AuditStore {
         Self::get_last_hash_internal(&conn)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
     pub fn append_event(
         &self,
         actor: &str,
@@ -97,10 +115,10 @@ impl AuditStore {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        
+
         let conn = self.conn.lock().unwrap();
         let prev_hash = Self::get_last_hash_internal(&conn)?;
-        
+
         // Calculate event hash for tamper evidence
         let mut hasher = Sha256::new();
         hasher.update(timestamp.to_be_bytes());
@@ -108,15 +126,27 @@ impl AuditStore {
         hasher.update(path.as_bytes());
         hasher.update(event_type.as_bytes());
         hasher.update(tool_name.as_bytes());
-        if let Some(d) = decision { hasher.update(d.as_bytes()); }
-        if let Some(o) = outcome { hasher.update(o.as_bytes()); }
-        if let Some(r) = reason { hasher.update(r.as_bytes()); }
-        if let Some(rm) = remediation { hasher.update(rm.as_bytes()); }
+        if let Some(d) = decision {
+            hasher.update(d.as_bytes());
+        }
+        if let Some(o) = outcome {
+            hasher.update(o.as_bytes());
+        }
+        if let Some(r) = reason {
+            hasher.update(r.as_bytes());
+        }
+        if let Some(rm) = remediation {
+            hasher.update(rm.as_bytes());
+        }
         hasher.update(args_hash.as_bytes());
-        if let Some(oh) = output_hash { hasher.update(oh.as_bytes()); }
-        if let Some(dur) = duration_ms { hasher.update(dur.to_be_bytes()); }
+        if let Some(oh) = output_hash {
+            hasher.update(oh.as_bytes());
+        }
+        if let Some(dur) = duration_ms {
+            hasher.update(dur.to_be_bytes());
+        }
         hasher.update(prev_hash.as_bytes());
-        
+
         let event_hash = hex::encode(hasher.finalize());
 
         conn.execute(
@@ -126,9 +156,20 @@ impl AuditStore {
                 args_hash, output_hash, duration_ms, prev_hash, event_hash
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
-                timestamp, actor, path, event_type, tool_name,
-                decision, outcome, reason, remediation,
-                args_hash, output_hash, duration_ms, prev_hash, event_hash
+                timestamp,
+                actor,
+                path,
+                event_type,
+                tool_name,
+                decision,
+                outcome,
+                reason,
+                remediation,
+                args_hash,
+                output_hash,
+                duration_ms,
+                prev_hash,
+                event_hash
             ],
         )?;
 
@@ -147,8 +188,9 @@ impl AuditStore {
         let mut query = "SELECT id, timestamp, actor, path, event_type, tool_name, 
                         decision, outcome, reason, remediation, 
                         args_hash, output_hash, duration_ms, prev_hash, event_hash 
-                        FROM audit_logs WHERE 1=1".to_string();
-        
+                        FROM audit_logs WHERE 1=1"
+            .to_string();
+
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
         if let Some(start) = start_time {
@@ -180,10 +222,10 @@ impl AuditStore {
 
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&query)?;
-        
+
         // Convert Vec<Box<dyn ToSql>> to a slice of &dyn ToSql
         let params_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        
+
         let rows = stmt.query_map(&params_refs[..], |row| {
             Ok(AuditEvent {
                 id: Some(row.get(0)?),
@@ -213,11 +255,13 @@ impl AuditStore {
 
     pub fn verify_chain(&self) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT timestamp, actor, path, event_type, tool_name, 
+        let mut stmt = conn.prepare(
+            "SELECT timestamp, actor, path, event_type, tool_name, 
                                         decision, outcome, reason, remediation, 
                                         args_hash, output_hash, duration_ms, prev_hash, event_hash 
-                                        FROM audit_logs ORDER BY id ASC")?;
-        
+                                        FROM audit_logs ORDER BY id ASC",
+        )?;
+
         let rows = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -237,11 +281,27 @@ impl AuditStore {
             ))
         })?;
 
-        let mut expected_prev_hash = "0000000000000000000000000000000000000000000000000000000000000000".to_string();
+        let mut expected_prev_hash =
+            "0000000000000000000000000000000000000000000000000000000000000000".to_string();
 
         for row_result in rows {
-            let (ts, actor, path, etype, tool, dec, out, reason, rem, ahash, ohash, dur, prev, hash) = row_result?;
-            
+            let (
+                ts,
+                actor,
+                path,
+                etype,
+                tool,
+                dec,
+                out,
+                reason,
+                rem,
+                ahash,
+                ohash,
+                dur,
+                prev,
+                hash,
+            ) = row_result?;
+
             if prev != expected_prev_hash {
                 return Ok(false);
             }
@@ -252,20 +312,32 @@ impl AuditStore {
             hasher.update(path.as_bytes());
             hasher.update(etype.as_bytes());
             hasher.update(tool.as_bytes());
-            if let Some(d) = dec { hasher.update(d.as_bytes()); }
-            if let Some(o) = out { hasher.update(o.as_bytes()); }
-            if let Some(r) = reason { hasher.update(r.as_bytes()); }
-            if let Some(rm) = rem { hasher.update(rm.as_bytes()); }
+            if let Some(d) = dec {
+                hasher.update(d.as_bytes());
+            }
+            if let Some(o) = out {
+                hasher.update(o.as_bytes());
+            }
+            if let Some(r) = reason {
+                hasher.update(r.as_bytes());
+            }
+            if let Some(rm) = rem {
+                hasher.update(rm.as_bytes());
+            }
             hasher.update(ahash.as_bytes());
-            if let Some(oh) = ohash { hasher.update(oh.as_bytes()); }
-            if let Some(d) = dur { hasher.update(d.to_be_bytes()); }
+            if let Some(oh) = ohash {
+                hasher.update(oh.as_bytes());
+            }
+            if let Some(d) = dur {
+                hasher.update(d.to_be_bytes());
+            }
             hasher.update(prev.as_bytes());
-            
+
             let calculated_hash = hex::encode(hasher.finalize());
             if calculated_hash != hash {
                 return Ok(false);
             }
-            
+
             expected_prev_hash = hash;
         }
 

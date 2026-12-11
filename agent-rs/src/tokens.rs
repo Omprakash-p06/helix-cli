@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tiktoken_rs::{cl100k_base, CoreBPE};
+use tiktoken_rs::{CoreBPE, cl100k_base};
 
 static BPE_TOKENIZER: OnceLock<Option<CoreBPE>> = OnceLock::new();
 
@@ -145,15 +145,13 @@ impl TokenCounter {
             .send()
             .await
         {
-            Ok(res) if res.status().is_success() => {
-                match res.json::<TokenizeResponse>().await {
-                    Ok(data) => data.tokens.len(),
-                    Err(_) => {
-                        self.fallback_count.fetch_add(1, Ordering::Relaxed);
-                        Self::count_tokens_fallback(text)
-                    }
+            Ok(res) if res.status().is_success() => match res.json::<TokenizeResponse>().await {
+                Ok(data) => data.tokens.len(),
+                Err(_) => {
+                    self.fallback_count.fetch_add(1, Ordering::Relaxed);
+                    Self::count_tokens_fallback(text)
                 }
-            }
+            },
             _ => {
                 self.fallback_count.fetch_add(1, Ordering::Relaxed);
                 Self::count_tokens_fallback(text)

@@ -7,11 +7,11 @@ fn read(path: &str) -> String {
 #[test]
 fn security_logic_centralized_in_runtime() {
     let runtime_rs = read("src/agent_core/tool_runtime.rs");
-    
+
     // Core policy check must be present
     assert!(runtime_rs.contains("evaluate_tool_call"));
     assert!(runtime_rs.contains("PolicyDecision::Deny"));
-    
+
     // Sharing consistent templates across all callers
     assert!(runtime_rs.contains("[Policy Denied: {}] {} Remediation: {}"));
     assert!(runtime_rs.contains("[Approval Required: {}] {}"));
@@ -75,7 +75,7 @@ fn test_redact_secrets_filters_keys() {
 fn test_interpreter_runs_in_sandbox() {
     // Verify that INTERPRETER_COMMANDS is defined and covers the required interpreters
     use agent_rs::agent_core::tool_runtime::INTERPRETER_COMMANDS;
-    use agent_rs::security::capabilities::{required_capabilities, Capability};
+    use agent_rs::security::capabilities::{Capability, required_capabilities};
 
     // Constant must include critical interpreters
     assert!(
@@ -140,7 +140,7 @@ fn test_interpreter_runs_in_sandbox() {
 
 #[test]
 fn test_npm_lifecycle_hook_sandboxed() {
-    use agent_rs::security::capabilities::{required_capabilities, Capability};
+    use agent_rs::security::capabilities::{Capability, required_capabilities};
 
     // npm install goes through run_terminal_command, which must be sandboxed
     let terminal_caps = required_capabilities("run_terminal_command");
@@ -337,4 +337,3 @@ fn test_diagnostic_read_size_limit() {
         );
     }
 }
-

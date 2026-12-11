@@ -276,55 +276,6 @@ impl ThemeManager {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn theme_name_next_cycles_all_presets() {
-        assert_eq!(ThemeName::Dark.next(), ThemeName::Light);
-        assert_eq!(ThemeName::Light.next(), ThemeName::Nord);
-        assert_eq!(ThemeName::Nord.next(), ThemeName::Gruvbox);
-        assert_eq!(ThemeName::Gruvbox.next(), ThemeName::Custom);
-        assert_eq!(ThemeName::Custom.next(), ThemeName::Dark);
-    }
-
-    #[test]
-    fn theme_manager_next_emits_theme_changed_event() {
-        let mut manager = ThemeManager::new();
-        let event = manager.cycle_theme();
-        assert!(matches!(event, TuiEvent::ThemeChanged(ThemeName::Light)));
-    }
-
-    #[test]
-    fn dark_and_light_palettes_differ() {
-        let dark = ThemeColorSet::dark();
-        let light = ThemeColorSet::light();
-        assert_ne!(dark.background, light.background);
-        assert_ne!(dark.foreground, light.foreground);
-    }
-
-    #[test]
-    fn monochrome_returns_reset_colors() {
-        let mono = ThemeColorSet::monochrome();
-        assert_eq!(mono.background, Color::Reset);
-        assert_eq!(mono.accent, Color::Reset);
-    }
-
-    #[test]
-    fn parse_hex_color_valid() {
-        assert_eq!(parse_hex_color("#FF5555"), Some(Color::Rgb(255, 85, 85)));
-        assert_eq!(parse_hex_color("#000000"), Some(Color::Rgb(0, 0, 0)));
-    }
-
-    #[test]
-    fn parse_hex_color_invalid() {
-        assert_eq!(parse_hex_color("invalid"), None);
-        assert_eq!(parse_hex_color("#ZZZ"), None);
-        assert_eq!(parse_hex_color(""), None);
-    }
-}
-
 pub fn load_custom_theme() -> Option<ThemeColorSet> {
     let home = std::env::var("HOME").ok()?;
     let path = format!("{}/.config/helix-agent/theme.toml", home);
@@ -374,4 +325,53 @@ pub fn load_custom_theme() -> Option<ThemeColorSet> {
         }
     }
     Some(colors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_name_next_cycles_all_presets() {
+        assert_eq!(ThemeName::Dark.next(), ThemeName::Light);
+        assert_eq!(ThemeName::Light.next(), ThemeName::Nord);
+        assert_eq!(ThemeName::Nord.next(), ThemeName::Gruvbox);
+        assert_eq!(ThemeName::Gruvbox.next(), ThemeName::Custom);
+        assert_eq!(ThemeName::Custom.next(), ThemeName::Dark);
+    }
+
+    #[test]
+    fn theme_manager_next_emits_theme_changed_event() {
+        let mut manager = ThemeManager::new();
+        let event = manager.cycle_theme();
+        assert!(matches!(event, TuiEvent::ThemeChanged(ThemeName::Light)));
+    }
+
+    #[test]
+    fn dark_and_light_palettes_differ() {
+        let dark = ThemeColorSet::dark();
+        let light = ThemeColorSet::light();
+        assert_ne!(dark.background, light.background);
+        assert_ne!(dark.foreground, light.foreground);
+    }
+
+    #[test]
+    fn monochrome_returns_reset_colors() {
+        let mono = ThemeColorSet::monochrome();
+        assert_eq!(mono.background, Color::Reset);
+        assert_eq!(mono.accent, Color::Reset);
+    }
+
+    #[test]
+    fn parse_hex_color_valid() {
+        assert_eq!(parse_hex_color("#FF5555"), Some(Color::Rgb(255, 85, 85)));
+        assert_eq!(parse_hex_color("#000000"), Some(Color::Rgb(0, 0, 0)));
+    }
+
+    #[test]
+    fn parse_hex_color_invalid() {
+        assert_eq!(parse_hex_color("invalid"), None);
+        assert_eq!(parse_hex_color("#ZZZ"), None);
+        assert_eq!(parse_hex_color(""), None);
+    }
 }

@@ -33,11 +33,15 @@ fn sc7_snapshot_tool_exists_in_tools() {
 #[test]
 fn sc7_audit_log_records_events() {
     let audit_rs = read("src/audit.rs");
-    assert!(audit_rs.contains("AuditEvent") || audit_rs.contains("audit"), 
-        "audit.rs must define AuditEvent or audit recording");
+    assert!(
+        audit_rs.contains("AuditEvent") || audit_rs.contains("audit"),
+        "audit.rs must define AuditEvent or audit recording"
+    );
     // Verify hash-chained audit (Phase 01 SEC-03)
-    assert!(audit_rs.contains("hash") || audit_rs.contains("sha") || audit_rs.contains("digest"),
-        "audit.rs must implement tamper-evident hashing");
+    assert!(
+        audit_rs.contains("hash") || audit_rs.contains("sha") || audit_rs.contains("digest"),
+        "audit.rs must implement tamper-evident hashing"
+    );
 }
 
 /// Confirmation gate is present before state-modifying operations (Phase 03 FIX-01)
@@ -47,7 +51,9 @@ fn sc7_confirmation_gate_enforced() {
     let main_rs = read("src/main.rs");
     let combined = format!("{}{}", tools_rs, main_rs);
     assert!(
-        combined.contains("require_confirmation") || combined.contains("ApprovalRequired") || combined.contains("confirm"),
+        combined.contains("require_confirmation")
+            || combined.contains("ApprovalRequired")
+            || combined.contains("confirm"),
         "Confirmation gate must be enforced before state-modifying operations"
     );
 }
@@ -56,5 +62,8 @@ fn sc7_confirmation_gate_enforced() {
 #[test]
 fn sc7_require_confirmation_defaults_true() {
     let config_rs = read("src/config.rs");
-    assert!(config_rs.contains("require_confirmation"), "require_confirmation must be in AppConfig");
+    assert!(
+        config_rs.contains("require_confirmation"),
+        "require_confirmation must be in AppConfig"
+    );
 }

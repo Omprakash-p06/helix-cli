@@ -211,8 +211,14 @@ pub fn match_partial(commands: &[Command], filter: &str) -> Option<Command> {
     commands
         .iter()
         .find(|command| {
-            command.name.to_lowercase().starts_with(&trimmed.to_lowercase())
-                || command.id.to_lowercase().starts_with(&trimmed.to_lowercase())
+            command
+                .name
+                .to_lowercase()
+                .starts_with(&trimmed.to_lowercase())
+                || command
+                    .id
+                    .to_lowercase()
+                    .starts_with(&trimmed.to_lowercase())
                 || shortcut_matches(command, trimmed)
         })
         .cloned()

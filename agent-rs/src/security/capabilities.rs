@@ -1,5 +1,5 @@
-use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -11,8 +11,8 @@ pub enum Capability {
     WriteFile,
     AppendFile,
     EditFile,
-    ExecuteSandboxed,   // Docker sandbox only
-    ExecuteNative,      // Direct host execution (dangerous)
+    ExecuteSandboxed, // Docker sandbox only
+    ExecuteNative,    // Direct host execution (dangerous)
     NetworkAccess,
     ServiceControl,
     CapabilityElevation, // Can grant temporary elevation
@@ -70,8 +70,11 @@ pub fn required_capabilities(tool_name: &str) -> Vec<Capability> {
         "read_file" => vec![Capability::ReadFile],
         "list_directory" => vec![Capability::ListDirectory],
         "search_codebase" => vec![Capability::SearchCodebase],
-        "get_system_stats" | "list_processes" | "get_service_status"
-        | "search_system_files" | "get_system_logs" => vec![Capability::SystemDiagnostic],
+        "get_system_stats"
+        | "list_processes"
+        | "get_service_status"
+        | "search_system_files"
+        | "get_system_logs" => vec![Capability::SystemDiagnostic],
         "write_file" => vec![Capability::WriteFile],
         "append_file" => vec![Capability::AppendFile],
         "edit_file" => vec![Capability::EditFile],

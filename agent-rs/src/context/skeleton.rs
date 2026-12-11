@@ -36,10 +36,18 @@ pub fn elide_body(source: &str, body_start: usize, body_end: usize) -> String {
 /// // src/tools.rs:42-87
 /// fn execute_command(cmd: &str, sandbox: &Sandbox) -> Result<Output, ToolError> { /* ... */ }
 /// ```
-pub fn format_skeleton_entry(file_path: &str, line_start: u32, line_end: u32, signature: &str) -> String {
+pub fn format_skeleton_entry(
+    file_path: &str,
+    line_start: u32,
+    line_end: u32,
+    signature: &str,
+) -> String {
     format!(
         "// {}:{}-{}\n{}\n",
-        file_path, line_start, line_end, signature.trim()
+        file_path,
+        line_start,
+        line_end,
+        signature.trim()
     )
 }
 
@@ -71,21 +79,42 @@ mod tests {
         let body_start = 9;
         let body_end = source.len();
         let result = elide_body(source, body_start, body_end);
-        assert!(result.contains("{ /* ... */ }"), "Body must be elided, got: {}", result);
-        assert!(result.starts_with("fn foo()"), "Signature must be preserved");
+        assert!(
+            result.contains("{ /* ... */ }"),
+            "Body must be elided, got: {}",
+            result
+        );
+        assert!(
+            result.starts_with("fn foo()"),
+            "Signature must be preserved"
+        );
     }
 
     #[test]
     fn test_elide_body_out_of_range() {
         let source = "fn foo() {}";
         let result = elide_body(source, 1000, 2000);
-        assert_eq!(result, source, "Out-of-range input must return original source unchanged");
+        assert_eq!(
+            result, source,
+            "Out-of-range input must return original source unchanged"
+        );
     }
 
     #[test]
     fn test_format_skeleton_entry() {
-        let entry = format_skeleton_entry("src/tools.rs", 42, 87, "fn execute_command(cmd: &str) -> Result<(), Error>");
-        assert!(entry.contains("// src/tools.rs:42-87"), "Must contain file:line range");
-        assert!(entry.contains("fn execute_command"), "Must contain signature");
+        let entry = format_skeleton_entry(
+            "src/tools.rs",
+            42,
+            87,
+            "fn execute_command(cmd: &str) -> Result<(), Error>",
+        );
+        assert!(
+            entry.contains("// src/tools.rs:42-87"),
+            "Must contain file:line range"
+        );
+        assert!(
+            entry.contains("fn execute_command"),
+            "Must contain signature"
+        );
     }
 }

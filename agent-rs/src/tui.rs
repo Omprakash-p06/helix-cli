@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "TODO: document reason")]
 pub mod api;
 pub mod approval;
 pub mod commands;
@@ -32,7 +32,22 @@ use tui_input::backend::crossterm::EventHandler;
 // ── Slash commands for autocomplete ──────────────────────────────────────────
 
 const SLASH_COMMANDS: &[&str] = &[
-    "/help", "/quit", "/exit", "/clear", "/diagnose", "/repair", "/status", "/context", "/history", "/research", "/tools", "/model", "/mode", "/agent", "/chat", "/theme",
+    "/help",
+    "/quit",
+    "/exit",
+    "/clear",
+    "/diagnose",
+    "/repair",
+    "/status",
+    "/context",
+    "/history",
+    "/research",
+    "/tools",
+    "/model",
+    "/mode",
+    "/agent",
+    "/chat",
+    "/theme",
 ];
 
 // ── Application state ────────────────────────────────────────────────────────
@@ -278,18 +293,18 @@ impl TuiApp {
         }
 
         let current = self.input.value();
-        
+
         // Helix Autofill logic: suggest next workflow step based on last command
         if current.is_empty() {
             if let Some(last) = &self.last_helix_command {
                 let next = if last.starts_with("/diagnose") {
-                     "/repair"
+                    "/repair"
                 } else if last.starts_with("/repair") {
-                     "/status"
+                    "/status"
                 } else if last.starts_with("/research") {
-                     "/agent"
+                    "/agent"
                 } else {
-                     return None;
+                    return None;
                 };
                 return Some(next.to_string());
             }
@@ -302,9 +317,11 @@ impl TuiApp {
 
             // Check registry names for inline ghost text first.
             if let Some(cmd) = commands::match_partial(&cmds, current)
-                && cmd.name.starts_with(current) && cmd.name != current {
-                    return Some(cmd.name[current.len()..].to_string());
-                }
+                && cmd.name.starts_with(current)
+                && cmd.name != current
+            {
+                return Some(cmd.name[current.len()..].to_string());
+            }
 
             // Then check legacy slash commands.
             for cmd in SLASH_COMMANDS {
@@ -444,7 +461,12 @@ impl TuiApp {
                 .replace("<think>", "")
                 .replace("</think>", "");
 
-            self.push_chat_entry("assistant", clean_content, self.streaming_spans.clone(), None);
+            self.push_chat_entry(
+                "assistant",
+                clean_content,
+                self.streaming_spans.clone(),
+                None,
+            );
             self.streaming_content.clear();
             self.streaming_spans.clear();
             self.streaming_heartbeat = None;
@@ -539,7 +561,8 @@ fn draw(frame: &mut Frame, app: &mut TuiApp) {
     if input_val.starts_with('/') {
         app.command_palette.visible = true;
         app.command_palette.filter = input_val.to_string();
-        app.command_palette.commands = commands::filter_commands(&commands::default_commands(), &app.command_palette.filter);
+        app.command_palette.commands =
+            commands::filter_commands(&commands::default_commands(), &app.command_palette.filter);
         if app.command_palette.selected_index >= app.command_palette.commands.len() {
             app.command_palette.selected_index = 0;
         }
@@ -680,14 +703,16 @@ fn draw_sidebar(frame: &mut Frame, app: &TuiApp, area: Rect) {
                         .or_else(|| entry.active_flash_color())
                         .unwrap_or_else(|| {
                             if entry.status == state::ToolTimelineStatus::Running
-                                && effect.map(|effect| effect.pulse_intensity()).unwrap_or(0.0) > 0.5
+                                && effect.map(|effect| effect.pulse_intensity()).unwrap_or(0.0)
+                                    > 0.5
                             {
                                 Color::Yellow
                             } else {
                                 base_color
                             }
                         });
-                    let icon_style = if effect.map(|effect| effect.flash_intensity()).unwrap_or(0.0) > 0.0
+                    let icon_style = if effect.map(|effect| effect.flash_intensity()).unwrap_or(0.0)
+                        > 0.0
                         || entry.status == state::ToolTimelineStatus::Running
                             && effect.map(|effect| effect.pulse_intensity()).unwrap_or(0.0) > 0.5
                     {
@@ -856,29 +881,49 @@ fn draw_settings_modal(frame: &mut Frame, app: &TuiApp, area: Rect) {
         state::SettingsCategory::General => vec![
             format!(
                 "{} Model Name: {}",
-                if app.settings.selected_detail == 0 { "›" } else { " " },
+                if app.settings.selected_detail == 0 {
+                    "›"
+                } else {
+                    " "
+                },
                 app.settings.model_name
             ),
             format!(
                 "{} Execution Mode: {}",
-                if app.settings.selected_detail == 1 { "›" } else { " " },
+                if app.settings.selected_detail == 1 {
+                    "›"
+                } else {
+                    " "
+                },
                 app.settings.exec_mode
             ),
             format!(
                 "{} Token Limit: {}",
-                if app.settings.selected_detail == 2 { "›" } else { " " },
+                if app.settings.selected_detail == 2 {
+                    "›"
+                } else {
+                    " "
+                },
                 app.settings.token_limit_input
             ),
         ],
         state::SettingsCategory::Interface => vec![
             format!(
                 "{} Theme: {}",
-                if app.settings.selected_detail == 0 { "›" } else { " " },
+                if app.settings.selected_detail == 0 {
+                    "›"
+                } else {
+                    " "
+                },
                 display_theme_name(app.settings.theme)
             ),
             format!(
                 "{} Sidebar: {}",
-                if app.settings.selected_detail == 1 { "›" } else { " " },
+                if app.settings.selected_detail == 1 {
+                    "›"
+                } else {
+                    " "
+                },
                 if app.settings.sidebar_visible {
                     "Visible"
                 } else {
@@ -888,7 +933,11 @@ fn draw_settings_modal(frame: &mut Frame, app: &TuiApp, area: Rect) {
         ],
         state::SettingsCategory::Security => vec![format!(
             "{} Permission Tier: {}",
-            if app.settings.selected_detail == 0 { "›" } else { " " },
+            if app.settings.selected_detail == 0 {
+                "›"
+            } else {
+                " "
+            },
             app.settings.permission_tier.label()
         )],
     };
@@ -1119,21 +1168,22 @@ fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
 
         // Handle collapsed tool blocks
         if let Some(tid) = entry.tool_id
-            && app.is_tool_collapsed(tid) {
-                lines.push(Line::from(vec![
-                    Span::styled(prefix, prefix_style),
-                    Span::styled(
-                        format!("{} [collapsed]", entry.content),
-                        apply_animation_style(
-                            Style::default().add_modifier(Modifier::DIM),
-                            opacity,
-                            app.no_color,
-                        ),
+            && app.is_tool_collapsed(tid)
+        {
+            lines.push(Line::from(vec![
+                Span::styled(prefix, prefix_style),
+                Span::styled(
+                    format!("{} [collapsed]", entry.content),
+                    apply_animation_style(
+                        Style::default().add_modifier(Modifier::DIM),
+                        opacity,
+                        app.no_color,
                     ),
-                ]));
-                lines.push(Line::from(""));
-                continue;
-            }
+                ),
+            ]));
+            lines.push(Line::from(""));
+            continue;
+        }
 
         // Use spans if available (for assistant entries with think blocks)
         if !entry.spans.is_empty() && entry.role == "assistant" {
@@ -1146,13 +1196,7 @@ fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                     span
                 })
                 .collect();
-            push_multiline_spans_entry(
-                &mut lines,
-                prefix,
-                prefix_style,
-                &spans,
-                app.show_thoughts,
-            );
+            push_multiline_spans_entry(&mut lines, prefix, prefix_style, &spans, app.show_thoughts);
         } else {
             push_multiline_plain_entry(&mut lines, prefix, prefix_style, &entry.content);
         }
@@ -1196,10 +1240,7 @@ fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD)
         };
-        let message = app
-            .streaming_heartbeat
-            .as_deref()
-            .unwrap_or("Thinking...");
+        let message = app.streaming_heartbeat.as_deref().unwrap_or("Thinking...");
         lines.push(Line::from(vec![
             Span::styled("◆ Helix: ", Style::default().fg(theme.assistant_message)),
             Span::styled(
@@ -1217,7 +1258,9 @@ fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                 },
             ),
         ]));
-    } else if app.is_generating && let Some(heartbeat) = &app.streaming_heartbeat {
+    } else if app.is_generating
+        && let Some(heartbeat) = &app.streaming_heartbeat
+    {
         let style = if app.no_color {
             Style::default().add_modifier(Modifier::DIM)
         } else {
@@ -1332,7 +1375,10 @@ fn draw_status_bar(frame: &mut Frame, app: &TuiApp, area: Rect) {
     } else {
         String::new()
     };
-    let left = format!(" {}{}{}{} ", model_part, mode_part, thinking_prefix, app.status_text);
+    let left = format!(
+        " {}{}{}{} ",
+        model_part, mode_part, thinking_prefix, app.status_text
+    );
 
     // Build right segment: [current/max tok] | connection
     let right = format!(
@@ -1440,9 +1486,10 @@ pub async fn run_tui(
             while !stop_input_reader.load(Ordering::Relaxed) {
                 if event::poll(Duration::from_millis(16)).unwrap_or(false)
                     && let Ok(ev) = event::read()
-                    && input_tx.send(ev).is_err() {
-                        break;
-                    }
+                    && input_tx.send(ev).is_err()
+                {
+                    break;
+                }
             }
         });
 
@@ -1724,13 +1771,15 @@ fn handle_key_event(
             }
             KeyCode::Enter => {
                 match app.settings.selected_category() {
-                    state::SettingsCategory::General => if app.settings.selected_detail == 1 {
-                        app.settings.exec_mode = if app.settings.exec_mode == "chat" {
-                            "agentic".to_string()
-                        } else {
-                            "chat".to_string()
-                        };
-                    },
+                    state::SettingsCategory::General => {
+                        if app.settings.selected_detail == 1 {
+                            app.settings.exec_mode = if app.settings.exec_mode == "chat" {
+                                "agentic".to_string()
+                            } else {
+                                "chat".to_string()
+                            };
+                        }
+                    }
                     state::SettingsCategory::Interface => match app.settings.selected_detail {
                         0 => app.settings.theme = app.settings.theme.next(),
                         1 => app.settings.sidebar_visible = !app.settings.sidebar_visible,
@@ -1742,14 +1791,13 @@ fn handle_key_event(
                     }
                 }
                 app.apply_settings_to_app();
-                app.status_text = format!(
-                    "Updated {}",
-                    app.settings.selected_category().title()
-                );
+                app.status_text = format!("Updated {}", app.settings.selected_category().title());
             }
             KeyCode::Backspace => {
-                if matches!(app.settings.selected_category(), state::SettingsCategory::General)
-                    && app.settings.selected_detail == 2
+                if matches!(
+                    app.settings.selected_category(),
+                    state::SettingsCategory::General
+                ) && app.settings.selected_detail == 2
                 {
                     app.settings.token_limit_input.pop();
                     if app.settings.token_limit_input.is_empty() {
@@ -1759,7 +1807,10 @@ fn handle_key_event(
                 }
             }
             KeyCode::Char(c) => {
-                if matches!(app.settings.selected_category(), state::SettingsCategory::General) {
+                if matches!(
+                    app.settings.selected_category(),
+                    state::SettingsCategory::General
+                ) {
                     match app.settings.selected_detail {
                         0 => {
                             if !key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -1772,10 +1823,8 @@ fn handle_key_event(
                             }
                             app.settings.token_limit_input.push(c);
                             app.apply_settings_to_app();
-                            app.status_text = format!(
-                                "Token limit: {}",
-                                app.settings.token_limit_input
-                            );
+                            app.status_text =
+                                format!("Token limit: {}", app.settings.token_limit_input);
                         }
                         _ => {}
                     }
@@ -1790,17 +1839,21 @@ fn handle_key_event(
                         if app.command_palette.selected_index > 0 {
                             app.command_palette.selected_index -= 1;
                         } else {
-                            app.command_palette.selected_index = app.command_palette.commands.len().saturating_sub(1);
+                            app.command_palette.selected_index =
+                                app.command_palette.commands.len().saturating_sub(1);
                         }
                         return LoopAction::Continue;
                     }
                     KeyCode::Down => {
-                        app.command_palette.selected_index = (app.command_palette.selected_index + 1) % app.command_palette.commands.len();
+                        app.command_palette.selected_index = (app.command_palette.selected_index
+                            + 1)
+                            % app.command_palette.commands.len();
                         return LoopAction::Continue;
                     }
                     KeyCode::Enter => {
-                        let cmd = app.command_palette.commands[app.command_palette.selected_index].clone();
-                        let _ = action_tx.send(TuiAction::SystemCommand(cmd.name.clone()));
+                        let cmd = app.command_palette.commands[app.command_palette.selected_index]
+                            .clone();
+                        let _ = action_tx.send(TuiAction::SystemCommand(cmd.name));
                         app.input.reset();
                         app.command_palette.visible = false;
                         return LoopAction::Continue;
@@ -1879,7 +1932,7 @@ fn handle_key_event(
                     if !current.trim().is_empty() || !app.multiline_buffer.is_empty() {
                         // Check for slash commands — submit directly without preview
                         let full_text = if app.multiline_buffer.is_empty() {
-                            current.clone()
+                            current
                         } else {
                             let mut lines = app.multiline_buffer.clone();
                             lines.push(current);
@@ -1926,8 +1979,10 @@ fn handle_key_event(
                         app.input = Input::new(completed);
                         app.suppress_ghost_suggestion = false;
                     } else if current.starts_with('/') {
-                        if let Some(command) = commands::match_partial(&commands::default_commands(), &current) {
-                            app.input = Input::new(command.name.clone());
+                        if let Some(command) =
+                            commands::match_partial(&commands::default_commands(), &current)
+                        {
+                            app.input = Input::new(command.name);
                             app.suppress_ghost_suggestion = false;
                         }
                     } else if key.code == KeyCode::Right {

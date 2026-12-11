@@ -4,14 +4,17 @@ mod runtime_profile;
 mod watchdog;
 
 use runtime_profile::{RuntimeProfile, select_runtime_profile};
-use watchdog::{Watchdog, WatchdogState};
 use std::time::Duration;
+use watchdog::{Watchdog, WatchdogState};
 
 #[test]
 fn test_runtime_profile_selection() {
     assert_eq!(select_runtime_profile(true, 4), RuntimeProfile::LatencyCpu);
     assert_eq!(select_runtime_profile(true, 8), RuntimeProfile::BalancedCpu);
-    assert_eq!(select_runtime_profile(false, 16), RuntimeProfile::BalancedCpu);
+    assert_eq!(
+        select_runtime_profile(false, 16),
+        RuntimeProfile::BalancedCpu
+    );
 }
 
 #[test]
@@ -115,8 +118,9 @@ fn test_watchdog_no_foreign_kill() {
     // Check that the watchdog module has a method or mechanism to check
     // ProcessOwnership before terminating processes.
     let watchdog_rs = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/watchdog.rs")
-    ).expect("watchdog.rs must exist");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/watchdog.rs"),
+    )
+    .expect("watchdog.rs must exist");
 
     // The watchdog module defines ProcessOwnership (verified above)
     // Now verify there's a terminate/recovery method that uses it
@@ -124,7 +128,10 @@ fn test_watchdog_no_foreign_kill() {
         || watchdog_rs.contains("server.pid")
         || watchdog_rs.contains("started_by")
         || watchdog_rs.contains("ProcessOwnership");
-    assert!(has_process_management, "watchdog.rs must have process management");
+    assert!(
+        has_process_management,
+        "watchdog.rs must have process management"
+    );
 
     // Check if terminate() or PID-file-based foreign process prevention exists
     // This is the behavioral requirement: watchdog must not kill foreign processes

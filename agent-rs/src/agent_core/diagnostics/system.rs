@@ -1,6 +1,6 @@
-use sysinfo::System;
-use serde::{Serialize, Deserialize};
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
+use serde::{Deserialize, Serialize};
+use sysinfo::System;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ProcessInfo {
@@ -30,9 +30,9 @@ pub struct SystemProvider {
 }
 
 const DIAGNOSTIC_ALLOWLIST: &[(&str, usize)] = &[
-    ("/etc", 524_288),           // 512 KB
-    ("/var/log", 1_048_576),     // 1 MB
-    ("/proc/cpuinfo", 65_536),   // 64 KB
+    ("/etc", 524_288),         // 512 KB
+    ("/var/log", 1_048_576),   // 1 MB
+    ("/proc/cpuinfo", 65_536), // 64 KB
     ("/proc/meminfo", 65_536),
     ("/proc/loadavg", 1_024),
     ("/sys/class/thermal", 8_192),
@@ -71,7 +71,10 @@ pub fn read_diagnostic_file(path_str: &str) -> Result<String, String> {
     }
 
     let Some(limit) = allowed_limit else {
-        return Err(format!("Path '{}' is not in diagnostic allowlist.", path_str));
+        return Err(format!(
+            "Path '{}' is not in diagnostic allowlist.",
+            path_str
+        ));
     };
 
     let content = std::fs::read_to_string(path)
@@ -101,15 +104,17 @@ impl SystemProvider {
 
     pub fn list_processes(&mut self) -> Vec<ProcessInfo> {
         self.sys.refresh_all();
-        self.sys.processes().iter().map(|(pid, process)| {
-            ProcessInfo {
+        self.sys
+            .processes()
+            .iter()
+            .map(|(pid, process)| ProcessInfo {
                 pid: pid.as_u32(),
                 name: process.name().to_string_lossy().to_string(),
                 cpu_usage: process.cpu_usage(),
                 memory_usage: process.memory(),
                 status: format!("{:?}", process.status()),
-            }
-        }).collect()
+            })
+            .collect()
     }
 
     pub fn get_system_stats(&mut self) -> SystemStats {
@@ -124,16 +129,17 @@ impl SystemProvider {
 
     pub fn list_network_interfaces() -> Vec<NetworkInterfaceInfo> {
         match NetworkInterface::show() {
-            Ok(interfaces) => interfaces.iter().map(|iface| {
-                NetworkInterfaceInfo {
+            Ok(interfaces) => interfaces
+                .iter()
+                .map(|iface| NetworkInterfaceInfo {
                     name: iface.name.clone(),
                     addr: iface.addr.iter().map(|a| a.ip().to_string()).collect(),
-                }
-            }).collect(),
+                })
+                .collect(),
             Err(_) => Vec::new(),
         }
     }
-    
+
     // Service introspection
     pub fn get_service_status(service_name: &str) -> String {
         #[cfg(target_os = "linux")]
@@ -143,7 +149,7 @@ impl SystemProvider {
                 .arg("status")
                 .arg(service_name)
                 .output();
-            
+
             match output {
                 Ok(out) => {
                     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
@@ -153,20 +159,21 @@ impl SystemProvider {
                     } else {
                         stdout
                     }
-                },
+                }
                 Err(e) => format!("Failed to execute systemctl: {}", e),
             }
         }
 
         #[cfg(target_os = "windows")]
         {
+            use windows_service::service::ServiceAccess;
             use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
-            use windows_service::service::{ServiceAccess};
 
-            let scm = match ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT) {
-                Ok(scm) => scm,
-                Err(e) => return format!("Failed to connect to SCM: {}", e),
-            };
+            let scm =
+                match ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT) {
+                    Ok(scm) => scm,
+                    Err(e) => return format!("Failed to connect to SCM: {}", e),
+                };
 
             let service = match scm.open_service(service_name, ServiceAccess::QUERY_STATUS) {
                 Ok(s) => s,

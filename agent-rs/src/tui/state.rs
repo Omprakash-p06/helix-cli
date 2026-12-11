@@ -175,13 +175,8 @@ impl ToolEffectState {
     }
 
     pub fn flash_color(&self) -> Option<Color> {
-        self.flash_success.map(|success| {
-            if success {
-                Color::Green
-            } else {
-                Color::Red
-            }
-        })
+        self.flash_success
+            .map(|success| if success { Color::Green } else { Color::Red })
     }
 
     pub fn flash_intensity(&self) -> f32 {
@@ -221,7 +216,8 @@ impl AnimationState {
             self.throbber_state.calc_next();
         }
 
-        self.animated_tokens = interpolate_animated_value(self.animated_tokens, current_tokens as f32);
+        self.animated_tokens =
+            interpolate_animated_value(self.animated_tokens, current_tokens as f32);
 
         let pulse_step = dt.as_secs_f32() * 8.0;
         for effect in self.tool_effects.values_mut() {
@@ -389,16 +385,21 @@ impl SettingsState {
 
     pub fn next_category(&mut self) {
         self.selected_item = (self.selected_item + 1).min(SettingsCategory::all().len() - 1);
-        self.selected_detail = self.selected_detail.min(self.detail_count().saturating_sub(1));
+        self.selected_detail = self
+            .selected_detail
+            .min(self.detail_count().saturating_sub(1));
     }
 
     pub fn prev_category(&mut self) {
         self.selected_item = self.selected_item.saturating_sub(1);
-        self.selected_detail = self.selected_detail.min(self.detail_count().saturating_sub(1));
+        self.selected_detail = self
+            .selected_detail
+            .min(self.detail_count().saturating_sub(1));
     }
 
     pub fn next_detail(&mut self) {
-        self.selected_detail = (self.selected_detail + 1).min(self.detail_count().saturating_sub(1));
+        self.selected_detail =
+            (self.selected_detail + 1).min(self.detail_count().saturating_sub(1));
     }
 
     pub fn prev_detail(&mut self) {

@@ -1,9 +1,9 @@
 pub mod classifier;
-pub mod store;
-pub mod sanitize;
 pub mod planner;
-pub mod worker;
+pub mod sanitize;
+pub mod store;
 pub mod synthesizer;
+pub mod worker;
 
 pub use classifier::FreshnessClassifier;
 pub use planner::{ResearchPlanner, SearchTask};

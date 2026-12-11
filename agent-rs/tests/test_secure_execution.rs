@@ -70,46 +70,65 @@ async fn secure_runtime_logs_safe_and_blocked_commands() {
 
     let tool_runtime = ToolRuntime::new(None, None);
 
-    let (_, safe_result, _) = tool_runtime.execute(
-        safe_req,
-        vec![],
-        false,
-        policy_context.clone(),
-        Some(store.clone()),
-        "test".to_string(),
-        registry.clone(),
-        None,
-    )
-    .await;
-    assert!(safe_result.success, "safe command should succeed: {}", safe_result.output);
+    let (_, safe_result, _) = tool_runtime
+        .execute(
+            safe_req,
+            vec![],
+            false,
+            policy_context.clone(),
+            Some(store.clone()),
+            "test".to_string(),
+            registry.clone(),
+            None,
+        )
+        .await;
+    assert!(
+        safe_result.success,
+        "safe command should succeed: {}",
+        safe_result.output
+    );
 
-    let (_, blocked_result, _) = tool_runtime.execute(
-        blocked_req,
-        vec![],
-        false,
-        policy_context,
-        Some(store.clone()),
-        "test".to_string(),
-        registry,
-        None,
-    )
-    .await;
+    let (_, blocked_result, _) = tool_runtime
+        .execute(
+            blocked_req,
+            vec![],
+            false,
+            policy_context,
+            Some(store.clone()),
+            "test".to_string(),
+            registry,
+            None,
+        )
+        .await;
     assert!(
         !blocked_result.success && blocked_result.output.contains("Policy Denied"),
         "blocked command should be denied before sandbox execution"
     );
 
     let events = store
-        .query_events(None, None, Some("test"), Some("run_terminal_command"), None, None)
+        .query_events(
+            None,
+            None,
+            Some("test"),
+            Some("run_terminal_command"),
+            None,
+            None,
+        )
         .expect("query audit events");
 
-    let policy_events = events.iter().filter(|event| event.event_type == "policy").count();
+    let policy_events = events
+        .iter()
+        .filter(|event| event.event_type == "policy")
+        .count();
     let execution_events = events
         .iter()
         .filter(|event| event.event_type == "execution")
         .count();
 
-    assert_eq!(policy_events, 2, "both commands should be logged at policy stage");
+    assert_eq!(
+        policy_events, 2,
+        "both commands should be logged at policy stage"
+    );
     assert_eq!(
         execution_events, 1,
         "only the safe command should reach the sandbox execution stage"
@@ -121,7 +140,7 @@ async fn secure_runtime_logs_safe_and_blocked_commands() {
 
 #[test]
 fn test_no_safe_mode_write_bypass() {
-    use agent_rs::security::policy::{evaluate_tool_call, PolicyDecision};
+    use agent_rs::security::policy::{PolicyDecision, evaluate_tool_call};
 
     let ctx = PolicyContext {
         permission_tier: PermissionTier::ReadOnly,
@@ -140,4 +159,3 @@ fn test_no_safe_mode_write_bypass() {
         );
     }
 }
-

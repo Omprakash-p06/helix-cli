@@ -44,12 +44,20 @@ pub async fn compact_conversation_if_needed(
         "temperature": 0.1
     });
 
-    let res = client.post(endpoint_url).json(&compaction_body).send().await.ok()?;
+    let res = client
+        .post(endpoint_url)
+        .json(&compaction_body)
+        .send()
+        .await
+        .ok()?;
     let text = res.text().await.ok()?;
     let parsed = serde_json::from_str::<ChatResponse>(&text).ok()?;
 
     // SAFE GUARD: Never panic if choices is empty
-    let summary = parsed.choices.first().and_then(|c| c.message.content.as_ref())?;
+    let summary = parsed
+        .choices
+        .first()
+        .and_then(|c| c.message.content.as_ref())?;
 
     let mut new_messages = vec![messages[0].clone()];
     new_messages.push(ChatMessage {

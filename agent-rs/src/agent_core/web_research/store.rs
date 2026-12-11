@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, Result as SqlResult};
+use rusqlite::{Connection, Result as SqlResult, params};
 use sha2::{Digest, Sha256};
 
 /// A row representing an evidence chunk stored in SQLite.
@@ -53,14 +53,20 @@ impl EvidenceStore {
 
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
-            "
+            ",
         )?;
 
         Ok(Self { conn })
     }
 
     /// Inserts a web research source record. Returns the source row ID.
-    pub fn insert_source(&mut self, url: &str, title: Option<&str>, content_hash: &str, status_code: u16) -> SqlResult<i64> {
+    pub fn insert_source(
+        &mut self,
+        url: &str,
+        title: Option<&str>,
+        content_hash: &str,
+        status_code: u16,
+    ) -> SqlResult<i64> {
         self.conn.execute(
             "INSERT OR IGNORE INTO research_sources (url, title, content_hash, status_code) VALUES (?1, ?2, ?3, ?4)",
             params![url, title, content_hash, status_code],
@@ -76,7 +82,12 @@ impl EvidenceStore {
     }
 
     /// Inserts an evidence chunk. Returns the evidence row ID.
-    pub fn insert_evidence(&mut self, content_hash: &str, markdown_value: &str, relevance_score: f64) -> SqlResult<i64> {
+    pub fn insert_evidence(
+        &mut self,
+        content_hash: &str,
+        markdown_value: &str,
+        relevance_score: f64,
+    ) -> SqlResult<i64> {
         self.conn.execute(
             "INSERT OR IGNORE INTO research_evidence (content_hash, markdown_value, relevance_score) VALUES (?1, ?2, ?3)",
             params![content_hash, markdown_value, relevance_score],
@@ -92,7 +103,12 @@ impl EvidenceStore {
     }
 
     /// Inserts a citation mapping an evidence chunk to its source.
-    pub fn insert_citation(&mut self, evidence_id: i64, source_id: i64, locator: Option<&str>) -> SqlResult<()> {
+    pub fn insert_citation(
+        &mut self,
+        evidence_id: i64,
+        source_id: i64,
+        locator: Option<&str>,
+    ) -> SqlResult<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO research_citations (evidence_id, source_id, locator) VALUES (?1, ?2, ?3)",
             params![evidence_id, source_id, locator],
@@ -111,7 +127,12 @@ impl EvidenceStore {
     }
 
     /// Upserts a query freshness record into the cache.
-    pub fn upsert_freshness(&mut self, query: &str, session_id: Option<&str>, ttl_secs: i64) -> SqlResult<()> {
+    pub fn upsert_freshness(
+        &mut self,
+        query: &str,
+        session_id: Option<&str>,
+        ttl_secs: i64,
+    ) -> SqlResult<()> {
         let query_hash = hex::encode(Sha256::digest(query.as_bytes()));
         self.conn.execute(
             "INSERT OR REPLACE INTO research_freshness_cache (query_hash, session_id, last_fetched, ttl_seconds) VALUES (?1, ?2, CURRENT_TIMESTAMP, ?3)",
@@ -154,8 +175,12 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         let mut store = EvidenceStore::new(conn).unwrap();
 
-        let id1 = store.insert_evidence("hash123", "Markdown content", 0.8).unwrap();
-        let id2 = store.insert_evidence("hash123", "Markdown content", 0.8).unwrap();
+        let id1 = store
+            .insert_evidence("hash123", "Markdown content", 0.8)
+            .unwrap();
+        let id2 = store
+            .insert_evidence("hash123", "Markdown content", 0.8)
+            .unwrap();
 
         assert_eq!(id1, id2);
 
@@ -170,7 +195,9 @@ mod tests {
 
         assert!(store.query_age("test query").is_none());
 
-        store.upsert_freshness("test query", Some("sess1"), 3600).unwrap();
+        store
+            .upsert_freshness("test query", Some("sess1"), 3600)
+            .unwrap();
 
         let age = store.query_age("test query");
         assert!(age.is_some());

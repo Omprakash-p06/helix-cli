@@ -1,8 +1,8 @@
 use agent_rs::agent_core::routing::classifier::RoutingClassifier;
 use agent_rs::agent_core::routing::{HardwareCapabilities, ModelCapabilities, RoutingDecision};
 use agent_rs::context::{
-    budget::apply_budget,
     ContextBudgetTier, ContextEngine, ContextQuery, ContextResult, MatchReason,
+    budget::apply_budget,
 };
 use agent_rs::tokens::TokenCounter;
 use rusqlite::Connection;
@@ -53,7 +53,11 @@ fn sc2_offline_model_graceful_tool_only_fallback() {
         is_available: false,
     };
 
-    let decision = classifier.classify("Write a binary tree traversal algorithm", &hw, &offline_model);
+    let decision = classifier.classify(
+        "Write a binary tree traversal algorithm",
+        &hw,
+        &offline_model,
+    );
     assert!(
         matches!(decision, RoutingDecision::ToolOnlyFallback { .. }),
         "Offline model must trigger ToolOnlyFallback"
@@ -64,7 +68,10 @@ fn sc2_offline_model_graceful_tool_only_fallback() {
 fn sc3_model_exact_token_budget_enforced() {
     let counter = Arc::new(TokenCounter::new("http://127.0.0.1:9999"));
     let counted = counter.count_tokens_sync("pub fn sym_a() { /* code block */ }");
-    assert!(counted > 0, "TokenCounter sync counting must return positive count");
+    assert!(
+        counted > 0,
+        "TokenCounter sync counting must return positive count"
+    );
 
     let candidates = vec![
         ContextResult {
@@ -95,13 +102,19 @@ fn sc3_model_exact_token_budget_enforced() {
             rank: 3.0,
             line_range: (1, 10),
             token_count: 120,
-            match_reason: MatchReason::DependencyNeighbor { from_file: "src/a.rs".into() },
+            match_reason: MatchReason::DependencyNeighbor {
+                from_file: "src/a.rs".into(),
+            },
         },
     ];
 
     // Budget of 120 tokens should include sym_a (50) and sym_b (100 is > 70 remaining, so sym_a only)
     let (selected, total_tokens) = apply_budget(candidates, 120);
-    assert!(total_tokens <= 120, "Total tokens {} exceeded 120", total_tokens);
+    assert!(
+        total_tokens <= 120,
+        "Total tokens {} exceeded 120",
+        total_tokens
+    );
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].symbol_name, "sym_a");
 }
@@ -117,9 +130,22 @@ async fn sc4_research_gate_injects_brief_before_planning() {
         is_available: true,
     };
 
-    let decision = classifier.classify("What is the latest breaking change in reqwest version 0.12?", &hw, &model);
+    let decision = classifier.classify(
+        "What is the latest breaking change in reqwest version 0.12?",
+        &hw,
+        &model,
+    );
     assert!(
-        matches!(decision, RoutingDecision::LocalStandard { research_required: true, .. } | RoutingDecision::LocalLite { research_required: true, .. }),
+        matches!(
+            decision,
+            RoutingDecision::LocalStandard {
+                research_required: true,
+                ..
+            } | RoutingDecision::LocalLite {
+                research_required: true,
+                ..
+            }
+        ),
         "Stale/version-specific query must set research_required: true"
     );
 
@@ -135,7 +161,10 @@ async fn sc4_research_gate_injects_brief_before_planning() {
         budget_tier: ContextBudgetTier::LocalStandard,
     };
 
-    let context = engine.build_context_with_research(&query, "session_test").await.unwrap();
+    let context = engine
+        .build_context_with_research(&query, "session_test")
+        .await
+        .unwrap();
     // Verify XML boundary security tag contract
     assert!(
         context.is_empty() || !context.contains("<script>") && !context.contains("javascript:"),
@@ -194,7 +223,10 @@ fn sc5_dependency_graph_retrieval_relevance() {
 
     // Neighbor symbol TokenValidator should be present with rank 3.0
     let neighbor = results.iter().find(|r| r.symbol_name == "TokenValidator");
-    assert!(neighbor.is_some(), "TokenValidator should be retrieved as 1-hop neighbor");
+    assert!(
+        neighbor.is_some(),
+        "TokenValidator should be retrieved as 1-hop neighbor"
+    );
     assert_eq!(neighbor.unwrap().rank, 3.0);
 }
 
@@ -205,18 +237,50 @@ async fn sc6_long_session_memory_retention_across_compactions() {
     let mut engine = ContextEngine::new(&db_path, tmp.path()).unwrap();
     let _ = engine.initialize().unwrap();
 
-    let memory = engine.memory.as_mut().expect("MemoryEngine should be initialized");
+    let memory = engine
+        .memory
+        .as_mut()
+        .expect("MemoryEngine should be initialized");
 
-    let session_id = memory.new_session("Build deterministic local intelligence").unwrap();
+    let session_id = memory
+        .new_session("Build deterministic local intelligence")
+        .unwrap();
 
     // Add session constraints and facts across 3 cycles
-    memory.record(&session_id, agent_rs::context::memory::MemoryKind::Constraint, "Must use Tokio for async runtime").unwrap();
-    memory.record(&session_id, agent_rs::context::memory::MemoryKind::Decision, "D01: Adopt SQLite WAL mode").unwrap();
-    memory.record(&session_id, agent_rs::context::memory::MemoryKind::Decision, "D02: Enforce 40k token budget").unwrap();
+    memory
+        .record(
+            &session_id,
+            agent_rs::context::memory::MemoryKind::Constraint,
+            "Must use Tokio for async runtime",
+        )
+        .unwrap();
+    memory
+        .record(
+            &session_id,
+            agent_rs::context::memory::MemoryKind::Decision,
+            "D01: Adopt SQLite WAL mode",
+        )
+        .unwrap();
+    memory
+        .record(
+            &session_id,
+            agent_rs::context::memory::MemoryKind::Decision,
+            "D02: Enforce 40k token budget",
+        )
+        .unwrap();
 
     // Verify constraints and decisions survive across compaction resume
     let summary = memory.resume_session(&session_id);
-    assert!(summary.contains("Must use Tokio for async runtime"), "Summary should contain constraint");
-    assert!(summary.contains("Adopt SQLite WAL mode"), "Summary should contain decision D01");
-    assert!(summary.contains("Enforce 40k token budget"), "Summary should contain decision D02");
+    assert!(
+        summary.contains("Must use Tokio for async runtime"),
+        "Summary should contain constraint"
+    );
+    assert!(
+        summary.contains("Adopt SQLite WAL mode"),
+        "Summary should contain decision D01"
+    );
+    assert!(
+        summary.contains("Enforce 40k token budget"),
+        "Summary should contain decision D02"
+    );
 }
