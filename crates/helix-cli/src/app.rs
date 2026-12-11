@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::cli::{self, Cli};
 use crate::commands;
-use crate::runtime_client::{
+use helix_core::runtime::client::{
     ExecutionMode, SessionMode, detect_server_flavor, should_enable_tool_grammar,
     system_prompt_for_mode,
 };
@@ -53,8 +53,8 @@ impl App {
     }
 
     async fn init() -> Result<Self, Box<dyn std::error::Error>> {
-        println!("Loading configuration from python runtime...");
-        let mut app_config = config::AppConfig::load_from_python()?;
+        println!("Loading configuration...");
+        let mut app_config = config::AppConfig::load()?;
         let client = Client::builder().user_agent("HelixAgent/0.1.0").build()?;
 
         let probed_caps = config::probe_backend_capabilities(&app_config, &client).await;
@@ -234,6 +234,15 @@ pub async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 commands::models::run(args)
                     .await
                     .map_err(|err| format!("{err:#}"))?;
+                return Ok(());
+            }
+            cli::Command::Doctor(args) => {
+                let exit_code = commands::doctor::run(args)
+                    .await
+                    .map_err(|err| format!("{err:#}"))?;
+                if exit_code != 0 {
+                    std::process::exit(exit_code);
+                }
                 return Ok(());
             }
         }

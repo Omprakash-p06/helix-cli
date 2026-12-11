@@ -41,6 +41,20 @@ impl Cli {
 pub enum Command {
     /// Inspect, sync, and download local models.
     Models(ModelsArgs),
+    /// Diagnose hardware, catalog, and runtime health.
+    Doctor(DoctorArgs),
+}
+
+/// Arguments for `helix doctor`.
+#[derive(Debug, Args)]
+pub struct DoctorArgs {
+    /// Measure live tok/s and validate a synthetic tool call.
+    #[arg(long)]
+    pub probe_runtime: bool,
+
+    /// Emit machine-readable JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Arguments for `helix models`.

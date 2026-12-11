@@ -45,7 +45,9 @@ impl WorkerPool {
 
         let (tx, rx) = mpsc::channel::<SearchTask>(32);
         for task in tasks {
-            let _ = tx.send(task).await;
+            if tx.send(task).await.is_err() {
+                eprintln!("[WorkerPool] Search queue closed; dropping task.");
+            }
         }
         drop(tx);
 
@@ -102,7 +104,11 @@ impl WorkerPool {
                                 &content_source.content,
                                 0.5,
                             ) {
-                                let _ = store_guard.insert_citation(evidence_id, source_id, None);
+                                if let Err(err) =
+                                    store_guard.insert_citation(evidence_id, source_id, None)
+                                {
+                                    eprintln!("[WorkerPool] Failed to record citation: {err}");
+                                }
                                 processed_count += 1;
                             }
                         }

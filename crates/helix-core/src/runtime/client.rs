@@ -1,6 +1,6 @@
-//! Model-server transport helpers shared by the CLI command handlers.
+//! Model-server transport helpers shared by the CLI and TUI command handlers.
 
-use helix_core::{
+use crate::{
     ChatMessage, ServerFlavor, config, expose_think_blocks, runtime_profile, utils, watchdog,
 };
 use reqwest::Client;
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::thread;
 use std::time::Duration;
 
-pub(crate) static TUI_HTTP_CONNECT_FAILS: std::sync::atomic::AtomicUsize =
+pub static TUI_HTTP_CONNECT_FAILS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 pub async fn detect_server_flavor(client: &Client, base_url: &str) -> ServerFlavor {
@@ -83,7 +83,7 @@ pub fn print_helix_logo(animation: LogoAnimation) {
         }
     }
 
-    println!("Py + Rust Hybrid Agent Stack");
+    println!("Rust-native local AI agent");
 }
 
 pub fn format_visible_output(text: &str, mode: ExecutionMode) -> String {
@@ -260,56 +260,11 @@ pub fn latest_oom_excerpt() -> Option<String> {
     }
 }
 
-pub fn read_config_layer_values() -> (Option<String>, Option<String>) {
-    let candidates = ["scripts/config.py", "../scripts/config.py"];
-    for path in candidates {
-        if let Ok(content) = std::fs::read_to_string(path) {
-            let mut gpu_layers: Option<String> = None;
-            let mut fallback_gpu_layers: Option<String> = None;
-
-            for raw in content.lines() {
-                let line = raw.trim();
-                if line.starts_with('#') {
-                    continue;
-                }
-
-                if gpu_layers.is_none()
-                    && line.starts_with("GPU_LAYERS")
-                    && let Some((_, rhs)) = line.split_once('=')
-                {
-                    gpu_layers = Some(rhs.trim().trim_matches('"').trim_matches('\'').to_string());
-                }
-
-                if fallback_gpu_layers.is_none()
-                    && line.starts_with("FALLBACK_GPU_LAYERS")
-                    && let Some((_, rhs)) = line.split_once('=')
-                {
-                    fallback_gpu_layers =
-                        Some(rhs.trim().trim_matches('"').trim_matches('\'').to_string());
-                }
-            }
-
-            if gpu_layers.is_some() || fallback_gpu_layers.is_some() {
-                return (gpu_layers, fallback_gpu_layers);
-            }
-        }
-    }
-
-    (None, None)
-}
-
 pub fn read_gpu_layer_hint() -> String {
-    let (config_gpu_layers, config_fallback_layers) = read_config_layer_values();
+    let gpu_layers = std::env::var("GPU_LAYERS").unwrap_or_else(|_| "unset".to_string());
 
-    let gpu_layers = std::env::var("GPU_LAYERS")
-        .ok()
-        .or(config_gpu_layers)
-        .unwrap_or_else(|| "unset".to_string());
-
-    let fallback_gpu_layers = std::env::var("FALLBACK_GPU_LAYERS")
-        .ok()
-        .or(config_fallback_layers)
-        .unwrap_or_else(|| "0 (default)".to_string());
+    let fallback_gpu_layers =
+        std::env::var("FALLBACK_GPU_LAYERS").unwrap_or_else(|_| "0 (default)".to_string());
 
     format!(
         "Config values: GPU_LAYERS={}, FALLBACK_GPU_LAYERS={}",
@@ -440,21 +395,12 @@ pub async fn probe_model_chat_ready(client: &Client, app_config: &config::AppCon
     }
 }
 
-pub fn resolve_server_launch_context() -> Option<(&'static str, &'static str)> {
-    if std::path::Path::new("scripts/start_server.py").exists() {
-        return Some((".", "scripts/start_server.py"));
-    }
-    if std::path::Path::new("../scripts/start_server.py").exists() {
-        return Some(("..", "scripts/start_server.py"));
-    }
-    None
-}
-
 pub fn open_log_file(path: &str) -> Option<std::fs::File> {
     if let Some(parent) = std::path::Path::new(path).parent()
         && !parent.as_os_str().is_empty()
+        && let Err(err) = std::fs::create_dir_all(parent)
     {
-        let _ = std::fs::create_dir_all(parent);
+        eprintln!("[Logs] Could not create {}: {err}", parent.display());
     }
 
     std::fs::OpenOptions::new()
@@ -468,7 +414,7 @@ pub async fn maybe_boot_model_server(
     client: &Client,
     app_config: &config::AppConfig,
     watchdog: &mut watchdog::Watchdog,
-    profile: &runtime_profile::RuntimeProfile,
+    _profile: &runtime_profile::RuntimeProfile,
 ) -> bool {
     if probe_model_chat_ready(client, app_config).await {
         watchdog.on_success();
@@ -484,35 +430,12 @@ pub async fn maybe_boot_model_server(
     let (state, msg) = watchdog.on_failure();
     println!("[Watchdog] {} - Status: {:?}", msg, state);
 
-    let (project_dir, script_rel_path) = match resolve_server_launch_context() {
-        Some(ctx) => ctx,
-        None => return false,
-    };
-
-    let stdout_path = format!("{}/logs/start_server.stdout.log", project_dir);
-    let stderr_path = format!("{}/logs/start_server.stderr.log", project_dir);
-
-    let mut cmd = std::process::Command::new("python");
-    cmd.current_dir(project_dir).arg(script_rel_path);
-
-    // Apply profile settings (PERF-04)
-    let settings = profile.settings(num_cpus::get(), app_config.context_size);
-
-    cmd.env("HELIX_RUNTIME_PROFILE", profile.as_str())
-        .env("HELIX_BATCH_SIZE", settings.batch_size.to_string())
-        .env("HELIX_UBATCH_SIZE", settings.ubatch_size.to_string())
-        .env("HELIX_CPU_THREADS", settings.cpu_threads.to_string())
-        .env("HELIX_CONTEXT_SIZE", settings.context_size.to_string());
-
-    if let Some(stdout_file) = open_log_file(&stdout_path) {
-        cmd.stdout(std::process::Stdio::from(stdout_file));
-    }
-
-    if let Some(stderr_file) = open_log_file(&stderr_path) {
-        cmd.stderr(std::process::Stdio::from(stderr_file));
-    }
-
-    if cmd.spawn().is_err() {
+    let orchestration =
+        crate::runtime::magnitude::default_profile(&app_config.model_name, app_config.context_size);
+    if crate::runtime::magnitude::ensure_magnitude_running(&app_config.model_name, &orchestration)
+        .await
+        .is_err()
+    {
         return false;
     }
 

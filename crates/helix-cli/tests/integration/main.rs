@@ -19,6 +19,7 @@ mod eval_suite_rollback;
 mod eval_suite_security;
 mod eval_suite_tool_call;
 mod gsd_removal_validation;
+mod magnitude_probe;
 mod model_hub_battery;
 mod model_hub_disk_guard;
 mod os_diagnostics_integration;

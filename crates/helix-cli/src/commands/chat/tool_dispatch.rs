@@ -18,12 +18,12 @@ use super::format::{
 };
 use super::{TurnContext, send_event};
 use crate::app::App;
-use crate::runtime_client::{
+use crate::tui::{self, ToolResultInfo, TuiEvent};
+use helix_core::runtime::client::{
     GenerationSignal, TUI_HTTP_CONNECT_FAILS, chat_max_tokens, is_model_server_reachable,
     latest_oom_excerpt, read_gpu_layer_hint, send_with_recovery, should_replay_final_content,
     should_retry_non_stream_after_stream_error,
 };
-use crate::tui::{self, ToolResultInfo, TuiEvent};
 
 /// Outcome of the deterministic routing pre-check.
 pub(crate) enum RouteOutcome {
@@ -151,7 +151,7 @@ impl TurnStreamState {
     fn apply_choice(
         &mut self,
         choice: &Value,
-        mode: crate::runtime_client::ExecutionMode,
+        mode: helix_core::runtime::client::ExecutionMode,
         event_tx: &UnboundedSender<TuiEvent>,
     ) {
         if let Some((text, kind, deltas)) = parse_choice(choice, mode) {

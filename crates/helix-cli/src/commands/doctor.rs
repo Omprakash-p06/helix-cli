@@ -1,0 +1,170 @@
+//! `helix doctor`: environment, catalog, and runtime health checks.
+
+use anyhow::Result;
+use helix_core::model_hub::{ModelCatalog, detect_hardware};
+use helix_core::runtime::{MagnitudeRuntime, ProbeReport, ToolCalling, verify_tool_calling};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::cli::DoctorArgs;
+
+/// Every check passed.
+pub const EXIT_OK: i32 = 0;
+/// Warnings only (degraded but usable).
+pub const EXIT_DEGRADED: i32 = 1;
+/// At least one blocking failure.
+pub const EXIT_UNHEALTHY: i32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Serialize)]
+struct Check {
+    name: &'static str,
+    status: Status,
+    detail: String,
+}
+
+impl Check {
+    fn new(name: &'static str, status: Status, detail: impl Into<String>) -> Self {
+        Self {
+            name,
+            status,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// Run all doctor checks and return the process exit code.
+pub async fn run(args: DoctorArgs) -> Result<i32> {
+    let mut checks = Vec::new();
+
+    let hardware = detect_hardware();
+    checks.push(Check::new(
+        "hardware",
+        Status::Ok,
+        format!(
+            "{} cores, {:.1} GB RAM, {:.1} GB VRAM, {:.1} GB free, {}",
+            hardware.cpu_cores,
+            hardware.ram_gb,
+            hardware.vram_gb,
+            hardware.free_disk_gb,
+            if hardware.on_battery { "battery" } else { "AC" }
+        ),
+    ));
+
+    match ModelCatalog::open() {
+        Ok(catalog) => {
+            let models = catalog.list_models().unwrap_or_default();
+            let status = if models.is_empty() {
+                Status::Warn
+            } else {
+                Status::Ok
+            };
+            checks.push(Check::new(
+                "catalog",
+                status,
+                format!("{} models at {}", models.len(), catalog.path().display()),
+            ));
+        }
+        Err(err) => checks.push(Check::new(
+            "catalog",
+            Status::Fail,
+            format!("cannot open catalog: {err}"),
+        )),
+    }
+
+    let runtime = MagnitudeRuntime::new();
+    let endpoint = runtime.endpoint().to_string();
+    let healthy = runtime.is_healthy().await;
+    checks.push(Check::new(
+        "runtime",
+        if healthy { Status::Ok } else { Status::Fail },
+        format!(
+            "{endpoint} ({})",
+            if healthy {
+                "healthy"
+            } else {
+                "unreachable; start `magnitude serve`"
+            }
+        ),
+    ));
+
+    if args.probe_runtime {
+        if healthy {
+            match verify_tool_calling(&endpoint, &model_name_hint()).await {
+                Ok(report) => checks.push(probe_check(&report)),
+                Err(err) => checks.push(Check::new(
+                    "tool_probe",
+                    Status::Fail,
+                    format!("probe failed: {err}"),
+                )),
+            }
+        } else {
+            checks.push(Check::new(
+                "tool_probe",
+                Status::Fail,
+                "skipped: runtime is not reachable",
+            ));
+        }
+    }
+
+    let exit_code = overall_exit_code(&checks);
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "checks": checks,
+                "exit_code": exit_code,
+            }))?
+        );
+    } else {
+        for check in &checks {
+            let marker = match check.status {
+                Status::Ok => "[ok]  ",
+                Status::Warn => "[warn]",
+                Status::Fail => "[fail]",
+            };
+            println!("{marker} {:<10} {}", check.name, check.detail);
+        }
+    }
+
+    Ok(exit_code)
+}
+
+fn probe_check(report: &ProbeReport) -> Check {
+    let status = match report.tool_calling {
+        ToolCalling::Verified => Status::Ok,
+        ToolCalling::Degraded => Status::Warn,
+    };
+    let detail = match &report.detail {
+        Some(detail) => format!(
+            "{:.1} tok/s, tool calling {:?} ({detail})",
+            report.tok_per_sec, report.tool_calling
+        ),
+        None => format!(
+            "{:.1} tok/s, tool calling {:?}",
+            report.tok_per_sec, report.tool_calling
+        ),
+    };
+    Check::new("tool_probe", status, detail)
+}
+
+fn overall_exit_code(checks: &[Check]) -> i32 {
+    if checks.iter().any(|check| check.status == Status::Fail) {
+        EXIT_UNHEALTHY
+    } else if checks.iter().any(|check| check.status == Status::Warn) {
+        EXIT_DEGRADED
+    } else {
+        EXIT_OK
+    }
+}
+
+fn model_name_hint() -> String {
+    std::env::var("HELIX_MODEL_NAME").unwrap_or_else(|_| "local-model".to_string())
+}

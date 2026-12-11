@@ -84,7 +84,7 @@ fn sc5_data_uri_in_html_stripped() {
 /// Blocklist is defined by the Rust policy engine (source-code assertion)
 #[test]
 fn sc6_blocklist_defined_in_policy_engine() {
-    let policy = read("../helix-core/src/security/policy.rs");
+    let policy = read("../helix-core/src/security/policy/commands.rs");
     assert!(
         policy.contains("BLOCKED_COMMAND_PATTERNS"),
         "BLOCKED_COMMAND_PATTERNS must exist in the policy engine"
@@ -111,7 +111,7 @@ fn sc6_policy_module_denies_write_in_readonly() {
 /// DANGEROUS_COMMANDS list is present in the policy engine (belt-and-suspenders with blocklist)
 #[test]
 fn sc6_dangerous_commands_list_exists() {
-    let policy = read("../helix-core/src/security/policy.rs");
+    let policy = read("../helix-core/src/security/policy/commands.rs");
     assert!(
         policy.contains("DANGEROUS_COMMANDS"),
         "DANGEROUS_COMMANDS must exist in the policy engine"

@@ -6,7 +6,7 @@ use helix_core::ChatMessage;
 use reqwest::Client;
 use serde_json::{Value, json};
 
-use crate::runtime_client::{
+use helix_core::runtime::client::{
     ExecutionMode, extract_stream_tool_calls, extract_visible_stream_choice_text,
     format_visible_output,
 };

@@ -17,14 +17,14 @@ use super::{
     user_message,
 };
 use crate::app::App;
-use crate::runtime_client::{
+use crate::tui::api::ConnectionState;
+use crate::tui::{self, TuiEvent};
+use crate::{input, tui as tui_module};
+use helix_core::runtime::client::{
     ExecutionMode, LogoAnimation, SessionMode, chat_max_tokens, print_helix_logo,
     read_gpu_layer_hint, send_with_recovery, should_retry_non_stream_after_stream_error,
     sync_system_prompt_message,
 };
-use crate::tui::api::ConnectionState;
-use crate::tui::{self, TuiEvent};
-use crate::{input, tui as tui_module};
 
 /// Run the ratatui TUI until the user quits.
 pub async fn run_tui(

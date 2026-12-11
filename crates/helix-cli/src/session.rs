@@ -108,7 +108,9 @@ fn save_to_path(
         .map_err(|e| format!("Failed to sync session payload: {}", e))?;
 
     fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
+        if let Err(cleanup_err) = fs::remove_file(&tmp_path) {
+            eprintln!("[Session] Failed to remove temporary file: {cleanup_err}");
+        }
         format!("Failed to finalize session save: {}", e)
     })
 }

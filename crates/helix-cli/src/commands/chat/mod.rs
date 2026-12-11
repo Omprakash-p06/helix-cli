@@ -17,11 +17,11 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::App;
-use crate::runtime_client::{
-    ExecutionMode, should_enable_tool_grammar, sync_system_prompt_message, system_prompt_for_mode,
-};
 use crate::tui::TuiEvent;
 use crate::tui::api::ConnectionState;
+use helix_core::runtime::client::{
+    ExecutionMode, should_enable_tool_grammar, sync_system_prompt_message, system_prompt_for_mode,
+};
 
 /// Bundles everything one model turn needs so the streaming loops stay readable.
 pub(crate) struct TurnContext<'a> {
