@@ -68,9 +68,9 @@ Because development happens on a laptop with limited disk space and AI coding ag
 
 ### Functional Requirements
 * **FR-1 (Hardware, Disk & Power Profiler):** Detect CPU cores/ISA, system RAM, GPU VRAM, free disk space (GB), and AC/battery power status.
-* **FR-2 (Composite Model Ranker):** Fetch latest open-weight model catalog + Coding (LiveCodeBench/SWE-bench) and Math (MATH/AIME) scores; rank compatible models via:
+* **FR-2 (Composite Model Ranker):** Maintain a versioned seed catalog (`crates/helix-core/data/model_catalog.json`) + `helix models sync` refresh (configurable manifest URL or Hugging Face Hub API `/api/models?filter=gguf&sort=downloads`) cached in `catalog.redb` (`CATALOG_MODELS`), with Coding (LiveCodeBench/SWE-bench) and Math (MATH/AIME) scores; rank compatible models via:
   $$\text{Score} = 0.40 \cdot \text{Norm}(\text{tok/s}) + 0.35 \cdot \text{Coding} + 0.25 \cdot \text{Math}$$
-  Apply a $0.6\times$ penalty to SSD-offloaded MoE models when running on battery power.
+  Apply a $0.6\times$ penalty to SSD-offloaded MoE models when running on battery power. (See §7.2.1 for exact upstream sources and `redb` table schemas.)
 * **FR-3 (Pre-Download Orchestration Spec Reader):** Fetch `config.json`, `tokenizer_config.json`, and `generation_config.json` from Hugging Face *before* downloading model weights to auto-detect `ToolCallFormat`, `max_context`, MoE status, and sampling parameters.
 * **FR-4 (Managed Runtime & Smoke Probe):** Manage `magnitude serve` lifecycle on `127.0.0.1:10100`, run a 10-second live `tok/s` + 1-shot synthetic tool-call JSON probe, and auto-fallback to `llama-server` if unsupported or degraded.
 * **FR-5 (Sandboxed OS & Git Review Agent — Phase 2):** Execute file edits, disk cleanup, `git commit`, PR creation, and iterative diff-based PR reviews via `rmcp` + `gix`, strictly gated by `security/policy.rs` and `agent_core/repair/snapshots.rs`.
@@ -85,45 +85,67 @@ Because development happens on a laptop with limited disk space and AI coding ag
 
 ---
 
-## 5. Dependencies (Latest — Dec 2026)
+## 5. Dependencies & Version Progression
 
-### Workspace Root `Cargo.toml`
+### Workspace Version Progression (`[workspace.package] version`)
+* **Current (`Cargo.toml` baseline):** `0.1.0`
+* **Target progression:** `2.0.0-alpha.1` (Phase 0 tag) → `2.0.0` (Phase 1) → `2.1.0` (Phase 2) → `2.2.0` (Phase 3)
+
+### Reconciled Workspace Root `Cargo.toml`
+Pinned versions below preserve existing `Cargo.toml` floors (never downgrade `sysinfo` or `rusqlite`) while separating Phase 1 prep-PR upgrades and new Phase 1–2 crates (checked via `cratesio-mcp`):
+
 ```toml
 [workspace]
 resolver = "2"
 members = ["crates/helix-core", "crates/helix-cli", "crates/helix-gui"]
 default-members = ["crates/helix-core", "crates/helix-cli"]
 
+[workspace.package]
+version = "2.0.0-alpha.1" # -> "2.0.0" (Phase 1) -> "2.1.0" (Phase 2) -> "2.2.0" (Phase 3)
+edition = "2024"
+
 [workspace.dependencies]
-tokio = { version = "1", features = ["full"] }
-tokio-util = { version = "0.7", features = ["rt"] }
+# --- Already pinned in Cargo.toml (preserve current floors) ---
+async-trait = "0.1"
+bollard = "0.20.2"
+chrono = "0.4.44"
 clap = { version = "4.5", features = ["derive"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
-eventsource-stream = "0.2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sysinfo = "0.33"
-redb = "2.4"                                                                 # Pure-Rust ACID KV store (replaces C SQLite)
-minijinja = "2"                                                              # Native HF Jinja2 chat template parser
-rmcp = { version = "0.16", features = ["client", "transport-child-process"] }
-gix = { version = "0.70", default-features = false, features = ["status", "diff"] }
+futures-util = "0.3"
 ignore = "0.4"
+rusqlite = { version = "0.39.0", features = ["bundled"] } # Retained ONLY for context/ FTS5 & audit.rs
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+sysinfo = "0.38.4"
+tokio = { version = "1.43.0", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+tree-sitter = "0.24"
+tree-sitter-rust = "0.23"
+
+# --- Phase 1 Prep PR upgrades & removals ---
+# reqwest: switch from default native-tls to pure-Rust rustls-tls to drop openssl-sys
+reqwest = { version = "0.12.9", default-features = false, features = ["json", "rustls-tls", "stream"] }
+ratatui = "0.29"    # Upgrade from current 0.26 in dedicated Phase 1 prep PR
+crossterm = "0.28"  # Upgrade from current 0.27 in dedicated Phase 1 prep PR (verify tui-input compat)
+# Remove in Phase 1 (Wave 5.2): `axum = "0.7"` and `tower-http = "0.5"` (deleted with server.rs & commands/web.rs)
+
+# --- New crates for Phase 1 (model_hub/ & runtime/) ---
+redb = "5.0"                                                                  # Pure-Rust KV store (~/.local/share/helix/catalog.redb)
+minijinja = "3.1"                                                             # Native HF Jinja2 chat template parser
+eventsource-stream = "0.2"                                                    # SSE streaming for :10100 runtime
+anyhow = "1.0"
+thiserror = "2.0"
+
+# --- New crates for Phase 2 (MCP harness, git review, AST search) ---
+rmcp = { version = "3.13", features = ["client", "transport-child-process"] }
+gix = { version = "0.91", default-features = false, features = ["status", "diff"] }
 grep-searcher = "0.1"
-ast-grep-core = "0.36"
-ratatui = "0.29"
-crossterm = "0.28"
-anyhow = "1"
-thiserror = "2"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ast-grep-core = "0.51"
 ```
 
 ### `crates/helix-gui/Cargo.toml` (Phase 3 — Isolated from CLI builds)
 ```toml
 [dependencies]
 helix-core = { path = "../helix-core" }
-gpui = "0.2"
-gpui-kit = "0.13"
+gpui-kit = "0.13" # Umbrella crate pinning matching gpui + gpui-base + gpui-component + assets (no standalone gpui pin)
 ```
 
 ### External Managed Binaries
@@ -240,6 +262,33 @@ pub async fn fetch_orchestration_spec(
 }
 ```
 
+### 7.2.1 Benchmark & Catalog Data Sources + `redb` Schema (`crates/helix-core/src/model_hub/catalog.rs`)
+
+#### Upstream Data Sources
+1. **Curated Benchmark Manifest (checked in + remote sync):**
+   * Ship a versioned seed catalog at `crates/helix-core/data/model_catalog.json` containing top open-weight models with:
+     * `repo_id`, `family`, `param_count_b`, `active_params_b`, `quant_sizes_gb`, `coding_score` (LiveCodeBench / SWE-bench), `math_score` (MATH / AIME), `min_vram_gb`, and `requires_ssd_offload`.
+   * `helix models sync` refreshes `CATALOG_MODELS` from a configurable manifest URL (`HELIX_CATALOG_URL` or config file) or falls back to the Hugging Face Hub API (`GET https://huggingface.co/api/models?filter=gguf&sort=downloads`) merged with seed benchmark scores.
+2. **Pre-Download Spec Cache:**
+   * `spec_reader::fetch_orchestration_spec` fetches `config.json`, `tokenizer_config.json`, and `generation_config.json` from `https://huggingface.co/{repo_id}/resolve/main/{file}` and caches the parsed `OrchestrationProfile` in `redb` with a **7-day (`604_800s`) TTL**.
+
+#### Exact `redb` Tables (`~/.local/share/helix/catalog.redb`)
+```rust
+use redb::TableDefinition;
+
+/// Key: `repo_id` (e.g. "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF")
+/// Value: JSON-serialized `ModelCandidate` (including benchmark & quant metadata)
+pub const CATALOG_MODELS: TableDefinition<&str, &[u8]> = TableDefinition::new("catalog_models");
+
+/// Key: `repo_id`
+/// Value: JSON-serialized `CachedSpec { fetched_at_unix: u64, profile: OrchestrationProfile }` (7-day TTL)
+pub const ORCHESTRATION_SPECS: TableDefinition<&str, &[u8]> = TableDefinition::new("orchestration_specs");
+
+/// Key: `"{repo_id}@{runtime}"` (e.g. "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF@magnitude")
+/// Value: JSON-serialized `ProbeResult { tok_per_sec: f32, tool_call_ok: bool, measured_at_unix: u64 }`
+pub const LOCAL_PROBES: TableDefinition<&str, &[u8]> = TableDefinition::new("local_probes");
+```
+
 ### 7.3. Composite Model Ranker (`crates/helix-core/src/model_hub/ranker.rs`)
 ```rust
 use super::profiler::HardwareProfile;
@@ -292,10 +341,12 @@ helix-cli/
 ├── Cargo.toml                     # Workspace root (default-members = helix-core, helix-cli)
 ├── clippy.toml                    # Scaffolded by ohmyrust
 ├── deny.toml                      # License & vulnerability bans
-├── renovate.json                  # Weekly grouped dependency updates
+├── renovate.json                  # Weekly grouped dependency updates (Phase 1)
+├── deploy/
+│   └── Dockerfile                 # Multi-stage distroless image (Deferred to v2.1.0)
 ├── .github/workflows/
-│   ├── ci.yml                     # fmt, clippy, test, cargo-audit
-│   └── release.yml                # Cross-platform stripped binaries
+│   ├── ci.yml                     # fmt, clippy, test, cargo-audit, cargo-machete, ohmyrust audit
+│   └── release.yml                # cargo-dist stripped binaries on v* tags (Phase 1)
 ├── docs/adr/
 │   ├── 001-magnitude-runtime.md
 │   ├── 002-python-and-webui-removal.md
@@ -304,17 +355,19 @@ helix-cli/
 └── crates/
     ├── helix-core/
     │   ├── Cargo.toml
+    │   ├── data/
+    │   │   └── model_catalog.json # Seed open-weight model catalog + benchmark scores
     │   ├── src/
     │   │   ├── lib.rs
     │   │   ├── config.rs
-    │   │   ├── audit.rs
+    │   │   ├── audit.rs           # Keeps rusqlite (tamper-evident hash-chained logs)
     │   │   ├── model_hub/
     │   │   │   ├── mod.rs
     │   │   │   ├── profiler.rs
     │   │   │   ├── spec_reader.rs
-    │   │   │   ├── catalog.rs     # redb cache
+    │   │   │   ├── catalog.rs     # Pure-Rust redb cache (~/.local/share/helix/catalog.redb)
     │   │   │   └── ranker.rs
-    │   │   ├── runtime/
+    │   │   ├── runtime/           # Replaces legacy helix-cli/src/runtime_client.rs
     │   │   │   ├── mod.rs
     │   │   │   ├── magnitude.rs
     │   │   │   ├── llamacpp.rs
@@ -323,19 +376,23 @@ helix-cli/
     │   │   │   ├── mod.rs
     │   │   │   ├── fs.rs
     │   │   │   ├── shell.rs
-    │   │   │   └── mcp_bridge.rs
-    │   │   ├── agent_core/        # diagnostics/, repair/, routing/, git_reviewer.rs
-    │   │   ├── context/           # indexer.rs (ignore + ast-grep), memory.rs
-    │   │   └── security/          # sandbox.rs, policy.rs, capabilities.rs
+    │   │   │   └── mcp_bridge.rs  # Phase 2 (rmcp)
+    │   │   ├── agent_core/        # diagnostics/, repair/, routing/, git_reviewer.rs (Phase 2)
+    │   │   ├── context/           # indexer.rs, memory.rs (keeps rusqlite FTS5), retrieval.rs
+    │   │   └── security/
+    │   │       ├── sandbox.rs
+    │   │       ├── capabilities.rs
+    │   │       └── policy/        # Split from >800-LOC policy.rs: mod.rs, rules.rs, path_guard.rs
     │   └── tests/
     ├── helix-cli/
-    │   ├── Cargo.toml
-    │   └── src/
-    │       ├── main.rs            # < 150 lines
-    │       ├── cli.rs
-    │       ├── commands/          # chat.rs, doctor.rs, models.rs, review.rs
-    │       └── tui/               # Consolidated from legacy 79KB tui.rs
-    └── helix-gui/                 # Phase 3: gpui + gpui-kit (excluded from default builds)
+    │   ├── Cargo.toml             # Binary: helix-agent (expose/alias `helix` CLI surface in Phase 1)
+    │   ├── src/
+    │   │   ├── main.rs            # < 150 lines (currently 9 lines)
+    │   │   ├── cli.rs
+    │   │   ├── commands/          # mod.rs, chat/{mod,session_loop,tool_dispatch,format}.rs, audit.rs, doctor.rs, models.rs, review.rs (Phase 2)
+    │   │   └── tui/               # mod.rs, runner.rs, render.rs, widgets/{chat,status,palette,approval}.rs, state.rs, events.rs, commands.rs, approval.rs, themes.rs, api.rs
+    │   └── tests/integration/     # Consolidated single binary (`autotests = false`)
+    └── helix-gui/                 # Phase 3: gpui-kit (excluded from default-members)
         ├── Cargo.toml
         └── src/main.rs
 ```
@@ -368,29 +425,10 @@ helix-cli/
 
 ## 11. CI/CD Pipeline Standards
 
-```yaml
-# .github/workflows/ci.yml
-name: CI
-on: [push, pull_request]
-
-jobs:
-  rust-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-```
-* **Dependency Freshness:** Configure `renovate.json` for weekly grouped Rust & GitHub Actions PRs.
-* **Release (`release.yml` on tag `v*`):** Use `cargo-dist` to build stripped static binaries for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`.
+CI and release jobs follow the concrete artifact specs in **§19**:
+* **PR & Push Gate (`.github/workflows/ci.yml`):** Installs `clang` + `mold`, caches with `Swatinem/rust-cache@v2`, runs `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo machete`, `rustsec/audit-check@v2`, and `ohmyrust audit --cwd . --format github`. Drop `test-python` once Wave 5.2 deletes `scripts/` and `tests/`.
+* **Dependency Freshness (`renovate.json`):** Weekly grouped Rust & GitHub Actions PRs (see §19.2).
+* **Release (`.github/workflows/release.yml` on tag `v*`):** Uses `cargo-dist` to build stripped static binaries for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc` (see §19.4).
 
 ---
 
@@ -405,8 +443,8 @@ jobs:
 
 ## 13. Deployment Platform
 
-* **Primary:** Native single binary distributed via **GitHub Releases**, **Cargo** (`cargo install helix-cli`), and **Homebrew**.
-* **Secondary (Headless/Remote):** Minimal distroless **Docker** image (`ghcr.io/omprakash-p06/helix-cli`) for running `helix` + `magnitude serve` on remote Linux workstations.
+* **Primary (`v2.0.0`):** Native single binary distributed via **GitHub Releases** (`cargo-dist`), **Cargo** (`cargo install helix-cli`), and **Homebrew**.
+* **Secondary (Headless/Remote — Deferred to `v2.1.0`):** Minimal distroless **Docker** image (`ghcr.io/omprakash-p06/helix-cli` built from `deploy/Dockerfile`) for running `helix` + `magnitude serve` on remote Linux workstations. Explicitly out of scope for `v2.0.0`.
 
 ---
 
@@ -427,10 +465,11 @@ Delivery is organized as four tagged milestones. A tag is cut only when every ex
 ### 14.2 `v2.0.0` — Hardware-Adaptive Local Runtime
 
 **Exit criteria**
-- `model_hub/` is complete: `profiler.rs`, `spec_reader.rs`, `ranker.rs`, and the `redb` model catalog.
-- `runtime/` is complete: `magnitude.rs` managing `:10100`, `llamacpp.rs` fallback, and `probe.rs` performing a 10-second `tok/s` measurement plus 1-shot tool-call verification.
-- The legacy Python layer is deleted: `scripts/`, `setup.py`, and `start.py`.
-- A single-binary release is produced via `cargo-dist`.
+- `model_hub/` is complete (`profiler.rs`, `spec_reader.rs`, `ranker.rs`, `catalog.rs` `redb` tables, `data/model_catalog.json`) and `helix doctor` / `helix models` contracts (§18) pass tests.
+- `runtime/` is complete (`magnitude.rs` on `:10100`, `llamacpp.rs` fallback, `probe.rs` 10-second `tok/s` + 1-shot tool-call verification), replacing `helix-cli/src/runtime_client.rs`.
+- Wave 5.2 cleanup is complete: `scripts/`, `tests/`, `server.rs`, `commands/web.rs`, `axum`, and `tower-http` removed; `reqwest` switched to `rustls-tls` (§16).
+- Code hygiene targets (§17) met: `chat.rs`, `tui/`, and `policy.rs` split below 500 LOC/file and `ohmyrust audit --cwd .` passes with **0 errors**.
+- `docs/adr/001`–`004`, `renovate.json`, updated `.github/workflows/ci.yml`, and `.github/workflows/release.yml` (`cargo-dist` single-binary release) are live (§19).
 
 **Git tag:** `v2.0.0`
 
@@ -438,8 +477,9 @@ Delivery is organized as four tagged milestones. A tag is cut only when every ex
 
 **Exit criteria**
 - `rmcp` client integrated with the official MCP servers `server-filesystem`, `server-git`, and `server-github`.
-- `gix` (gitoxide) diff parser wired into `agent_core/git_reviewer.rs`.
-- Every reviewer action is gated by `security/policy.rs` + `tui/approval.rs` + `agent_core/repair/snapshots.rs`.
+- `gix` (gitoxide) diff parser wired into `agent_core/git_reviewer.rs` and exposed via `helix review` (§18.3).
+- Every reviewer action is gated by `security/policy/` + `tui/approval.rs` + `agent_core/repair/snapshots.rs` + `audit.rs`.
+- Minimal distroless Docker image (`deploy/Dockerfile` → `ghcr.io/omprakash-p06/helix-cli`) implemented and published.
 
 **Git tag:** `v2.1.0`
 
@@ -476,3 +516,135 @@ Depend on the umbrella **`gpui-kit`** crate. It pins matching `gpui` snapshots t
 
 - Write headless interaction tests with `gpui_kit::test` covering keyboard shortcuts, Escape overlay dismissal, and approval button states.
 - These tests must run in CI without a display server.
+
+---
+
+## 16. v1 Legacy Migration & Deprecation Matrix
+
+This matrix resolves every remaining v1 vs. v2 overlap in `Cargo.toml` and `crates/`:
+
+| Legacy Component / Dep | Current Location / Pin | Target Phase | Migration / Deprecation Action |
+| :--- | :--- | :--- | :--- |
+| **`rusqlite` (SQLite + FTS5)** | `Cargo.toml`, `crates/helix-core/src/context/{indexer.rs, memory.rs}`, `audit.rs` | Keep in `v2.0+` (Split storage) | **Keep `rusqlite`** in `context/` (FTS5 full-text search) and `audit.rs` (existing tamper-evident hash-chained tables). Use pure-Rust **`redb`** (`~/.local/share/helix/catalog.redb`) for all new Phase 1+ caches (`model_hub/catalog.rs`). Never introduce new SQLite dependencies. |
+| **Legacy Web Server (`server.rs`, `commands/web.rs`)** | `crates/helix-cli/src/server.rs`, `commands/web.rs`, `axum = "0.7"`, `tower-http = "0.5"` | Phase 1 (Wave 5.2) | Delete `server.rs`, `commands/web.rs`, and remove `axum` + `tower-http` from root `Cargo.toml` and `crates/helix-cli/Cargo.toml` (`web-ui/` is already deleted, and `helix-gui` calls `helix-core` in-process). |
+| **CLI Runtime Client (`runtime_client.rs`)** | `crates/helix-cli/src/runtime_client.rs` | Phase 1 (`v2.0.0`) | Replace with `crates/helix-core/src/runtime/{mod.rs, magnitude.rs, llamacpp.rs, probe.rs}`; wire `commands/chat.rs` and `tui/` to `helix-core::runtime`, then delete `crates/helix-cli/src/runtime_client.rs`. |
+| **TLS Stack (`reqwest` default features)** | `Cargo.toml`: `reqwest = { version = "0.12.9", features = ["json", "stream"] }` | Phase 1 Prep PR | Switch to `default-features = false, features = ["json", "rustls-tls", "stream"]` to drop `native-tls` / `openssl-sys` and eliminate `OPENSSL_SYS_DEP` warnings. |
+| **Python Layer (`scripts/`, `tests/`)** | Repo root `scripts/`, `tests/`, `test-python` CI job | Phase 1 (Wave 5.2) | Delete `scripts/`, `tests/`, and remove `test-python` from `.github/workflows/ci.yml` once `model_hub/` and `runtime/` pass all Phase 1 Rust tests. |
+| **TUI Crate Upgrades (`ratatui`, `crossterm`)** | `Cargo.toml`: `ratatui = "0.26"`, `crossterm = "0.27"` | Phase 1 Prep PR | Upgrade `ratatui` `0.26 → 0.29` and `crossterm` `0.27 → 0.28` in a dedicated prep PR (checking `tui-input` compatibility) before building new `models`/`doctor` views. |
+| **Distroless Docker Image (`deploy/Dockerfile`)** | Not yet created | Deferred to `v2.1.0` | Explicitly deferred out of `v2.0.0` (`v2.0.0` ships native `cargo-dist` single binaries only; `deploy/Dockerfile` + `ghcr.io/omprakash-p06/helix-cli` workflow land in `v2.1.0`). |
+
+---
+
+## 17. Code Hygiene & Monolith Split Schedule
+
+Before starting Phase 1 feature modules, resolve the remaining legacy `ohmyrust` findings (`86` errors, `55` warnings baseline) and >800-LOC files on dedicated cleanup PRs:
+
+| Current File | Current LOC / Size | Target Split Layout (Each File `< 500` LOC) | Notes / Target Hygiene Fixes |
+| :--- | :--- | :--- | :--- |
+| `crates/helix-cli/src/commands/chat.rs` | `1,512` LOC (~73 KB) | `crates/helix-cli/src/commands/chat/{mod.rs, session_loop.rs, tool_dispatch.rs, format.rs}` | Replace silent `let _ = ...` channel/IO drops (`SILENT_ERROR_DROP`) with explicit error/debug handling and deduplicate repeated prompt/stream formatting. |
+| `crates/helix-cli/src/tui/mod.rs` & `render.rs` | `1,282` LOC (~50 KB) + `934` LOC (~33 KB) | Extract widgets to `tui/widgets/{chat.rs, status.rs, palette.rs, approval.rs}` and move event loop to `tui/runner.rs` | Move blocking filesystem/process calls off the async loop (`spawn_blocking` / `tokio::fs`), bound TUI channels where applicable, and resolve `SILENT_ERROR_DROP`. |
+| `crates/helix-core/src/security/policy.rs` | `813` LOC (~25 KB) | `crates/helix-core/src/security/policy/{mod.rs, rules.rs, path_guard.rs}` | Separate policy data types/verdicts (`mod.rs`), command rules (`rules.rs`), and workspace path canonicalization (`path_guard.rs`). |
+
+### Milestone `ohmyrust audit --cwd .` Error-Count Targets
+* **Phase 0 Baseline (Current):** `86` errors, `55` warnings (`0` `PROD_UNWRAP` regressions).
+* **After `chat.rs` split + `server.rs` removal:** `<= 40` errors.
+* **Before tagging `v2.0.0`:** **`0` errors** (`SILENT_ERROR_DROP`, `HARDCODED_SECRET`, `PROD_UNWRAP`, `MUTEX_ACROSS_AWAIT`, `UNDOCUMENTED_UNSAFE` all resolved) and all `> 800` LOC production files eliminated.
+
+---
+
+## 18. CLI Command & JSON Output Contracts (`doctor`, `models`, `review`)
+
+> **Binary Naming Note:** `crates/helix-cli/Cargo.toml` currently names the binary `helix-agent`. In Phase 1, expose/alias `helix` (either rename `[[bin]]` or provide both `helix` and `helix-agent` entry points) and wire these `clap` subcommands in `crates/helix-cli/src/cli.rs`.
+
+### 18.1 `helix doctor [--probe-runtime] [--json]`
+Checks host `HardwareProfile`, available disk space (warns if `free_disk_gb < 10.0`, fails if `free_disk_gb < 5.0`), and `magnitude` / `llama-server` binary availability. When `--probe-runtime` is set, connects to `http://127.0.0.1:10100` (or spawns managed runtime if configured) and executes the 10-second `tok/s` + 1-shot `get_disk_usage` JSON tool-call probe.
+* **Exit Codes:**
+  * `0`: Healthy (hardware & disk checks pass; runtime healthy or `--probe-runtime` omitted with runtime binary found)
+  * `1`: Degraded / missing runtime (binary missing, `:10100` unreachable with `--probe-runtime`, or `ToolCalling::Degraded`)
+  * `2`: Hardware / disk check failed (`free_disk_gb < 5.0` or profiler failure)
+* **`--json` Payload Schema:**
+  ```json
+  {
+    "status": "healthy | degraded | failed",
+    "hardware": { "cpu_cores": 12, "ram_gb": 32.0, "vram_gb": 8.0, "free_disk_gb": 42.5, "on_battery": false },
+    "disk_warning": false,
+    "binaries": { "magnitude": "/usr/local/bin/magnitude", "llama_server": null },
+    "probe": { "endpoint": "http://127.0.0.1:10100", "model": "...", "tok_per_sec": 34.2, "tool_call_ok": true }
+  }
+  ```
+
+### 18.2 `helix models <subcommand> [--json]`
+* **`helix models list [--use-case coding|math|general] [--limit N] [--json]`:**
+  * Ranks cached `CATALOG_MODELS` (seeded from `model_catalog.json` if empty) using `ranker::rank_models` (`--use-case` adjusts weights/display; default weights `0.40` speed + `0.35` coding + `0.25` math, with `0.60x` SSD MoE battery penalty).
+  * Output fields per candidate: `repo_id`, `fit_tier` (`vram | ram | ssd_offload | too_large`), `size_gb`, `est_tok_per_sec`, `coding_score`, `math_score`, `composite_score`, `battery_penalized`.
+* **`helix models sync [--json]`:**
+  * Fetches remote manifest (`HELIX_CATALOG_URL`) or HF Hub API (`/api/models?filter=gguf&sort=downloads`) and upserts into `CATALOG_MODELS` in `catalog.redb`. Returns `{ "updated_count": 42, "source": "...", "catalog_path": "..." }`.
+* **`helix models inspect <repo_id> [--json]`:**
+  * Calls `spec_reader::fetch_orchestration_spec` *without* downloading model weights (using `ORCHESTRATION_SPECS` 7-day cache unless expired) and outputs `OrchestrationProfile { repo_id, max_context, is_moe, tool_format, temperature, top_p }`.
+* **`helix models pull <repo_id> [--json]`:**
+  * Reads cached/live `OrchestrationProfile` and candidate size *before* download; **hard-aborts** with non-zero exit if `size_gb + 5.0 > hw.free_disk_gb`; pulls weights via `magnitude` only after pre-download checks succeed.
+* **`helix models bench <repo_id> [--json]`:**
+  * Runs `runtime/probe.rs` (`verify_tool_calling` + 10s `tok/s` measurement) and stores `ProbeResult` under `"{repo_id}@{runtime}"` in `LOCAL_PROBES`.
+
+### 18.3 `helix review [--base <ref>] [--head <ref>] [--post-pr <number>] [--json]` *(Phase 2)*
+* Uses `gix` to diff `--base` (default `origin/main`) against `--head` (default `HEAD`), enriches changed hunks with `ast-grep-core` AST context, and runs `agent_core::git_reviewer::review_diff`.
+* **`--json` Payload Schema:**
+  ```json
+  [
+    {
+      "file": "crates/helix-core/src/example.rs",
+      "line": 42,
+      "severity": "error | warn | info",
+      "message": "Production .unwrap() violates workspace policy; propagate with `?`.",
+      "suggested_patch": "..."
+    }
+  ]
+  ```
+* **Safety Gate:** When `--post-pr <number>` is passed, **every** outbound PR review post MUST pass `security/policy.rs`, display a confirmation prompt in `tui/approval.rs` (or CLI HITL prompt), and record an audit entry in `audit.rs` before calling `server-github` via `rmcp`.
+
+---
+
+## 19. Missing Repository, ADR & CI/CD Artifact Specs
+
+### 19.1 Architecture Decision Records (`docs/adr/`)
+Required files (5-line Context / Decision / Consequences summaries for authoring):
+
+1. **`docs/adr/001-magnitude-runtime.md`**
+   * **Context:** Local coding agents require high-throughput tool calling and large-model execution on consumer laptops with limited VRAM and disk.
+   * **Decision:** Use `magnitude serve` (`127.0.0.1:10100`) as the primary managed runtime (kernel tuning, GPU→RAM→SSD MoE streaming, `DFlash2`) with `llama-server` as an automatic fallback gated by `probe.rs`.
+   * **Consequences:** Single `:10100` OpenAI-compatible runtime surface with hardware-aware fallback; requires managing external `magnitude` binary health in `helix doctor`.
+2. **`docs/adr/002-python-and-webui-removal.md`**
+   * **Context:** Maintaining dual Rust + Python (`scripts/`) runtimes alongside a React/Vite `web-ui/` bloated repo disk usage (~500 MB+ deps) and split logic across languages.
+   * **Decision:** Delete `web-ui/` in Phase 0, delete `scripts/` + Python `tests/` + `server.rs`/`commands/web.rs` in Phase 1 (Wave 5.2) once Rust `model_hub/` and `runtime/` pass tests, while keeping `rusqlite` strictly scoped to existing `context/` FTS5 + `audit.rs` and using `redb` for new caches.
+   * **Consequences:** Single Rust binary (`cargo-dist`) and unified workspace CI; `test-python` CI job is removed at Wave 5.2 completion.
+3. **`docs/adr/003-mcp-tool-harness.md`**
+   * **Context:** Bespoke Rust wrappers for filesystem, Git, and GitHub operations duplicate protocol logic and pull C `libgit2` build overhead.
+   * **Decision:** Adopt `rmcp` in `crates/helix-core/src/tools/mcp_bridge.rs` connected to `server-filesystem`, `server-git`, and `server-github`, paired with pure-Rust `gix` (`gitoxide`) for local diff inspection, all gated through `security/policy.rs`, `approval.rs`, `snapshots.rs`, and `audit.rs`.
+   * **Consequences:** Standardized MCP tool schemas with zero `libgit2` C build cost and preserved HITL + snapshot safety guarantees.
+4. **`docs/adr/004-gpui-workspace-isolation.md`**
+   * **Context:** Desktop GPU/windowing crates (`gpui`, `gpui-kit`, Wayland/X11/Vulkan bindings) slow compilation and balloon `./target` on constrained laptops.
+   * **Decision:** Isolate desktop UI in `crates/helix-gui`, exclude it from `default-members` in root `Cargo.toml`, and depend strictly on the umbrella `gpui-kit` crate plus `.agents/skills/gpui-taste/SKILL.md` rules.
+   * **Consequences:** Everyday `cargo check`/`clippy`/`test` in `helix-core` and `helix-cli` stay fast and lean while allowing opt-in `cargo build -p helix-gui` for Phase 3 desktop builds.
+
+### 19.2 `renovate.json` Spec
+* Weekly schedule (`before 6am on monday`), timezone UTC.
+* Group updates into two weekly PRs:
+  1. `rust-workspace`: Cargo dependencies (`matchManagers: ["cargo"]`, `groupName: "Rust dependencies"`).
+  2. `github-actions`: Workflow actions (`matchManagers: ["github-actions"]`, `groupName: "GitHub Actions"`).
+* Enable Cargo lockfile maintenance (`lockFileMaintenance: { enabled: true }`) and require all CI checks (`ci.yml`) before auto-merge is considered (no unreviewed major bumps auto-merged).
+
+### 19.3 `.github/workflows/ci.yml` Required Additions
+Retain `clang` + `mold` setup, `dtolnay/rust-toolchain@stable`, and `Swatinem/rust-cache@v2`, and add:
+1. **Unused dependency check:** `cargo machete` (install or cache `cargo-machete`; fail on any unused workspace dependency).
+2. **Security advisory audit:** `uses: rustsec/audit-check@v2` with `token: ${{ secrets.GITHUB_TOKEN }}`.
+3. **Static hygiene scan:** `ohmyrust audit --cwd . --format github` (emit GitHub annotations; enforce error ceiling per §17 milestone targets once installed in CI via Node/cargo).
+*(Remove the `test-python` job cleanly when Wave 5.2 deletes `scripts/` and `tests/`.)*
+
+### 19.4 `.github/workflows/release.yml` Spec (`v*` Tags)
+* **Trigger:** `on.push.tags: ["v*"]`.
+* **Tooling:** `cargo-dist` (`dist` plan + build/host/publish workflow).
+* **Target Matrix:**
+  * `x86_64-unknown-linux-gnu`
+  * `aarch64-apple-darwin`
+  * `x86_64-pc-windows-msvc`
+* **Artifacts:** Stripped static CLI archives (`[profile.release]` with `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `opt-level = "z"`), SHA-256 checksums, and Homebrew formula tap update (when configured). Exclude `helix-gui` from CLI `v2.0.0` release binaries until `v2.2.0`.

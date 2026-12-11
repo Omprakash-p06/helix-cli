@@ -96,7 +96,7 @@ Record the score and error count. Compare like-for-like: the post-change count m
 ## 4. Helix-CLI engineering & architecture constraints
 
 - **Workspace Boundaries (Pure Rust)**:
-  - `crates/helix-core`: Core library containing `model_hub/` (hardware profiler, HF `spec_reader`, composite ranker, `redb` catalog), `runtime/` (Magnitude `:10100` daemon + `llama-server` fallback + probe), `security/` (sandbox, policy, capabilities), `context/` (repo indexer, memory, retrieval), `tools/` (`rmcp` bridge, fs, shell), and `agent_core/`. Zero TUI or GUI dependencies.
+  - `crates/helix-core`: Core library containing `model_hub/` (hardware profiler, HF `spec_reader`, composite ranker, `redb` catalog), `runtime/` (Magnitude `:10100` daemon + `llama-server` fallback + probe), `security/` (sandbox, policy, capabilities), `context/` (repo indexer, FTS5 `rusqlite` memory, retrieval), `tools/` (`rmcp` bridge, fs, shell), and `agent_core/`. Zero TUI or GUI dependencies.
   - `crates/helix-cli`: Thin CLI/TUI binary (`clap` + `ratatui`). `main.rs` must stay `< 150` lines (init + dispatch only).
   - `crates/helix-gui` (Phase 2+): Standalone desktop GUI (`gpui` + `gpui-kit`). Excluded from `default-members` in root `Cargo.toml` so CLI/core builds never pull in Wayland/X11/Vulkan crates.
 - **GPUI Design-Taste Gate (Mandatory)**: Any agent working inside `crates/helix-gui` MUST read `.agents/skills/gpui-taste/SKILL.md` before writing or modifying UI code, and MUST keep `crates/helix-gui` excluded from `default-members` in the root `Cargo.toml`.
@@ -106,7 +106,7 @@ Record the score and error count. Compare like-for-like: the post-change count m
   - No `.unwrap()` or `.expect()` in production library/CLI code (`crates/helix-core`, `crates/helix-cli`); propagate errors with `anyhow::Result` or typed `thiserror` enums.
   - Never hold a `std::sync::Mutex` guard across an `.await` point.
   - Never silence dead-code or clippy warnings with `#[allow(dead_code)]` during refactors—delete unreachable code and unused dependencies (`cargo machete`).
-  - Prefer pure-Rust crates over C-bound equivalents (`redb` over bundled SQLite, `gix` over `git2`, `rustls-tls` over OpenSSL) to minimize compile time and `./target` bloat.
+  - **Storage & Pure-Rust Crate Boundary:** `crates/helix-core/src/context/{indexer.rs, memory.rs}` and `audit.rs` **keep `rusqlite`** (required for FTS5 full-text search and existing tamper-evident audit tables). All new Phase 1+ caches (`model_hub/catalog.rs`) MUST use pure-Rust **`redb`** (`~/.local/share/helix/catalog.redb`). For all new dependencies, prefer pure-Rust crates (`redb`, `gix` over `git2`, `rustls-tls` over OpenSSL) to minimize compile time and `./target` bloat.
 - **Pre-Download & Disk Safety Invariants**:
   - `model_hub/spec_reader.rs` MUST fetch and parse `config.json`, `tokenizer_config.json`, and `generation_config.json` from Hugging Face *before* downloading any model weights.
   - The model ranker and downloader MUST enforce a hard `5 GB` free-disk safety buffer (`model.size_gb + 5.0 <= hw.free_disk_gb`).
