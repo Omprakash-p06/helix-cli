@@ -23,7 +23,6 @@ use crate::security::policy::{
 
 const CMD_OUTPUT_MAX_CHARS: usize = 8_000;
 
-
 pub mod fs;
 pub mod shell;
 

@@ -2,10 +2,9 @@ pub mod api;
 pub mod approval;
 pub mod commands;
 pub mod events;
+pub mod render;
 pub mod state;
 pub mod themes;
-pub mod render;
-use render::*;
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
     execute,
@@ -19,6 +18,7 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{Block, Borders, Clear, Paragraph, Wrap, block::Title},
 };
+use render::*;
 use std::io;
 use std::sync::{
     Arc,
@@ -554,7 +554,6 @@ impl TuiApp {
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
-
 
 // ── TUI runner ───────────────────────────────────────────────────────────────
 
