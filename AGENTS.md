@@ -41,14 +41,14 @@ These are the canonical repository rules for Codex, Claude Code, Gemini CLI, Ope
 
 `ohmyrust` is mandatory around every Rust code change. These rules are in addition to the Section 8 quality gates.
 
-**Target directory note:** Until Wave 4 moves `Cargo.toml` to the repo root, always pass `--cwd agent-rs` to `ohmyrust` commands. Once the 3-crate workspace root `Cargo.toml` exists, switch to `--cwd .`.
+**Target directory:** The 3-crate workspace root `Cargo.toml` lives at the repository root, so pass `--cwd .` to `ohmyrust` commands.
 
 ### Pre-change check (before editing Rust code)
 
 Run a baseline audit on the target crate/files so you know the current error/warning count and never introduce regressions:
 
 ```bash
-ohmyrust audit --cwd agent-rs --rule PROD_UNWRAP,SILENT_ERROR_DROP,MUTEX_ACROSS_AWAIT,HARDCODED_SECRET
+ohmyrust audit --cwd . --rule PROD_UNWRAP,SILENT_ERROR_DROP,MUTEX_ACROSS_AWAIT,HARDCODED_SECRET
 ```
 
 Record the score and error count. Compare like-for-like: the post-change count must be measured with the same command and scope as the baseline.
@@ -58,13 +58,13 @@ Record the score and error count. Compare like-for-like: the post-change count m
 1. Run auto-fixes (formatting, `#[allow]` reasons, clippy fixes):
 
    ```bash
-   ohmyrust fix --cwd agent-rs --apply
+   ohmyrust fix --cwd . --apply
    ```
 
 2. Verify zero new high-severity violations (`PROD_UNWRAP`, `SILENT_ERROR_DROP`, `MUTEX_ACROSS_AWAIT`, `HARDCODED_SECRET`, `UNDOCUMENTED_UNSAFE`):
 
    ```bash
-   ohmyrust audit --cwd agent-rs
+   ohmyrust audit --cwd .
    ```
 
    *Rule:* The error count must be **equal to or lower than** the pre-change baseline, and **zero** new errors are allowed in any file you touched. Never add `ohmyrust waive` entries without explicit user approval and a non-trivial reason (>=12 chars).
@@ -72,13 +72,13 @@ Record the score and error count. Compare like-for-like: the post-change count m
 3. Check dependency duplicates when modifying `Cargo.toml`:
 
    ```bash
-   ohmyrust deps --cwd agent-rs --json
+   ohmyrust deps --cwd . --json
    ```
 
 4. Reclaim `./target` disk space after test/build runs:
 
    ```bash
-   ohmyrust clean --cwd agent-rs --apply --min-mb 500
+   ohmyrust clean --cwd . --apply --min-mb 500
    ```
 
 ---
@@ -143,7 +143,7 @@ fi
 1. **Keep Debug Artifacts Lean**: Enforce `debug = "line-tables-only"` and `split-debuginfo = "unpacked"` in `[profile.dev]` inside `Cargo.toml`.
 2. **Isolate Heavy GUI Builds**: Never add `crates/helix-gui` to `default-members` in the root `Cargo.toml`. Only build it explicitly with `cargo build -p helix-gui`.
 3. **Respect `ohmyrust` Wrapper Hygiene**: Only one `RUSTC_WRAPPER` may be active. `kache` is the configured wrapper (`~/.cargo/config.toml`); never add `sccache`, `cargo-steward`, or `cargo-gc` as a second wrapper. `mold`/`lld` are linkers configured via `rustflags`, not wrappers, and may coexist.
-4. **Prune Stale Artifacts**: `kache` is the single `RUSTC_WRAPPER` and its local store is hard-capped at `KACHE_MAX_SIZE=4GiB` (persisted in `~/.config/kache/config.toml` and `~/.bashrc`). Inspect with `kache stats`, preview cleanup with `kache clean --dry-run`, and use `ohmyrust clean --cwd agent-rs --apply --min-mb 500` after builds. Never raise the cache cap without explicit user approval.
+4. **Prune Stale Artifacts**: `kache` is the single `RUSTC_WRAPPER` and its local store is hard-capped at `KACHE_MAX_SIZE=4GiB` (persisted in `~/.config/kache/config.toml` and `~/.bashrc`). Inspect with `kache stats`, preview cleanup with `kache clean --dry-run`, and use `ohmyrust clean --cwd . --apply --min-mb 500` after builds. Never raise the cache cap without explicit user approval.
 5. **Emergency Storage Reclamation**:
 ```bash
 cargo clean
@@ -173,8 +173,8 @@ cargo clean
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-ohmyrust audit --cwd agent-rs
-ohmyrust clean --cwd agent-rs --apply --min-mb 500
+ohmyrust audit --cwd .
+ohmyrust clean --cwd . --apply --min-mb 500
 ```
 * **Reporting requirement:** Finish by reporting the before/after `ohmyrust audit` score and error count, alongside the exact commands and pass/fail results of every gate. If a check cannot run, say why and what remains unverified.
 

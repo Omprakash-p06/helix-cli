@@ -4,12 +4,15 @@ logs/
 models/
 
 # Rust build artifacts
+target/
 agent-rs/target/
 
 # Test-generated SQLite audit databases (written to cwd by cargo test)
 test_audit*.db
 
 # Test-generated eval suite JSON report (written to cwd by cargo test)
+eval-results.json
+crates/helix-cli/eval-results.json
 agent-rs/eval-results.json
 
 # C/C++ build artifacts
@@ -51,3 +54,4 @@ init_map.json
 /misc/
 .helix/
 .ohmyrust/
+.graphicle/

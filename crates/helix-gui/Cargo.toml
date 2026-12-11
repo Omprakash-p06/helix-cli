@@ -1,0 +1,13 @@
+[package]
+name = "helix-gui"
+version.workspace = true
+edition.workspace = true
+
+# Phase 0 stub (excluded from `default-members` in root Cargo.toml).
+# Phase 3 (v2.2.0) will add `gpui-kit = "0.13"` here without impacting CLI builds.
+
+[dependencies]
+helix-core = { path = "../helix-core" }
+
+[lints]
+workspace = true
