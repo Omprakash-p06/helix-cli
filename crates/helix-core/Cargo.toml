@@ -7,7 +7,6 @@ edition.workspace = true
 async-trait.workspace = true
 bollard.workspace = true
 chrono.workspace = true
-evtx.workspace = true
 futures-util.workspace = true
 gbnf.workspace = true
 governor.workspace = true
@@ -36,6 +35,9 @@ tokio.workspace = true
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
 url.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+evtx.workspace = true
 windows-service.workspace = true
 
 [dev-dependencies]

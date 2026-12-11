@@ -78,6 +78,7 @@ cast_lossless = "warn"
 
 # Readability, async safety & hygiene
 await_holding_lock = "deny"
+double_must_use = "allow"
 large_futures = "warn"
 fn_params_excessive_bools = "deny"
 dbg_macro = "deny"

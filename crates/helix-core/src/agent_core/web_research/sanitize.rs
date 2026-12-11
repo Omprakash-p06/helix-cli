@@ -154,11 +154,7 @@ pub fn is_ssrf_safe(url_str: &str) -> bool {
         }
     }
 
-    if private_ip_regex().is_some_and(|re| re.is_match(url_str)) {
-        return false;
-    }
-
-    true
+    !private_ip_regex().is_some_and(|re| re.is_match(url_str))
 }
 
 /// Extracts text nodes from semantic HTML tags, stripping scripts, forms, styles, and iframes.
