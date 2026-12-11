@@ -37,12 +37,10 @@ sha2.workspace = true
 shell-sanitize.workspace = true
 shell-words.workspace = true
 soft-canonicalize.workspace = true
-streaming-iterator.workspace = true
 sysinfo.workspace = true
 tiktoken-rs.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
 url.workspace = true
 

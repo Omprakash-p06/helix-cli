@@ -1,4 +1,5 @@
 pub mod diagnostics;
+pub mod git_reviewer;
 pub mod guardian;
 pub mod repair;
 pub mod routing;

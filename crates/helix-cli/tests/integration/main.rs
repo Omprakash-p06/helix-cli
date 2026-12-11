@@ -18,6 +18,7 @@ mod eval_suite_retention;
 mod eval_suite_rollback;
 mod eval_suite_security;
 mod eval_suite_tool_call;
+mod git_reviewer_diff;
 mod gsd_removal_validation;
 mod magnitude_probe;
 mod model_hub_battery;

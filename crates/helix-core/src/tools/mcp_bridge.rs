@@ -149,11 +149,22 @@ impl std::fmt::Debug for McpBridge {
 impl McpBridge {
     /// Spawn the server's `npx` child process and complete the MCP handshake.
     pub async fn connect(server: McpServer, workspace_root: &Path) -> anyhow::Result<Self> {
+        Self::connect_with_env(server, workspace_root, &[]).await
+    }
+
+    /// Like [`Self::connect`], additionally exporting environment variables to
+    /// the child process (for example `GITHUB_PERSONAL_ACCESS_TOKEN`).
+    pub async fn connect_with_env(
+        server: McpServer,
+        workspace_root: &Path,
+        env: &[(&str, &str)],
+    ) -> anyhow::Result<Self> {
         let mut command = Command::new("npx");
         command
             .arg("-y")
             .arg(server.package())
-            .arg(workspace_root.as_os_str());
+            .arg(workspace_root.as_os_str())
+            .envs(env.iter().copied());
 
         let transport = TokioChildProcess::new(command).map_err(|err| {
             anyhow::anyhow!("failed to spawn MCP server {}: {err}", server.label())

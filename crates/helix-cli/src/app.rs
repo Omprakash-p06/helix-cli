@@ -236,6 +236,15 @@ pub async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     .map_err(|err| format!("{err:#}"))?;
                 return Ok(());
             }
+            cli::Command::Review(args) => {
+                let exit_code = commands::review::run(args)
+                    .await
+                    .map_err(|err| format!("{err:#}"))?;
+                if exit_code != 0 {
+                    std::process::exit(exit_code);
+                }
+                return Ok(());
+            }
             cli::Command::Doctor(args) => {
                 let exit_code = commands::doctor::run(args)
                     .await

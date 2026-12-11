@@ -43,6 +43,28 @@ pub enum Command {
     Models(ModelsArgs),
     /// Diagnose hardware, catalog, and runtime health.
     Doctor(DoctorArgs),
+    /// Review the diff between two refs and optionally post it to a PR.
+    Review(ReviewArgs),
+}
+
+/// Arguments for `helix review`.
+#[derive(Debug, Args)]
+pub struct ReviewArgs {
+    /// Base git ref to diff from.
+    #[arg(long, default_value = "HEAD~1")]
+    pub base: String,
+
+    /// Head git ref to diff to.
+    #[arg(long, default_value = "HEAD")]
+    pub head: String,
+
+    /// Post the review to this pull request number (requires GITHUB_TOKEN).
+    #[arg(long, value_name = "NUMBER")]
+    pub post_pr: Option<u64>,
+
+    /// Emit machine-readable JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Arguments for `helix doctor`.
