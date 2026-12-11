@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn draw(frame: &mut Frame, app: &mut TuiApp) {
-    let size = frame.size();
+    let size = frame.area();
     // Update command palette state based on current input
     let input_val = app.input.value();
     if input_val.starts_with('/') {
@@ -815,11 +815,11 @@ pub(super) fn draw_input_area(frame: &mut Frame, app: &TuiApp, area: Rect) {
     let input_widget = Paragraph::new(Line::from(spans)).block(
         Block::default()
             .borders(Borders::ALL)
-            .title(
-                Title::from(" Input (Enter=nl, Alt+Enter=sub, Ctrl+E=editor) ")
+            .title_top(
+                Line::from(" Input (Enter=nl, Alt+Enter=sub, Ctrl+E=editor) ")
                     .alignment(Alignment::Left),
             )
-            .title(Title::from(hud).alignment(Alignment::Right)),
+            .title_top(Line::from(hud).alignment(Alignment::Right)),
     );
 
     frame.render_widget(input_widget, area);
@@ -834,7 +834,7 @@ pub(super) fn draw_input_area(frame: &mut Frame, app: &TuiApp, area: Rect) {
         .saturating_add(2)
         .saturating_add(cursor_offset);
     let cursor_y = area.y + 1;
-    frame.set_cursor(cursor_x, cursor_y);
+    frame.set_cursor_position((cursor_x, cursor_y));
 }
 
 pub(super) fn draw_status_bar(frame: &mut Frame, app: &TuiApp, area: Rect) {

@@ -47,10 +47,10 @@ fn sc2_backend_capabilities_function_calling_field_exists() {
 /// Verify tool call dispatch handles both function_calling=true and function_calling=false paths
 #[test]
 fn sc2_tool_dispatch_handles_capability_flag() {
-    let main_rs = read("src/main.rs");
-    let server_rs = read("src/server.rs");
-    // At least one of the dispatch paths must reference backend_capabilities
-    let combined = format!("{}{}", main_rs, server_rs);
+    let app_rs = read("src/app.rs");
+    let dispatch_rs = read("src/commands/chat/tool_dispatch.rs");
+    // The application wiring must probe backend capabilities before dispatch.
+    let combined = format!("{app_rs}{dispatch_rs}");
     assert!(
         combined.contains("backend_capabilities") || combined.contains("function_calling"),
         "Tool dispatch must reference backend_capabilities or function_calling"

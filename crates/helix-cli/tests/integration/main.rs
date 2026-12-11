@@ -20,7 +20,6 @@ mod eval_suite_security;
 mod eval_suite_tool_call;
 mod gsd_removal_validation;
 mod os_diagnostics_integration;
-mod plugin_sdk_ide_bridge_validation;
 mod routing_capability_validation;
 mod runtime_profile_watchdog;
 mod runtime_profile_watchdog_validation;

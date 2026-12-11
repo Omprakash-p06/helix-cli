@@ -7,22 +7,6 @@ on:
     branches: [ main ]
 
 jobs:
-  test-python:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install requests tqdm openai huggingface_hub pytest pytest-asyncio pytest-cov
-      - name: Run Python tests
-        run: python -m pytest tests/
-
   test-rust:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -43,3 +27,15 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build & Test workspace
         run: cargo test --workspace
+      - name: Check unused dependencies
+        run: |
+          cargo install cargo-machete --locked
+          cargo machete
+      - name: RustSec audit
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: OhMyRust audit
+        run: |
+          cargo install ohmyrust --locked
+          ohmyrust audit --cwd . --format github

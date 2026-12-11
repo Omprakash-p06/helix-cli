@@ -155,8 +155,10 @@ impl App {
         );
         if let Some(idx) = &ctx_engine.indexer {
             let dot = idx.export_dot_graph();
-            let _ = std::fs::write(&dot_path, &dot);
-            println!("  [✓] Architecture graph exported to {}", dot_path);
+            match std::fs::write(&dot_path, &dot) {
+                Ok(()) => println!("  [✓] Architecture graph exported to {}", dot_path),
+                Err(err) => eprintln!("  [!] Failed to export architecture graph: {err}"),
+            }
         }
 
         let persona = std::env::var("AGENT_PERSONA").unwrap_or_else(|_| "os_assistant".to_string());
@@ -228,11 +230,6 @@ impl App {
 pub async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::init().await?;
     let ui_mode = std::env::var("HELIX_UI_MODE").unwrap_or_else(|_| "terminal".to_string());
-
-    if ui_mode == "web" {
-        commands::web::run(app).await;
-        return Ok(());
-    }
 
     if cli.audit_query {
         match &app.audit_store {

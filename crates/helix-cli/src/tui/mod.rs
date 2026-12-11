@@ -16,7 +16,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap, block::Title},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
 };
 use render::*;
 use std::io;
@@ -606,7 +606,9 @@ pub async fn run_tui(
         let mut stdout = io::stdout();
         if let Err(err) = execute!(stdout, EnterAlternateScreen) {
             eprintln!("[TUI] Failed to enter alternate screen: {err}");
-            let _ = disable_raw_mode();
+            if let Err(cleanup_err) = disable_raw_mode() {
+                eprintln!("[TUI] Failed to disable raw mode: {cleanup_err}");
+            }
             return;
         }
         let backend = CrosstermBackend::new(stdout);
@@ -614,7 +616,9 @@ pub async fn run_tui(
             Ok(term) => term,
             Err(err) => {
                 eprintln!("[TUI] Failed to create terminal: {err}");
-                let _ = disable_raw_mode();
+                if let Err(cleanup_err) = disable_raw_mode() {
+                    eprintln!("[TUI] Failed to disable raw mode: {cleanup_err}");
+                }
                 return;
             }
         };
@@ -676,16 +680,35 @@ pub async fn run_tui(
                                         lines.join("\n")
                                     };
 
-                                    if let Ok(mut file) = File::create(&file_path) {
-                                        let _ = file.write_all(current_text.as_bytes());
+                                    if let Ok(mut file) = File::create(&file_path)
+                                        && let Err(write_err) = file.write_all(current_text.as_bytes())
+                                    {
+                                        eprintln!("[TUI] Failed to write editor buffer: {write_err}");
                                     }
 
-                                    let _ = disable_raw_mode();
-                                    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
-                                    let _ = Command::new(editor).arg(&file_path).status();
-                                    let _ = enable_raw_mode();
-                                    let _ = execute!(terminal.backend_mut(), EnterAlternateScreen);
-                                    let _ = terminal.clear();
+                                    if let Err(suspend_err) = disable_raw_mode() {
+                                        eprintln!("[TUI] Failed to disable raw mode: {suspend_err}");
+                                    }
+                                    if let Err(leave_err) =
+                                        execute!(terminal.backend_mut(), LeaveAlternateScreen)
+                                    {
+                                        eprintln!("[TUI] Failed to leave alternate screen: {leave_err}");
+                                    }
+                                    if let Err(editor_err) = Command::new(editor).arg(&file_path).status()
+                                    {
+                                        eprintln!("[TUI] Failed to launch editor: {editor_err}");
+                                    }
+                                    if let Err(resume_err) = enable_raw_mode() {
+                                        eprintln!("[TUI] Failed to enable raw mode: {resume_err}");
+                                    }
+                                    if let Err(reenter_err) =
+                                        execute!(terminal.backend_mut(), EnterAlternateScreen)
+                                    {
+                                        eprintln!("[TUI] Failed to enter alternate screen: {reenter_err}");
+                                    }
+                                    if let Err(clear_err) = terminal.clear() {
+                                        eprintln!("[TUI] Failed to clear terminal: {clear_err}");
+                                    }
 
                                     if let Ok(content) = std::fs::read_to_string(&file_path) {
                                         let mut lines: Vec<String> = content.lines().map(String::from).collect();
@@ -697,7 +720,9 @@ pub async fn run_tui(
                                             app.multiline_buffer = lines;
                                             app.input = Input::new(last);
                                         }
-                                        let _ = std::fs::remove_file(&file_path);
+                                        if let Err(err) = std::fs::remove_file(&file_path) {
+                                            eprintln!("[TUI] Failed to remove editor buffer: {err}");
+                                        }
                                     }
                                     app.status_text = "Editor closed".to_string();
                                 }
@@ -869,6 +894,13 @@ pub async fn run_tui(
     Ok((action_rx, event_tx))
 }
 
+/// Send a TUI action, reporting a closed channel instead of dropping it silently.
+fn send_action(tx: &mpsc::UnboundedSender<TuiAction>, action: TuiAction) {
+    if tx.send(action).is_err() {
+        eprintln!("[TUI] Action channel closed; dropping action.");
+    }
+}
+
 /// Handle a key event. Returns false if the app should quit.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoopAction {
@@ -891,7 +923,7 @@ fn handle_key_event(
             KeyCode::Enter => {
                 app.input_mode = InputMode::Normal;
                 if let Some(text) = app.submit_input() {
-                    let _ = action_tx.send(TuiAction::Submit(text));
+                    send_action(action_tx, TuiAction::Submit(text));
                     app.status_text = "Generating...".to_string();
                     app.is_generating = true;
                     app.ttft_start = Some(Instant::now());
@@ -907,7 +939,7 @@ fn handle_key_event(
             KeyCode::Esc => {
                 app.input_mode = InputMode::Normal;
                 app.settings.active_modal = false;
-                let _ = action_tx.send(TuiAction::CloseSettings);
+                send_action(action_tx, TuiAction::CloseSettings);
             }
             KeyCode::Up => {
                 app.settings.prev_category();
@@ -1005,7 +1037,7 @@ fn handle_key_event(
                     KeyCode::Enter => {
                         let cmd = app.command_palette.commands[app.command_palette.selected_index]
                             .clone();
-                        let _ = action_tx.send(TuiAction::SystemCommand(cmd.name));
+                        send_action(action_tx, TuiAction::SystemCommand(cmd.name));
                         app.input.reset();
                         app.command_palette.visible = false;
                         return LoopAction::Continue;
@@ -1021,17 +1053,17 @@ fn handle_key_event(
                 // Ctrl+C = interrupt generation or quit
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     if app.is_generating {
-                        let _ = action_tx.send(TuiAction::Interrupt);
+                        send_action(action_tx, TuiAction::Interrupt);
                         app.status_text = "Interrupting...".to_string();
                         return LoopAction::Continue; // Don't quit, just interrupt
                     } else {
-                        let _ = action_tx.send(TuiAction::Quit);
+                        send_action(action_tx, TuiAction::Quit);
                         return LoopAction::Quit;
                     }
                 }
                 // Ctrl+D = quit
                 KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    let _ = action_tx.send(TuiAction::Quit);
+                    send_action(action_tx, TuiAction::Quit);
                     return LoopAction::Quit;
                 }
 
@@ -1074,7 +1106,7 @@ fn handle_key_event(
                     app.sync_settings_from_app();
                     app.settings.active_modal = true;
                     app.input_mode = InputMode::Settings;
-                    let _ = action_tx.send(TuiAction::OpenSettings);
+                    send_action(action_tx, TuiAction::OpenSettings);
                     app.status_text = "Settings opened".to_string();
                 }
 
@@ -1093,18 +1125,18 @@ fn handle_key_event(
 
                         let trimmed = full_text.trim();
                         if trimmed == "/quit" || trimmed == "/exit" {
-                            let _ = action_tx.send(TuiAction::Quit);
+                            send_action(action_tx, TuiAction::Quit);
                             return LoopAction::Quit;
                         } else if trimmed == "/help" {
                             app.input_mode = InputMode::Help;
                             app.input.reset();
                             app.multiline_buffer.clear();
                         } else if trimmed.starts_with('/') {
-                            let _ = action_tx.send(TuiAction::SystemCommand(trimmed.to_string()));
+                            send_action(action_tx, TuiAction::SystemCommand(trimmed.to_string()));
                             app.input.reset();
                             app.multiline_buffer.clear();
                         } else if let Some(text) = app.submit_input() {
-                            let _ = action_tx.send(TuiAction::Submit(text));
+                            send_action(action_tx, TuiAction::Submit(text));
                             app.status_text = "Generating...".to_string();
                             app.is_generating = true;
                             app.ttft_start = Some(Instant::now());
