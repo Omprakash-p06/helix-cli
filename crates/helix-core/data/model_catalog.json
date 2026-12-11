@@ -1,0 +1,122 @@
+[
+  {
+    "repo_id": "Qwen/Qwen2.5-Coder-32B-Instruct",
+    "family": "qwen",
+    "param_count_b": 32.5,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 19.8, "q5_k_m": 23.1, "q8_0": 34.8 },
+    "coding_score": 80.5,
+    "math_score": 62.0,
+    "min_vram_gb": 20.0
+  },
+  {
+    "repo_id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+    "family": "qwen",
+    "param_count_b": 7.6,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 4.7, "q5_k_m": 5.5, "q8_0": 8.1 },
+    "coding_score": 70.0,
+    "math_score": 51.5,
+    "min_vram_gb": 6.0
+  },
+  {
+    "repo_id": "Qwen/Qwen3-30B-A3B",
+    "family": "qwen",
+    "param_count_b": 30.5,
+    "active_params_b": 3.3,
+    "quant_sizes_gb": { "q4_k_m": 18.6, "q5_k_m": 21.7, "q8_0": 32.4 },
+    "coding_score": 76.0,
+    "math_score": 78.0,
+    "min_vram_gb": 18.0
+  },
+  {
+    "repo_id": "deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct",
+    "family": "deepseek",
+    "param_count_b": 15.7,
+    "active_params_b": 2.4,
+    "quant_sizes_gb": { "q4_k_m": 10.4, "q5_k_m": 12.1, "q8_0": 16.9 },
+    "coding_score": 78.0,
+    "math_score": 66.5,
+    "min_vram_gb": 10.0
+  },
+  {
+    "repo_id": "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
+    "family": "deepseek",
+    "param_count_b": 14.8,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 9.0, "q5_k_m": 10.5, "q8_0": 15.7 },
+    "coding_score": 69.5,
+    "math_score": 88.0,
+    "min_vram_gb": 9.0
+  },
+  {
+    "repo_id": "meta-llama/Llama-3.3-70B-Instruct",
+    "family": "llama",
+    "param_count_b": 70.6,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 42.5, "q5_k_m": 49.0, "q8_0": 74.9 },
+    "coding_score": 72.0,
+    "math_score": 68.0,
+    "min_vram_gb": 42.0
+  },
+  {
+    "repo_id": "meta-llama/Llama-3.1-8B-Instruct",
+    "family": "llama",
+    "param_count_b": 8.0,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 4.9, "q5_k_m": 5.7, "q8_0": 8.5 },
+    "coding_score": 61.0,
+    "math_score": 51.0,
+    "min_vram_gb": 6.0
+  },
+  {
+    "repo_id": "mistralai/Mistral-Small-24B-Instruct-2501",
+    "family": "mistral",
+    "param_count_b": 23.6,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 14.3, "q5_k_m": 16.6, "q8_0": 25.0 },
+    "coding_score": 69.0,
+    "math_score": 63.0,
+    "min_vram_gb": 14.0
+  },
+  {
+    "repo_id": "mistralai/Devstral-Small-2507",
+    "family": "mistral",
+    "param_count_b": 23.6,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 14.3, "q5_k_m": 16.6, "q8_0": 25.0 },
+    "coding_score": 74.5,
+    "math_score": 58.0,
+    "min_vram_gb": 14.0
+  },
+  {
+    "repo_id": "google/gemma-3-27b-it",
+    "family": "gemma",
+    "param_count_b": 27.4,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 16.5, "q5_k_m": 19.3, "q8_0": 29.1 },
+    "coding_score": 63.0,
+    "math_score": 74.0,
+    "min_vram_gb": 17.0
+  },
+  {
+    "repo_id": "openai/gpt-oss-20b",
+    "family": "gpt-oss",
+    "param_count_b": 21.0,
+    "active_params_b": 3.6,
+    "quant_sizes_gb": { "q4_k_m": 12.1, "q5_k_m": 14.2, "q8_0": 21.5 },
+    "coding_score": 77.0,
+    "math_score": 82.0,
+    "min_vram_gb": 12.0
+  },
+  {
+    "repo_id": "Qwen/Qwen2.5-Math-7B-Instruct",
+    "family": "qwen",
+    "param_count_b": 7.6,
+    "active_params_b": null,
+    "quant_sizes_gb": { "q4_k_m": 4.7, "q5_k_m": 5.5, "q8_0": 8.1 },
+    "coding_score": 48.0,
+    "math_score": 83.5,
+    "min_vram_gb": 6.0
+  }
+]

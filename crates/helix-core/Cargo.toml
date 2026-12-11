@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 async-trait.workspace = true
 bollard.workspace = true
 chrono.workspace = true
@@ -13,9 +14,11 @@ governor.workspace = true
 hex.workspace = true
 htmd.workspace = true
 ignore.workspace = true
+minijinja.workspace = true
 network-interface.workspace = true
 nonzero_ext.workspace = true
 path-security.workspace = true
+redb.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true

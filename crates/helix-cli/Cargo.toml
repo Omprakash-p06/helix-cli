@@ -18,6 +18,7 @@ name = "integration"
 path = "tests/integration/main.rs"
 
 [dependencies]
+anyhow.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 clap.workspace = true

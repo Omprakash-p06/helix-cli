@@ -8,6 +8,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+anyhow = "1"
 async-trait = "0.1"
 bollard = "0.20.2"
 chrono = "0.4.44"
@@ -21,12 +22,14 @@ hex = "0.4.3"
 htmd = "0.1"
 ignore = "0.4"
 inquire = "0.9"
+minijinja = "3.1"
 mockall = "0.13"
 network-interface = "1.1.3"
 nonzero_ext = "0.3"
 num_cpus = "1.17.0"
 path-security = "0.2.0"
 ratatui = "0.29"
+redb = "5.0"
 regex = "1"
 reqwest = { version = "0.12.9", default-features = false, features = ["json", "rustls-tls", "stream"] }
 rusqlite = { version = "0.39.0", features = ["bundled"] }

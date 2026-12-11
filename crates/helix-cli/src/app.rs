@@ -10,7 +10,7 @@ use helix_core::{ServerFlavor, audit, config, runtime_profile, tokens, tools, wa
 use reqwest::Client;
 use serde_json::{Value, json};
 
-use crate::cli::Cli;
+use crate::cli::{self, Cli};
 use crate::commands;
 use crate::runtime_client::{
     ExecutionMode, SessionMode, detect_server_flavor, should_enable_tool_grammar,
@@ -228,6 +228,17 @@ impl App {
 }
 
 pub async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(command) = cli.command {
+        match command {
+            cli::Command::Models(args) => {
+                commands::models::run(args)
+                    .await
+                    .map_err(|err| format!("{err:#}"))?;
+                return Ok(());
+            }
+        }
+    }
+
     let mut app = App::init().await?;
     let ui_mode = std::env::var("HELIX_UI_MODE").unwrap_or_else(|_| "terminal".to_string());
 
