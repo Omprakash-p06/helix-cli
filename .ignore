@@ -1,0 +1,27 @@
+# Ignore historical planning phases, legacy docs, and generated artifacts
+# so Graphicle maps the active Rust workspace and canonical specs cleanly.
+
+.planning/phases/
+.planning/codebase/
+.planning/debug/
+.planning/milestones/
+.planning/research/
+
+docs/misc/
+README.md
+CLAUDE.md
+CODEX.md
+GEMINI.md
+OPENCODE.md
+
+# Legacy Python wrapper & tests (scheduled for removal in v2.0.0)
+scripts/
+tests/
+
+# Build & lock artifacts
+target/
+Cargo.lock
+eval-results.json
+*.log
+*.txt
+*.db
