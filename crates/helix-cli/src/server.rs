@@ -22,7 +22,7 @@ use helix_core::tools::{self, ToolRegistry};
 use helix_core::types::{ChatMessage, ChatResponse, ServerFlavor};
 use std::sync::Arc;
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct AppState {
     pub client: Client,
     pub app_config: AppConfig,
@@ -37,18 +37,18 @@ pub struct AppState {
     pub hardware_capabilities: helix_core::agent_core::routing::HardwareCapabilities,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct AgentEventPayload {
     pub r#type: String,
     pub content: String,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct StatusResponse {
     pub status: String,
     pub version: String,
@@ -56,13 +56,32 @@ pub struct StatusResponse {
     pub server_flavor: String,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ContextResponse {
     pub workspace_root: String,
     pub git_branch: String,
 }
 
-#[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
+async fn send_sse_event(
+    tx: &mpsc::Sender<Result<Event, Infallible>>,
+    event_type: &str,
+    content: impl Into<String>,
+) {
+    let payload = AgentEventPayload {
+        r#type: event_type.to_string(),
+        content: content.into(),
+    };
+    if let Ok(event) = Event::default().json_data(payload)
+        && let Err(err) = tx.send(Ok(event)).await
+    {
+        eprintln!("[Web] Failed to forward SSE event '{event_type}': {err}");
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "HTTP server startup wires independent shared services into AppState"
+)]
 pub async fn start_web_server(
     app_config: AppConfig,
     _persona: String,
@@ -76,12 +95,13 @@ pub async fn start_web_server(
     routing_classifier: Arc<helix_core::agent_core::routing::classifier::RoutingClassifier>,
     hardware_capabilities: helix_core::agent_core::routing::HardwareCapabilities,
 ) {
-    let client = Client::builder()
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        .build()
-        .expect("failed to build HTTP client");
+    let client = match Client::builder().no_gzip().no_brotli().no_deflate().build() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[Web] Failed to build HTTP client: {e}");
+            return;
+        }
+    };
     let state = AppState {
         client,
         app_config,
@@ -195,14 +215,12 @@ async fn chat_handler(
                     state.app_config.require_confirmation,
                     &policy_ctx,
                 );
-                let _ = tx
-                    .send(Ok(Event::default()
-                        .json_data(AgentEventPayload {
-                            r#type: "system".to_string(),
-                            content: format!("[Deterministic Tool Result]\n{}", res.output),
-                        })
-                        .unwrap()))
-                    .await;
+                send_sse_event(
+                    &tx,
+                    "system",
+                    format!("[Deterministic Tool Result]\n{}", res.output),
+                )
+                .await;
                 return;
             }
         }
@@ -221,14 +239,7 @@ async fn chat_handler(
 
         loop {
             if round_trip_counter >= 20 {
-                let _ = tx
-                    .send(Ok(Event::default()
-                        .json_data(AgentEventPayload {
-                            r#type: "error".to_string(),
-                            content: "Safety exit: exceeded 20 action rounds.".to_string(),
-                        })
-                        .unwrap()))
-                    .await;
+                send_sse_event(&tx, "error", "Safety exit: exceeded 20 action rounds.").await;
                 break;
             }
             round_trip_counter += 1;
@@ -245,15 +256,12 @@ async fn chat_handler(
                 )
                 .await
             {
-                let _ = tx
-                    .send(Ok(Event::default()
-                        .json_data(AgentEventPayload {
-                            r#type: "system".to_string(),
-                            content: "[Memory Alert] Compaction complete. History condensed.\n"
-                                .to_string(),
-                        })
-                        .unwrap()))
-                    .await;
+                send_sse_event(
+                    &tx,
+                    "system",
+                    "[Memory Alert] Compaction complete. History condensed.\n",
+                )
+                .await;
                 messages = compacted;
             }
 
@@ -265,24 +273,16 @@ async fn chat_handler(
                 "max_tokens": 8192
             });
 
-            if !state.generated_grammar.is_empty() {
-                request_body
-                    .as_object_mut()
-                    .unwrap()
-                    .insert("grammar".to_string(), json!(state.generated_grammar));
+            if !state.generated_grammar.is_empty()
+                && let Some(obj) = request_body.as_object_mut()
+            {
+                obj.insert("grammar".to_string(), json!(state.generated_grammar));
             }
 
             let res = match state.client.post(&url).json(&request_body).send().await {
                 Ok(r) => r,
                 Err(e) => {
-                    let _ = tx
-                        .send(Ok(Event::default()
-                            .json_data(AgentEventPayload {
-                                r#type: "error".to_string(),
-                                content: format!("HTTP Error: {}", e),
-                            })
-                            .unwrap()))
-                        .await;
+                    send_sse_event(&tx, "error", format!("HTTP Error: {}", e)).await;
                     break;
                 }
             };
@@ -290,14 +290,7 @@ async fn chat_handler(
             let response_text: String = match res.text().await {
                 Ok(t) => t,
                 Err(e) => {
-                    let _ = tx
-                        .send(Ok(Event::default()
-                            .json_data(AgentEventPayload {
-                                r#type: "error".to_string(),
-                                content: format!("Read text error: {}", e),
-                            })
-                            .unwrap()))
-                        .await;
+                    send_sse_event(&tx, "error", format!("Read text error: {}", e)).await;
                     break;
                 }
             };
@@ -305,14 +298,7 @@ async fn chat_handler(
             let response: ChatResponse = match serde_json::from_str(&response_text) {
                 Ok(r) => r,
                 Err(e) => {
-                    let _ = tx
-                        .send(Ok(Event::default()
-                            .json_data(AgentEventPayload {
-                                r#type: "error".to_string(),
-                                content: format!("API Parsing Error: {}", e),
-                            })
-                            .unwrap()))
-                        .await;
+                    send_sse_event(&tx, "error", format!("API Parsing Error: {}", e)).await;
                     break;
                 }
             };
@@ -330,14 +316,7 @@ async fn chat_handler(
                     helix_core::expose_think_blocks(content)
                 };
                 if !visible.is_empty() {
-                    let _ = tx
-                        .send(Ok(Event::default()
-                            .json_data(AgentEventPayload {
-                                r#type: "text".to_string(),
-                                content: visible.clone(),
-                            })
-                            .unwrap()))
-                        .await;
+                    send_sse_event(&tx, "text", visible.clone()).await;
                 }
                 if message.tool_calls.is_none() {
                     temperature_override = base_temperature;
@@ -355,14 +334,7 @@ async fn chat_handler(
 
             if let Some(tool_calls) = &message.tool_calls {
                 if tool_calls.is_empty() {
-                    let _ = tx
-                        .send(Ok(Event::default()
-                            .json_data(AgentEventPayload {
-                                r#type: "done".to_string(),
-                                content: "".to_string(),
-                            })
-                            .unwrap()))
-                        .await;
+                    send_sse_event(&tx, "done", "").await;
                     break;
                 }
                 let mut critic_injections: Vec<ChatMessage> = Vec::new();
@@ -393,26 +365,20 @@ async fn chat_handler(
                     // Spawn a task to forward lifecycle events
                     tokio::spawn(async move {
                         while let Some(ev) = event_rx_inner.recv().await {
-                            let payload = match ev {
-                                ToolLifecycle::Start { name, .. } => AgentEventPayload {
-                                    r#type: "tool_start".to_string(),
-                                    content: format!("Executing {}...", name),
-                                },
-                                ToolLifecycle::Status { message, .. } => AgentEventPayload {
-                                    r#type: "tool_status".to_string(),
-                                    content: message,
-                                },
-                                ToolLifecycle::Result { success, .. } => AgentEventPayload {
-                                    r#type: "tool_result".to_string(),
-                                    content: format!(
+                            let (event_type, content) = match ev {
+                                ToolLifecycle::Start { name, .. } => {
+                                    ("tool_start", format!("Executing {}...", name))
+                                }
+                                ToolLifecycle::Status { message, .. } => ("tool_status", message),
+                                ToolLifecycle::Result { success, .. } => (
+                                    "tool_result",
+                                    format!(
                                         "Result: {}",
                                         if success { "Success" } else { "Failed" }
                                     ),
-                                },
+                                ),
                             };
-                            let _ = tx_outer
-                                .send(Ok(Event::default().json_data(payload).unwrap()))
-                                .await;
+                            send_sse_event(&tx_outer, event_type, content).await;
                         }
                     });
 
@@ -468,14 +434,7 @@ async fn chat_handler(
                 messages.extend(critic_injections);
             } else {
                 // Final answer reached
-                let _ = tx
-                    .send(Ok(Event::default()
-                        .json_data(AgentEventPayload {
-                            r#type: "done".to_string(),
-                            content: "".to_string(),
-                        })
-                        .unwrap()))
-                    .await;
+                send_sse_event(&tx, "done", "").await;
                 break;
             }
         }

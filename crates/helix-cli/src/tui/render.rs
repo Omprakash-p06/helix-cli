@@ -18,12 +18,14 @@ pub(super) fn draw(frame: &mut Frame, app: &mut TuiApp) {
 
     // Calculate dynamic input height
     let input_width_est = size.width.saturating_sub(4).max(1);
-    let mut input_lines = 0;
+    let mut input_lines: u16 = 0;
     for line in &app.multiline_buffer {
-        input_lines += 1 + (line.len() as u16 / input_width_est);
+        let len = u16::try_from(line.len()).unwrap_or(u16::MAX);
+        input_lines = input_lines.saturating_add(1 + len / input_width_est);
     }
-    input_lines += 1 + (app.input.value().len() as u16 / input_width_est);
-    let dynamic_input_height = (input_lines + 2).clamp(3, 10);
+    let cur_len = u16::try_from(app.input.value().len()).unwrap_or(u16::MAX);
+    input_lines = input_lines.saturating_add(1 + cur_len / input_width_est);
+    let dynamic_input_height = input_lines.saturating_add(2).clamp(3, 10);
 
     // Vertical layout: [content area] [input area] [status bar]
     let chunks = Layout::default()
@@ -117,12 +119,13 @@ pub(super) fn draw_sidebar(frame: &mut Frame, app: &TuiApp, area: Rect) {
             // Section: Token Usage
             lines.push(Line::from(Span::styled("📈 Tokens", header_style)));
             let animated_tokens = app.animated_tokens_display();
-            let ratio = if app.max_tokens > 0 {
-                (animated_tokens as f64) / (app.max_tokens as f64)
+            let filled = if app.max_tokens > 0 {
+                let capped = animated_tokens.min(app.max_tokens);
+                ((capped.saturating_mul(10).saturating_add(app.max_tokens / 2)) / app.max_tokens)
+                    .min(10)
             } else {
-                0.0
+                0
             };
-            let filled = (ratio * 10.0).round() as usize;
             let empty = 10usize.saturating_sub(filled);
             let bar = format!("{}{}", "█".repeat(filled), "░".repeat(empty));
             lines.push(Line::from(Span::styled(
@@ -271,7 +274,11 @@ pub(super) fn is_think_span(chat_span: &ChatSpan) -> bool {
     chat_span.style.add_modifier == Modifier::DIM || (chat_span.style.fg == Some(Color::DarkGray))
 }
 
-pub(super) fn apply_animation_style(style: Style, opacity: f32, no_color: bool) -> Style {
+pub(super) fn apply_animation_style(
+    style: Style,
+    opacity: f32,
+    color_pref: state::ColorPreference,
+) -> Style {
     if opacity >= 0.99 {
         return style;
     }
@@ -280,7 +287,7 @@ pub(super) fn apply_animation_style(style: Style, opacity: f32, no_color: bool) 
     if opacity < 0.67 {
         animated = animated.add_modifier(Modifier::DIM);
     }
-    if !no_color {
+    if color_pref == state::ColorPreference::Colored {
         animated = animated.fg(if opacity < 0.34 {
             Color::DarkGray
         } else {
@@ -459,7 +466,7 @@ pub(super) fn push_multiline_spans_entry(
     prefix: &str,
     prefix_style: Style,
     spans: &[ChatSpan],
-    show_thoughts: bool,
+    thought_visibility: state::ThoughtVisibility,
 ) {
     let continuation_prefix = " ".repeat(prefix.chars().count());
     let mut current_spans: Vec<Span<'static>> =
@@ -469,7 +476,7 @@ pub(super) fn push_multiline_spans_entry(
     let mut is_first_visible_text = true;
 
     for chat_span in spans {
-        if !show_thoughts && is_think_span(chat_span) {
+        if thought_visibility == state::ThoughtVisibility::Hide && is_think_span(chat_span) {
             continue;
         }
 
@@ -610,7 +617,17 @@ pub(super) fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
             }
             _ => ("  ", Style::default()),
         };
-        let prefix_style = apply_animation_style(prefix_style, opacity, app.no_color);
+        let color_pref = if app.no_color {
+            state::ColorPreference::NoColor
+        } else {
+            state::ColorPreference::Colored
+        };
+        let thought_visibility = if app.show_thoughts {
+            state::ThoughtVisibility::Show
+        } else {
+            state::ThoughtVisibility::Hide
+        };
+        let prefix_style = apply_animation_style(prefix_style, opacity, color_pref);
 
         // Handle collapsed tool blocks
         if let Some(tid) = entry.tool_id
@@ -623,7 +640,7 @@ pub(super) fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                     apply_animation_style(
                         Style::default().add_modifier(Modifier::DIM),
                         opacity,
-                        app.no_color,
+                        color_pref,
                     ),
                 ),
             ]));
@@ -638,11 +655,17 @@ pub(super) fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                 .iter()
                 .cloned()
                 .map(|mut span| {
-                    span.style = apply_animation_style(span.style, opacity, app.no_color);
+                    span.style = apply_animation_style(span.style, opacity, color_pref);
                     span
                 })
                 .collect();
-            push_multiline_spans_entry(&mut lines, prefix, prefix_style, &spans, app.show_thoughts);
+            push_multiline_spans_entry(
+                &mut lines,
+                prefix,
+                prefix_style,
+                &spans,
+                thought_visibility,
+            );
         } else {
             push_multiline_plain_entry(&mut lines, prefix, prefix_style, &entry.content);
         }
@@ -657,12 +680,17 @@ pub(super) fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
             } else {
                 Style::default().fg(theme.assistant_message)
             };
+            let thought_visibility = if app.show_thoughts {
+                state::ThoughtVisibility::Show
+            } else {
+                state::ThoughtVisibility::Hide
+            };
             push_multiline_spans_entry(
                 &mut lines,
                 "◆ Helix: ",
                 prefix_style,
                 &app.streaming_spans,
-                app.show_thoughts,
+                thought_visibility,
             );
         } else {
             let style = if app.no_color {
@@ -720,7 +748,7 @@ pub(super) fn draw_chat_area(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         )));
     }
 
-    let total_lines = lines.len() as u16;
+    let total_lines = u16::try_from(lines.len()).unwrap_or(u16::MAX);
     let visible = area.height.saturating_sub(2);
     let scroll = total_lines.saturating_sub(visible);
     app.max_scroll_offset = scroll;
@@ -774,12 +802,12 @@ pub(super) fn draw_input_area(frame: &mut Frame, app: &TuiApp, area: Rect) {
     }
 
     let animated_tokens = app.animated_tokens_display();
-    let ratio = if app.max_tokens > 0 {
-        (animated_tokens as f64) / (app.max_tokens as f64)
+    let filled = if app.max_tokens > 0 {
+        let capped = animated_tokens.min(app.max_tokens);
+        ((capped.saturating_mul(10).saturating_add(app.max_tokens / 2)) / app.max_tokens).min(10)
     } else {
-        0.0
+        0
     };
-    let filled = (ratio * 10.0).round() as usize;
     let empty = 10usize.saturating_sub(filled);
     let bar = format!("{}{}", "█".repeat(filled), "░".repeat(empty));
     let hud = format!(" [{}/{} tok] {} ", animated_tokens, app.max_tokens, bar);
@@ -797,8 +825,14 @@ pub(super) fn draw_input_area(frame: &mut Frame, app: &TuiApp, area: Rect) {
     frame.render_widget(input_widget, area);
 
     // Cursor position
-    let cursor_x =
-        area.x + 1 + multiline_indicator.len() as u16 + 2 + app.input.visual_cursor() as u16;
+    let indicator_len = u16::try_from(multiline_indicator.len()).unwrap_or(u16::MAX);
+    let cursor_offset = u16::try_from(app.input.visual_cursor()).unwrap_or(u16::MAX);
+    let cursor_x = area
+        .x
+        .saturating_add(1)
+        .saturating_add(indicator_len)
+        .saturating_add(2)
+        .saturating_add(cursor_offset);
     let cursor_y = area.y + 1;
     frame.set_cursor(cursor_x, cursor_y);
 }

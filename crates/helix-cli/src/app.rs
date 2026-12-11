@@ -13,10 +13,12 @@ use serde_json::{Value, json};
 use crate::cli::Cli;
 use crate::commands;
 use crate::runtime_client::{
-    detect_server_flavor, should_enable_tool_grammar, system_prompt_for_mode,
+    ExecutionMode, SessionMode, detect_server_flavor, should_enable_tool_grammar,
+    system_prompt_for_mode,
 };
 
 /// Long-lived services shared by every command handler.
+#[derive(Debug)]
 pub struct App {
     pub client: Client,
     pub app_config: config::AppConfig,
@@ -42,6 +44,14 @@ pub struct App {
 }
 
 impl App {
+    pub fn execution_mode(&self) -> ExecutionMode {
+        if self.is_chat_mode {
+            ExecutionMode::Chat
+        } else {
+            ExecutionMode::Agentic
+        }
+    }
+
     async fn init() -> Result<Self, Box<dyn std::error::Error>> {
         println!("Loading configuration from python runtime...");
         let mut app_config = config::AppConfig::load_from_python()?;
@@ -169,7 +179,12 @@ impl App {
             );
         }
 
-        let generated_grammar = if should_enable_tool_grammar(is_chat_mode, server_flavor) {
+        let exec_mode_kind = if is_chat_mode {
+            ExecutionMode::Chat
+        } else {
+            ExecutionMode::Agentic
+        };
+        let generated_grammar = if should_enable_tool_grammar(exec_mode_kind, server_flavor) {
             println!("[Runtime] Compiling JSON schemata to GBNF Grammar...");
             tools::generate_tool_grammar(&tools_payload)
         } else {
@@ -228,12 +243,16 @@ pub async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let initial_prompt = cli.prompt.clone();
-    let eval_mode = initial_prompt.is_some();
+    let session_mode = if initial_prompt.is_some() {
+        SessionMode::Eval
+    } else {
+        SessionMode::Interactive
+    };
 
     if ui_mode == "tui" {
-        commands::chat::run_tui(&mut app, cli.layout_mode(), initial_prompt, eval_mode).await?;
+        commands::chat::run_tui(&mut app, cli.layout_mode(), initial_prompt, session_mode).await?;
     } else {
-        commands::chat::run_terminal(&mut app, initial_prompt, eval_mode).await?;
+        commands::chat::run_terminal(&mut app, initial_prompt, session_mode).await?;
     }
 
     Ok(())

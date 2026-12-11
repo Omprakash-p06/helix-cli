@@ -10,6 +10,7 @@ use rustyline::validate::{ValidationContext, ValidationResult, Validator};
 /// Rules:
 ///   - If the current buffer ends with a blank line (double-Enter), submit.
 ///   - Otherwise, treat Enter as "insert newline" (continue editing).
+#[derive(Debug)]
 pub struct MultiLineHelper;
 
 impl Completer for MultiLineHelper {

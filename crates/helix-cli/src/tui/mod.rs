@@ -226,6 +226,16 @@ pub struct TuiApp {
     command_palette: state::CommandPaletteState,
 }
 
+impl std::fmt::Debug for TuiApp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TuiApp")
+            .field("cwd", &self.cwd)
+            .field("model_name", &self.model_name)
+            .field("exec_mode_label", &self.exec_mode_label)
+            .finish_non_exhaustive()
+    }
+}
+
 impl TuiApp {
     pub fn new(layout_mode: api::TuiLayoutMode) -> Self {
         let no_color = std::env::var("NO_COLOR").is_ok();
@@ -500,6 +510,18 @@ impl TuiApp {
         self.current_theme.colors()
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Animated token counter is clamped to non-negative max_tokens for HUD display"
+    )]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "Animated token counter is clamped to >= 0.0 before casting to usize"
+    )]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Display gauge precision loss at 2^24 tokens is acceptable for HUD interpolation"
+    )]
     fn animated_tokens_display(&self) -> usize {
         self.animations
             .animated_tokens
@@ -508,8 +530,12 @@ impl TuiApp {
     }
 
     fn on_tick(&mut self, dt: Duration) {
-        self.animations
-            .on_tick(self.is_thinking(), self.current_tokens, dt);
+        let throbber = if self.is_thinking() {
+            state::ThrobberMode::Active
+        } else {
+            state::ThrobberMode::Idle
+        };
+        self.animations.on_tick(throbber, self.current_tokens, dt);
     }
 
     fn sync_settings_from_app(&mut self) {
@@ -573,11 +599,25 @@ pub async fn run_tui(
 
     tokio::spawn(async move {
         // Setup terminal
-        enable_raw_mode().expect("Failed to enable raw mode");
+        if let Err(err) = enable_raw_mode() {
+            eprintln!("[TUI] Failed to enable raw mode: {err}");
+            return;
+        }
         let mut stdout = io::stdout();
-        execute!(stdout, EnterAlternateScreen).expect("Failed to enter alternate screen");
+        if let Err(err) = execute!(stdout, EnterAlternateScreen) {
+            eprintln!("[TUI] Failed to enter alternate screen: {err}");
+            let _ = disable_raw_mode();
+            return;
+        }
         let backend = CrosstermBackend::new(stdout);
-        let mut terminal = Terminal::new(backend).expect("Failed to create terminal");
+        let mut terminal = match Terminal::new(backend) {
+            Ok(term) => term,
+            Err(err) => {
+                eprintln!("[TUI] Failed to create terminal: {err}");
+                let _ = disable_raw_mode();
+                return;
+            }
+        };
 
         let mut app = TuiApp::new(layout_mode);
         let (input_tx, mut input_rx) = mpsc::unbounded_channel::<Event>();
@@ -601,9 +641,10 @@ pub async fn run_tui(
 
         loop {
             // Draw
-            terminal
-                .draw(|f| draw(f, &mut app))
-                .expect("Failed to draw");
+            if let Err(err) = terminal.draw(|f| draw(f, &mut app)) {
+                eprintln!("[TUI] Failed to draw frame: {err}");
+                break;
+            }
 
             tokio::select! {
                 _ = tick.tick() => {
@@ -731,9 +772,13 @@ pub async fn run_tui(
                             if let Some(entry) = app.tool_timeline.iter_mut().rev().find(|e| {
                                 e.name == result.name && e.status == state::ToolTimelineStatus::Running
                             }) {
-                                entry.mark_finished(result.success);
-                                app.animations
-                                    .register_tool_finished(entry.id, result.success);
+                                let outcome = if result.success {
+                                    state::ToolOutcome::Success
+                                } else {
+                                    state::ToolOutcome::Failure
+                                };
+                                entry.mark_finished(outcome);
+                                app.animations.register_tool_finished(entry.id, outcome);
                             }
                         }
                         TuiEvent::Status(text) => {
@@ -810,10 +855,15 @@ pub async fn run_tui(
 
         stop_input.store(true, Ordering::Relaxed);
         // Cleanup terminal
-        disable_raw_mode().expect("Failed to disable raw mode");
-        execute!(terminal.backend_mut(), LeaveAlternateScreen)
-            .expect("Failed to leave alternate screen");
-        terminal.show_cursor().expect("Failed to show cursor");
+        if let Err(err) = disable_raw_mode() {
+            eprintln!("[TUI] Failed to disable raw mode: {err}");
+        }
+        if let Err(err) = execute!(terminal.backend_mut(), LeaveAlternateScreen) {
+            eprintln!("[TUI] Failed to leave alternate screen: {err}");
+        }
+        if let Err(err) = terminal.show_cursor() {
+            eprintln!("[TUI] Failed to show cursor: {err}");
+        }
     });
 
     Ok((action_rx, event_tx))

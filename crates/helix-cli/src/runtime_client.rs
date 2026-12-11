@@ -32,7 +32,37 @@ pub async fn detect_server_flavor(client: &Client, base_url: &str) -> ServerFlav
     }
 }
 
-pub fn print_helix_logo(animated: bool) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogoAnimation {
+    Animated,
+    Static,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionMode {
+    Chat,
+    Agentic,
+}
+
+impl ExecutionMode {
+    pub fn is_chat(self) -> bool {
+        matches!(self, Self::Chat)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionMode {
+    Interactive,
+    Eval,
+}
+
+impl SessionMode {
+    pub fn is_eval(self) -> bool {
+        matches!(self, Self::Eval)
+    }
+}
+
+pub fn print_helix_logo(animation: LogoAnimation) {
     let logo_lines = [
         "██╗  ██╗███████╗██╗     ██╗██╗  ██╗",
         "██║  ██║██╔════╝██║     ██║╚██╗██╔╝",
@@ -42,7 +72,7 @@ pub fn print_helix_logo(animated: bool) {
         "╚═╝  ╚═╝╚══════╝╚══════╝╚═╝╚═╝  ╚═╝",
     ];
 
-    if animated {
+    if animation == LogoAnimation::Animated {
         for line in logo_lines {
             println!("{}", line);
             thread::sleep(Duration::from_millis(20));
@@ -56,8 +86,8 @@ pub fn print_helix_logo(animated: bool) {
     println!("Py + Rust Hybrid Agent Stack");
 }
 
-pub fn format_visible_output(text: &str, is_chat_mode: bool) -> String {
-    if is_chat_mode {
+pub fn format_visible_output(text: &str, mode: ExecutionMode) -> String {
+    if mode.is_chat() {
         let cleaned = utils::clean_chat_output(text);
         if cleaned.trim().is_empty() && !text.trim().is_empty() {
             "I could not produce a visible response. Please retry.".to_string()
@@ -69,7 +99,7 @@ pub fn format_visible_output(text: &str, is_chat_mode: bool) -> String {
     }
 }
 
-pub fn extract_visible_delta_text(delta: &Value, _is_chat_mode: bool) -> Option<(String, bool)> {
+pub fn extract_visible_delta_text(delta: &Value, _mode: ExecutionMode) -> Option<(String, bool)> {
     let keys: &[(&str, bool)] = &[
         ("content", false),
         ("reasoning_content", true),
@@ -104,10 +134,10 @@ pub fn extract_visible_message_or_choice_text(node: &Value) -> Option<(String, b
 
 pub fn extract_visible_stream_choice_text(
     choice: &Value,
-    is_chat_mode: bool,
+    mode: ExecutionMode,
 ) -> Option<(String, bool)> {
     if let Some(delta) = choice.get("delta")
-        && let Some(result) = extract_visible_delta_text(delta, is_chat_mode)
+        && let Some(result) = extract_visible_delta_text(delta, mode)
     {
         return Some(result);
     }
@@ -151,18 +181,24 @@ pub fn should_retry_non_stream_after_stream_error(
     full_content.is_empty() && tool_calls_count == 0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenerationSignal {
+    Started,
+    NotStarted,
+}
+
 pub fn should_replay_final_content(
-    generation_started_sent: bool,
+    generation_signal: GenerationSignal,
     message_content: Option<&str>,
 ) -> bool {
-    !generation_started_sent
+    generation_signal == GenerationSignal::NotStarted
         && message_content
             .map(|content| !content.is_empty())
             .unwrap_or(false)
 }
 
-pub fn should_enable_tool_grammar(is_chat_mode: bool, server_flavor: ServerFlavor) -> bool {
-    if is_chat_mode {
+pub fn should_enable_tool_grammar(mode: ExecutionMode, server_flavor: ServerFlavor) -> bool {
+    if mode.is_chat() {
         return false;
     }
 
@@ -340,24 +376,22 @@ pub async fn send_with_retry(
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(1000);
-    let mut last_err: Option<reqwest::Error> = None;
 
-    for attempt in 1..=attempts {
+    let mut attempt = 1;
+    loop {
         match client.post(url).json(request_body).send().await {
             Ok(response) => return Ok(response),
             Err(err) => {
                 let retryable = is_transient_http_error(&err);
                 if attempt < attempts && retryable {
                     tokio::time::sleep(Duration::from_millis(retry_delay_ms)).await;
+                    attempt += 1;
                     continue;
                 }
-                last_err = Some(err);
-                break;
+                return Err(err);
             }
         }
     }
-
-    Err(last_err.expect("send_with_retry called without attempts"))
 }
 
 pub fn is_transient_http_error(err: &reqwest::Error) -> bool {
@@ -521,21 +555,20 @@ pub async fn send_with_forced_retry(
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(1000);
 
-    let mut last_err: Option<reqwest::Error> = None;
-
-    for attempt in 1..=attempts {
+    let mut attempt = 1;
+    loop {
         match client.post(url).json(request_body).send().await {
             Ok(response) => return Ok(response),
             Err(err) => {
-                last_err = Some(err);
                 if attempt < attempts {
                     tokio::time::sleep(Duration::from_millis(retry_delay_ms)).await;
+                    attempt += 1;
+                    continue;
                 }
+                return Err(err);
             }
         }
     }
-
-    Err(last_err.expect("send_with_forced_retry called without attempts"))
 }
 
 pub async fn send_with_recovery(

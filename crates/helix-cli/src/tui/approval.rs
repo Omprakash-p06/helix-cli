@@ -3,6 +3,7 @@ use helix_core::types::{PermissionRequest, PermissionRequester, PermissionRespon
 use inquire::Confirm;
 use tokio::task;
 
+#[derive(Debug)]
 pub struct InquirePermissionRequester;
 
 #[async_trait::async_trait]

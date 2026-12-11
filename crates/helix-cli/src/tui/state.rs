@@ -11,6 +11,30 @@ const TOOL_FLASH_DURATION: Duration = Duration::from_millis(450);
 const MESSAGE_FADE_DURATION: Duration = Duration::from_millis(150);
 const THROBBER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolOutcome {
+    Success,
+    Failure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThrobberMode {
+    Active,
+    Idle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorPreference {
+    Colored,
+    NoColor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThoughtVisibility {
+    Show,
+    Hide,
+}
+
 // ── Theme Name ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,15 +111,18 @@ impl ToolTimelineEntry {
         }
     }
 
-    pub fn mark_finished(&mut self, success: bool) {
-        self.status = if success {
-            ToolTimelineStatus::Completed
-        } else {
-            ToolTimelineStatus::Failed
+    pub fn mark_finished(&mut self, outcome: ToolOutcome) {
+        self.status = match outcome {
+            ToolOutcome::Success => ToolTimelineStatus::Completed,
+            ToolOutcome::Failure => ToolTimelineStatus::Failed,
         };
-        self.duration_ms = Some(self.started_at.elapsed().as_millis() as u64);
+        self.duration_ms =
+            Some(u64::try_from(self.started_at.elapsed().as_millis()).unwrap_or(u64::MAX));
         self.status_changed_at = Instant::now();
-        self.flash_color = Some(if success { Color::Green } else { Color::Red });
+        self.flash_color = Some(match outcome {
+            ToolOutcome::Success => Color::Green,
+            ToolOutcome::Failure => Color::Red,
+        });
     }
 
     pub fn active_flash_color(&self) -> Option<Color> {
@@ -211,13 +238,13 @@ impl AnimationState {
         }
     }
 
-    pub fn on_tick(&mut self, show_throbber: bool, current_tokens: usize, dt: Duration) {
-        if show_throbber {
+    pub fn on_tick(&mut self, throbber: ThrobberMode, current_tokens: usize, dt: Duration) {
+        if throbber == ThrobberMode::Active {
             self.throbber_state.calc_next();
         }
 
-        self.animated_tokens =
-            interpolate_animated_value(self.animated_tokens, current_tokens as f32);
+        let target_tokens = f32::from(u16::try_from(current_tokens).unwrap_or(u16::MAX));
+        self.animated_tokens = interpolate_animated_value(self.animated_tokens, target_tokens);
 
         let pulse_step = dt.as_secs_f32() * 8.0;
         for effect in self.tool_effects.values_mut() {
@@ -251,12 +278,12 @@ impl AnimationState {
             .or_insert_with(ToolEffectState::new);
     }
 
-    pub fn register_tool_finished(&mut self, tool_id: u64, success: bool) {
+    pub fn register_tool_finished(&mut self, tool_id: u64, outcome: ToolOutcome) {
         let effect = self
             .tool_effects
             .entry(tool_id)
             .or_insert_with(ToolEffectState::new);
-        effect.flash_success = Some(success);
+        effect.flash_success = Some(outcome == ToolOutcome::Success);
         effect.flash_remaining = TOOL_FLASH_DURATION;
     }
 
@@ -491,13 +518,13 @@ impl TuiState {
 mod tests {
     use std::time::Duration;
 
-    use super::{AnimationState, SettingsState, interpolate_animated_value};
+    use super::{AnimationState, SettingsState, ThrobberMode, interpolate_animated_value};
 
     #[test]
     fn test_throbber_tick() {
         let mut animation = AnimationState::new();
         let before = animation.throbber_state.frame_index();
-        animation.on_tick(true, 0, Duration::from_millis(33));
+        animation.on_tick(ThrobberMode::Active, 0, Duration::from_millis(33));
         let after = animation.throbber_state.frame_index();
         assert_ne!(before, after);
     }
@@ -517,11 +544,11 @@ mod tests {
         let opacity_initial = animation.message_opacity(0);
         assert!(opacity_initial < 0.01); // Starts at 0.0
 
-        animation.on_tick(false, 0, Duration::from_millis(75));
+        animation.on_tick(ThrobberMode::Idle, 0, Duration::from_millis(75));
         let opacity_mid = animation.message_opacity(0);
         assert!(opacity_mid > 0.4 && opacity_mid < 0.6); // ~0.5
 
-        animation.on_tick(false, 0, Duration::from_millis(75));
+        animation.on_tick(ThrobberMode::Idle, 0, Duration::from_millis(75));
         let opacity_final = animation.message_opacity(0);
         assert!(opacity_final > 0.99); // Finished
     }
@@ -534,7 +561,7 @@ mod tests {
         let initial_pulse = animation.tool_effect(1).unwrap().pulse_intensity();
 
         // Tick to advance pulse phase
-        animation.on_tick(false, 0, Duration::from_millis(100));
+        animation.on_tick(ThrobberMode::Idle, 0, Duration::from_millis(100));
         let next_pulse = animation.tool_effect(1).unwrap().pulse_intensity();
 
         assert_ne!(initial_pulse, next_pulse);

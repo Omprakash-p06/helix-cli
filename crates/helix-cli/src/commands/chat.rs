@@ -16,11 +16,12 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::runtime_client::{
-    TUI_HTTP_CONNECT_FAILS, chat_max_tokens, extract_stream_tool_calls,
-    extract_visible_stream_choice_text, format_visible_output, is_model_server_reachable,
-    latest_oom_excerpt, print_helix_logo, read_gpu_layer_hint, send_with_recovery,
-    should_enable_tool_grammar, should_replay_final_content,
-    should_retry_non_stream_after_stream_error, sync_system_prompt_message, system_prompt_for_mode,
+    ExecutionMode, GenerationSignal, LogoAnimation, SessionMode, TUI_HTTP_CONNECT_FAILS,
+    chat_max_tokens, extract_stream_tool_calls, extract_visible_stream_choice_text,
+    format_visible_output, is_model_server_reachable, latest_oom_excerpt, print_helix_logo,
+    read_gpu_layer_hint, send_with_recovery, should_enable_tool_grammar,
+    should_replay_final_content, should_retry_non_stream_after_stream_error,
+    sync_system_prompt_message, system_prompt_for_mode,
 };
 use crate::{input, tui};
 
@@ -28,7 +29,7 @@ pub async fn run_tui(
     app: &mut App,
     layout_mode: tui::api::TuiLayoutMode,
     mut initial_prompt: Option<String>,
-    eval_mode: bool,
+    session_mode: SessionMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut messages = vec![];
     sync_system_prompt_message(&mut messages, &app.system_prompt);
@@ -76,7 +77,7 @@ pub async fn run_tui(
             &mut messages,
             &app.tools_payload,
             &app.generated_grammar,
-            app.is_chat_mode,
+            app.execution_mode(),
             app.server_flavor,
             &mut action_rx,
             &event_tx,
@@ -90,7 +91,7 @@ pub async fn run_tui(
         )
         .await;
 
-        if eval_mode {
+        if session_mode.is_eval() {
             return Ok(());
         }
     }
@@ -160,7 +161,7 @@ pub async fn run_tui(
                     &mut messages,
                     &app.tools_payload,
                     &app.generated_grammar,
-                    app.is_chat_mode,
+                    app.execution_mode(),
                     app.server_flavor,
                     &mut action_rx,
                     &event_tx,
@@ -251,7 +252,7 @@ pub async fn run_tui(
                     };
 
                     let grammar_enabled =
-                        should_enable_tool_grammar(app.is_chat_mode, app.server_flavor);
+                        should_enable_tool_grammar(app.execution_mode(), app.server_flavor);
                     app.generated_grammar = if grammar_enabled {
                         tools::generate_tool_grammar(&app.tools_payload)
                     } else {
@@ -401,26 +402,26 @@ pub async fn run_tui(
         }
     }
 
-    return Ok(());
+    Ok(())
 }
 
 pub async fn run_terminal(
     app: &mut App,
     mut initial_prompt: Option<String>,
-    eval_mode: bool,
+    session_mode: SessionMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut messages = vec![];
     sync_system_prompt_message(&mut messages, &app.system_prompt);
     // Initialize rich terminal editor (skipped in eval mode)
-    let mut rl = if !eval_mode {
-        print_helix_logo(true);
+    let mut rl = if !session_mode.is_eval() {
+        print_helix_logo(LogoAnimation::Animated);
         println!();
         println!("\n=======================================================");
         println!("Helix Rust Agent Orchestrator running.");
         println!("Type 'quit' or 'exit' to gracefully stop.");
         println!("Paste multi-line text freely. Press Enter on an empty line to submit.");
         println!("=======================================================\n");
-        Some(input::create_editor().expect("Failed to initialize terminal editor"))
+        Some(input::create_editor()?)
     } else {
         None
     };
@@ -429,10 +430,12 @@ pub async fn run_terminal(
         let user_input = if let Some(prompt) = initial_prompt.take() {
             prompt
         } else {
-            if eval_mode {
+            if session_mode.is_eval() {
                 break;
             }
-            let editor = rl.as_mut().unwrap();
+            let Some(editor) = rl.as_mut() else {
+                break;
+            };
             match editor.readline("> ") {
                 Ok(line) => {
                     let trimmed = line.trim().to_string();
@@ -525,7 +528,7 @@ pub async fn run_terminal(
                 break;
             }
             round_trip_counter += 1;
-            if eval_mode {
+            if session_mode.is_eval() {
                 println!("\n\u{001b}[2m[Round {}/20]\u{001b}[0m", round_trip_counter);
             }
 
@@ -554,18 +557,20 @@ pub async fn run_terminal(
                 "stream": true
             });
 
-            if app.is_chat_mode {
-                request_body.as_object_mut().unwrap().insert(
+            if app.is_chat_mode
+                && let Some(obj) = request_body.as_object_mut()
+            {
+                obj.insert(
                     "chat_template_kwargs".to_string(),
                     json!({ "enable_thinking": false }),
                 );
             }
 
-            if !app.is_chat_mode && !app.generated_grammar.is_empty() {
-                request_body
-                    .as_object_mut()
-                    .unwrap()
-                    .insert("grammar".to_string(), json!(app.generated_grammar));
+            if !app.is_chat_mode
+                && !app.generated_grammar.is_empty()
+                && let Some(obj) = request_body.as_object_mut()
+            {
+                obj.insert("grammar".to_string(), json!(app.generated_grammar));
             }
 
             let res = match send_with_recovery(
@@ -613,11 +618,11 @@ pub async fn run_terminal(
                                 && let Some(choice) = choices.first()
                             {
                                 if let Some((content, _)) =
-                                    extract_visible_stream_choice_text(choice, app.is_chat_mode)
+                                    extract_visible_stream_choice_text(choice, app.execution_mode())
                                 {
                                     if !app.is_chat_mode {
                                         print!("{}", content);
-                                        std::io::stdout().flush().unwrap();
+                                        let _ = std::io::stdout().flush();
                                     }
                                     full_content.push_str(&content);
                                 }
@@ -625,8 +630,8 @@ pub async fn run_terminal(
                                     for tc in tcs {
                                         if let Some(index) =
                                             tc.get("index").and_then(|i| i.as_u64())
+                                            && let Ok(idx) = usize::try_from(index)
                                         {
-                                            let idx = index as usize;
                                             let entry =
                                                 tool_calls_map.entry(idx).or_insert(json!({
                                                     "id": "",
@@ -725,18 +730,19 @@ pub async fn run_terminal(
                     && let Some(choice) = choices.first()
                 {
                     if let Some((content, _)) =
-                        extract_visible_stream_choice_text(choice, app.is_chat_mode)
+                        extract_visible_stream_choice_text(choice, app.execution_mode())
                     {
                         if !app.is_chat_mode {
                             print!("{}", content);
-                            std::io::stdout().flush().unwrap();
+                            let _ = std::io::stdout().flush();
                         }
                         full_content.push_str(&content);
                     }
                     if let Some(tcs) = extract_stream_tool_calls(choice) {
                         for tc in tcs {
-                            if let Some(index) = tc.get("index").and_then(|i| i.as_u64()) {
-                                let idx = index as usize;
+                            if let Some(index) = tc.get("index").and_then(|i| i.as_u64())
+                                && let Ok(idx) = usize::try_from(index)
+                            {
                                 let entry = tool_calls_map.entry(idx).or_insert(json!({
                                     "id": "",
                                     "type": "function",
@@ -786,10 +792,10 @@ pub async fn run_terminal(
                     None
                 }
             } else {
-                let visible = format_visible_output(&full_content, app.is_chat_mode);
+                let visible = format_visible_output(&full_content, app.execution_mode());
                 if app.is_chat_mode && !visible.is_empty() {
                     print!("{}", visible);
-                    std::io::stdout().flush().unwrap();
+                    let _ = std::io::stdout().flush();
                 }
                 Some(visible)
             };
@@ -798,7 +804,7 @@ pub async fn run_terminal(
                 && let Some(fallback_msg) = &message_content
             {
                 print!("{}", fallback_msg);
-                std::io::stdout().flush().unwrap();
+                let _ = std::io::stdout().flush();
             }
             let message_tool_calls: Option<Vec<Value>> = if final_tool_calls.is_empty() {
                 None
@@ -899,7 +905,7 @@ pub async fn run_terminal(
                 // Process results in original order, no TUI events in terminal mode
                 let mut critic_injections: Vec<ChatMessage> = Vec::new();
                 for (_original_idx, (id, tool_result, func_name)) in results.into_iter() {
-                    if eval_mode {
+                    if session_mode.is_eval() {
                         println!("➜ Tool: {}", func_name);
                     }
 
@@ -951,7 +957,10 @@ pub async fn run_terminal(
 // TUI LLM Loop: Streams tokens to the TUI with 30ms batched flushing
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-#[expect(clippy::too_many_arguments, reason = "TODO: document reason")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "TUI streaming loop passes turn state, channels, and shared services directly"
+)]
 async fn run_llm_loop_tui(
     client: &Client,
     url: &str,
@@ -959,7 +968,7 @@ async fn run_llm_loop_tui(
     messages: &mut Vec<ChatMessage>,
     tools_payload: &Value,
     generated_grammar: &str,
-    is_chat_mode: bool,
+    exec_mode: ExecutionMode,
     server_flavor: ServerFlavor,
     action_rx: &mut tokio::sync::mpsc::UnboundedReceiver<tui::TuiAction>,
     event_tx: &tokio::sync::mpsc::UnboundedSender<tui::TuiEvent>,
@@ -1017,22 +1026,24 @@ async fn run_llm_loop_tui(
             "messages": &messages,
             "tools": tools_payload,
             "temperature": temperature_override,
-            "max_tokens": if is_chat_mode { chat_max_tokens() } else { std::cmp::min(app_config.context_size, 8192) },
+            "max_tokens": if exec_mode.is_chat() { chat_max_tokens() } else { std::cmp::min(app_config.context_size, 8192) },
             "stream": true
         });
 
-        if is_chat_mode {
-            request_body.as_object_mut().unwrap().insert(
+        if exec_mode.is_chat()
+            && let Some(obj) = request_body.as_object_mut()
+        {
+            obj.insert(
                 "chat_template_kwargs".to_string(),
                 json!({ "enable_thinking": false }),
             );
         }
 
-        if !is_chat_mode && !generated_grammar.is_empty() {
-            request_body
-                .as_object_mut()
-                .unwrap()
-                .insert("grammar".to_string(), json!(generated_grammar));
+        if !exec_mode.is_chat()
+            && !generated_grammar.is_empty()
+            && let Some(obj) = request_body.as_object_mut()
+        {
+            obj.insert("grammar".to_string(), json!(generated_grammar));
         }
 
         let _ = event_tx.send(tui::TuiEvent::Status("Generating...".to_string()));
@@ -1111,7 +1122,7 @@ async fn run_llm_loop_tui(
                                         && let Some(choices) = json.get("choices").and_then(|c| c.as_array())
                                             && let Some(choice) = choices.first() {
                                                 if let Some((content, is_reasoning)) =
-                                                    extract_visible_stream_choice_text(choice, is_chat_mode)
+                                                    extract_visible_stream_choice_text(choice, exec_mode)
                                                 {
                                                     if !generation_started_sent {
                                                         generation_started_sent = true;
@@ -1136,8 +1147,9 @@ async fn run_llm_loop_tui(
                                                 }
                                                 if let Some(tcs) = extract_stream_tool_calls(choice) {
                                                     for tc in tcs {
-                                                        if let Some(index) = tc.get("index").and_then(|i| i.as_u64()) {
-                                                            let idx = index as usize;
+                                                        if let Some(index) = tc.get("index").and_then(|i| i.as_u64())
+                                                            && let Ok(idx) = usize::try_from(index)
+                                                        {
                                                             let entry = tool_calls_map.entry(idx).or_insert(json!({
                                                                 "id": "",
                                                                 "type": "function",
@@ -1227,7 +1239,7 @@ async fn run_llm_loop_tui(
                                         && let Some(choices) = json.get("choices").and_then(|c| c.as_array())
                                             && let Some(choice) = choices.first() {
                                                 if let Some((content, is_reasoning)) =
-                                                    extract_visible_stream_choice_text(choice, is_chat_mode)
+                                                    extract_visible_stream_choice_text(choice, exec_mode)
                                                 {
                                                     if !generation_started_sent {
                                                         generation_started_sent = true;
@@ -1251,8 +1263,9 @@ async fn run_llm_loop_tui(
                                                 }
                                                 if let Some(tcs) = extract_stream_tool_calls(choice) {
                                                     for tc in tcs {
-                                                        if let Some(index) = tc.get("index").and_then(|i| i.as_u64()) {
-                                                            let idx = index as usize;
+                                                        if let Some(index) = tc.get("index").and_then(|i| i.as_u64())
+                                                            && let Ok(idx) = usize::try_from(index)
+                                                        {
                                                             let entry = tool_calls_map.entry(idx).or_insert(json!({
                                                                 "id": "",
                                                                 "type": "function",
@@ -1313,10 +1326,15 @@ async fn run_llm_loop_tui(
                 None
             }
         } else {
-            Some(format_visible_output(&full_content, is_chat_mode))
+            Some(format_visible_output(&full_content, exec_mode))
         };
 
-        if should_replay_final_content(generation_started_sent, message_content.as_deref()) {
+        let gen_signal = if generation_started_sent {
+            GenerationSignal::Started
+        } else {
+            GenerationSignal::NotStarted
+        };
+        if should_replay_final_content(gen_signal, message_content.as_deref()) {
             let _ = event_tx.send(tui::TuiEvent::GenerationStarted);
             let _ = event_tx.send(tui::TuiEvent::TokenChunk(
                 message_content.clone().unwrap_or_default(),
