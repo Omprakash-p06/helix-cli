@@ -11,7 +11,7 @@ fn read(path: &str) -> String {
 /// Tool definitions must follow OpenAI function schema (type: "function", with name + parameters)
 #[test]
 fn sc2_tool_definitions_have_required_fields() {
-    let tools_rs = read("src/tools.rs");
+    let tools_rs = read("src/tools/mod.rs");
     // Each tool definition must have a "name" and "description" field
     assert!(
         tools_rs.contains("\"name\"") || tools_rs.contains("name:"),
@@ -53,7 +53,7 @@ fn sc2_tool_dispatch_handles_capability_flag() {
 /// Tool schema must be valid JSON (parse the tools list from source)
 #[test]
 fn sc2_tool_list_parses_as_valid_json_if_embedded() {
-    let tools_rs = read("src/tools.rs");
+    let tools_rs = read("src/tools/mod.rs");
     // Look for embedded JSON tool definition blocks
     if let Some(start) = tools_rs.find("serde_json::json!(") {
         // Extract a representative JSON fragment and verify it has balanced braces

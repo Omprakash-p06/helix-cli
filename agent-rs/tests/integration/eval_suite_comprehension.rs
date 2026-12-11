@@ -10,7 +10,7 @@ fn read(path: &str) -> String {
 /// Verify search_codebase tool exists in tools.rs and is registered in main.rs / server.rs
 #[test]
 fn sc1_search_codebase_tool_exists() {
-    let tools_rs = read("src/tools.rs");
+    let tools_rs = read("src/tools/mod.rs");
     assert!(
         tools_rs.contains("search_codebase"),
         "search_codebase tool must be defined in src/tools.rs"
@@ -23,7 +23,7 @@ fn sc1_search_codebase_tool_exists() {
 #[test]
 fn sc1_search_codebase_registered_in_dispatch() {
     let main_rs = read("src/main.rs");
-    let tools_rs = read("src/tools.rs");
+    let tools_rs = read("src/tools/mod.rs");
     assert!(
         main_rs.contains("create_default_registry"),
         "main.rs must build the tool registry via create_default_registry()"

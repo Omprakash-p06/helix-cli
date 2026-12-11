@@ -47,7 +47,7 @@ fn sc7_audit_log_records_events() {
 /// Confirmation gate is present before state-modifying operations (Phase 03 FIX-01)
 #[test]
 fn sc7_confirmation_gate_enforced() {
-    let tools_rs = read("src/tools.rs");
+    let tools_rs = read("src/tools/mod.rs");
     let main_rs = read("src/main.rs");
     let combined = format!("{}{}", tools_rs, main_rs);
     assert!(
