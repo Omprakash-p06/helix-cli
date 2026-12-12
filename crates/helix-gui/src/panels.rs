@@ -1,8 +1,11 @@
 //! Dockable panes: repository sidebar, chat/tool log, and diff inspector.
+//!
+//! Panes read shared state through one `Entity<WorkspaceState>` and write back
+//! through `cx.listener`, so a row never needs to clone the entity to know
+//! which item was clicked.
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::base::dock::{Panel as BasePanel, PanelEvent};
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::Panel as StyledPanel;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -10,18 +13,17 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::state::{ApprovalState, Decision, DiffKind, Role, WorkspaceState};
+use crate::tokens::Tokens;
 
-/// Shared constructor details for the three panes.
-fn pane_name(name: &'static str) -> SharedString {
+fn pane_title(name: &'static str) -> SharedString {
     SharedString::from(name)
 }
 
-fn role_color(role: Role, cx: &App) -> Hsla {
-    let theme = cx.theme();
+fn role_color(role: Role, tokens: &Tokens) -> Hsla {
     match role {
-        Role::User => theme.foreground,
-        Role::Assistant => theme.accent,
-        Role::Tool => theme.muted_foreground,
+        Role::User => tokens.foreground,
+        Role::Assistant => tokens.accent,
+        Role::Tool => tokens.muted_foreground,
     }
 }
 
@@ -56,68 +58,61 @@ impl BasePanel for SidebarPanel {
 
 impl StyledPanel for SidebarPanel {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some(pane_name("Repository"))
+        Some(pane_title("Repository"))
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(pane_name("Repository"))
+        div().child(pane_title("Repository"))
     }
 }
 
 impl Render for SidebarPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snapshot = self.state.read(cx).clone();
-        let state = self.state.clone();
-        let theme = cx.theme().clone();
+        let tokens = Tokens::read(cx);
+        let state = self.state.read(cx);
+        let badge = state.telemetry.badge();
 
-        let mut files = div().flex().flex_col().gap_1();
-        for (index, file) in snapshot.files.iter().enumerate() {
-            let selected = snapshot.selected_file == Some(index);
-            let state = state.clone();
-            files = files.child(
+        let mut file_rows = div().flex().flex_col().gap_1();
+        for (index, file) in state.files.iter().enumerate() {
+            let selected = state.selected_file == Some(index);
+            file_rows = file_rows.child(
                 div()
                     .id(("file", index))
                     .px_2()
                     .py_1()
                     .rounded_md()
                     .text_sm()
-                    .when(selected, |this| this.bg(theme.accent.opacity(0.18)))
-                    .hover(|this| this.bg(theme.accent.opacity(0.10)))
+                    .when(selected, |this| this.bg(tokens.accent_wash(0.18)))
+                    .hover(|this| this.bg(tokens.accent_wash(0.10)))
                     .child(file.clone())
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.update(cx, |state, cx| {
                             state.select_file(index);
                             cx.notify();
                         });
-                    }),
+                    })),
             );
         }
 
-        let mut sessions = div().flex().flex_col().gap_1();
-        for (index, session) in snapshot.sessions.iter().enumerate() {
-            let selected = snapshot.selected_session == index;
-            let state = state.clone();
-            sessions = sessions.child(
+        let mut session_rows = div().flex().flex_col().gap_1();
+        for (index, session) in state.sessions.iter().enumerate() {
+            let selected = state.selected_session == index;
+            session_rows = session_rows.child(
                 div()
                     .id(("session", index))
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .when(selected, |this| this.bg(theme.accent.opacity(0.18)))
-                    .hover(|this| this.bg(theme.accent.opacity(0.10)))
-                    .child(div().text_sm().child(session.name.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(session.detail.clone()),
-                    )
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| {
+                    .text_sm()
+                    .when(selected, |this| this.bg(tokens.accent_wash(0.18)))
+                    .hover(|this| this.bg(tokens.accent_wash(0.10)))
+                    .child(session.name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.update(cx, |state, cx| {
                             state.select_session(index);
                             cx.notify();
                         });
-                    }),
+                    })),
             );
         }
 
@@ -132,18 +127,21 @@ impl Render for SidebarPanel {
                 div()
                     .rounded_md()
                     .border_1()
-                    .border_color(theme.border)
+                    .border_color(tokens.border)
                     .px_2()
                     .py_2()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(snapshot.telemetry.badge()),
+                    .text_color(tokens.muted_foreground)
+                    .child(badge),
             )
             .child(
                 div()
+                    .flex()
+                    .justify_between()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("Workspace"),
+                    .text_color(tokens.muted_foreground)
+                    .child("Workspace")
+                    .child(format!("{} entries", state.entries.len())),
             )
             .child(
                 div()
@@ -151,15 +149,21 @@ impl Render for SidebarPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .child(files),
+                    .child(file_rows),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_color(tokens.muted_foreground)
                     .child("Sessions"),
             )
-            .child(sessions)
+            .child(session_rows)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(tokens.muted_foreground)
+                    .child(state.status.clone()),
+            )
     }
 }
 
@@ -194,22 +198,21 @@ impl BasePanel for ChatPanel {
 
 impl StyledPanel for ChatPanel {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some(pane_name("Chat"))
+        Some(pane_title("Chat"))
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(pane_name("Chat"))
+        div().child(pane_title("Chat"))
     }
 }
 
 impl Render for ChatPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snapshot = self.state.read(cx).clone();
-        let state = self.state.clone();
-        let theme = cx.theme().clone();
+        let tokens = Tokens::read(cx);
+        let state = self.state.read(cx);
 
         let mut log = div().flex().flex_col().gap_2();
-        for (index, entry) in snapshot.entries.iter().enumerate() {
+        for (index, entry) in state.entries.iter().enumerate() {
             log = log.child(
                 div()
                     .id(("entry", index))
@@ -219,7 +222,7 @@ impl Render for ChatPanel {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(role_color(entry.role, cx))
+                            .text_color(role_color(entry.role, &tokens))
                             .child(entry.role.label()),
                     )
                     .child(div().text_sm().child(entry.text.clone())),
@@ -227,14 +230,13 @@ impl Render for ChatPanel {
         }
 
         let mut cards = div().flex().flex_col().gap_2();
-        for (index, call) in snapshot.tool_calls.iter().enumerate() {
-            let approve_state = state.clone();
-            let deny_state = state.clone();
+        for (index, call) in state.tool_calls.iter().enumerate() {
             let badge = match call.state {
                 ApprovalState::Pending => "Awaiting approval",
                 ApprovalState::Approved => "Approved",
                 ApprovalState::Denied => "Denied",
             };
+            let pending = call.state.is_pending();
             cards = cards.child(
                 div()
                     .id(("approval", index))
@@ -243,12 +245,12 @@ impl Render for ChatPanel {
                     .gap_2()
                     .rounded_md()
                     .border_1()
-                    .border_color(theme.border)
+                    .border_color(tokens.border)
                     .p_3()
                     .child(
                         div()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(tokens.muted_foreground)
                             .child(format!("{badge} · {}", call.tool)),
                     )
                     .child(div().text_sm().child(call.summary.clone()))
@@ -260,25 +262,24 @@ impl Render for ChatPanel {
                                 Button::new(("approve", index))
                                     .label(format!("Approve {}", call.tool))
                                     .primary()
-                                    .disabled(!call.state.is_pending())
-                                    .on_click(move |_, _, cx| {
-                                        approve_state.update(cx, |state, cx| {
+                                    .disabled(!pending)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.state.update(cx, |state, cx| {
                                             state.decide(index, Decision::Approve);
                                             cx.notify();
                                         });
-                                    }),
+                                    })),
                             )
                             .child(
                                 Button::new(("deny", index))
                                     .label(format!("Deny {}", call.tool))
-                                    .danger()
-                                    .disabled(!call.state.is_pending())
-                                    .on_click(move |_, _, cx| {
-                                        deny_state.update(cx, |state, cx| {
+                                    .disabled(!pending)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.state.update(cx, |state, cx| {
                                             state.decide(index, Decision::Deny);
                                             cx.notify();
                                         });
-                                    }),
+                                    })),
                             ),
                     ),
             );
@@ -337,38 +338,43 @@ impl BasePanel for InspectorPanel {
 
 impl StyledPanel for InspectorPanel {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some(pane_name("Diff"))
+        Some(pane_title("Diff"))
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(pane_name("Diff"))
+        div().child(pane_title("Diff"))
     }
 }
 
 impl Render for InspectorPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snapshot = self.state.read(cx).clone();
-        let theme = cx.theme().clone();
+        let tokens = Tokens::read(cx);
+        let state = self.state.read(cx);
+        let target = state
+            .selected_file
+            .and_then(|index| state.files.get(index))
+            .cloned()
+            .unwrap_or_else(|| "no file selected".to_string());
 
-        let mut lines = div()
+        let mut diff_rows = div()
             .flex()
             .flex_col()
             .gap_1()
-            .font_family(theme.mono_font_family.clone())
+            .font_family(tokens.mono_font.clone())
             .text_sm();
-        for (index, line) in snapshot.diff.iter().enumerate() {
+        for (index, line) in state.diff.iter().enumerate() {
             let (marker, color) = match line.kind {
-                DiffKind::Added => ("+", theme.success),
-                DiffKind::Removed => ("-", theme.danger),
-                DiffKind::Context => (" ", theme.muted_foreground),
+                DiffKind::Added => ("+", tokens.success),
+                DiffKind::Removed => ("-", tokens.danger),
+                DiffKind::Context => (" ", tokens.muted_foreground),
             };
-            lines = lines.child(
+            diff_rows = diff_rows.child(
                 div()
                     .id(("diff", index))
                     .flex()
                     .gap_2()
                     .child(div().text_color(color).child(marker))
-                    .child(div().text_color(theme.foreground).child(line.text.clone())),
+                    .child(div().text_color(tokens.foreground).child(line.text.clone())),
             );
         }
 
@@ -382,14 +388,8 @@ impl Render for InspectorPanel {
             .child(
                 div()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(format!(
-                        "Inspecting {}",
-                        snapshot
-                            .selected_file
-                            .and_then(|index| snapshot.files.get(index).cloned())
-                            .unwrap_or_else(|| "no file selected".to_string())
-                    )),
+                    .text_color(tokens.muted_foreground)
+                    .child(format!("Inspecting {target}")),
             )
             .child(
                 div()
@@ -397,7 +397,7 @@ impl Render for InspectorPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .child(lines),
+                    .child(diff_rows),
             )
     }
 }

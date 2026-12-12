@@ -45,8 +45,13 @@ fn escape_dismisses(cx: &mut TestAppContext) {
         workspace.update(cx, |workspace, cx| workspace.open_help(cx));
         window.press("escape", cx);
     });
-    let overlay = cx.update(|_, cx| workspace.read(cx).overlay(cx));
+    let (overlay, focus_returned) = cx.update(|window, cx| {
+        let root = workspace.read(cx).root_focus();
+        let focused = window.focused(cx) == Some(root);
+        (workspace.read(cx).overlay(cx), focused)
+    });
     assert!(overlay.is_none(), "Escape must dismiss the overlay");
+    assert!(focus_returned, "Escape must restore focus to the workspace");
 }
 
 fn approval_updates_state(cx: &mut TestAppContext) {

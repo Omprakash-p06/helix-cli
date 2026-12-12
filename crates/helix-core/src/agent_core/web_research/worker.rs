@@ -35,7 +35,7 @@ impl WorkerPool {
         &self,
         tasks: Vec<SearchTask>,
         store: Arc<Mutex<EvidenceStore>>,
-    ) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> anyhow::Result<usize> {
         if tasks.is_empty() {
             return Ok(0);
         }

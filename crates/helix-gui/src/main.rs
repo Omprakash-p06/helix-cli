@@ -12,6 +12,7 @@ use gpui_kit::*;
 mod app;
 mod panels;
 mod state;
+mod tokens;
 
 #[cfg(test)]
 mod ui_tests;

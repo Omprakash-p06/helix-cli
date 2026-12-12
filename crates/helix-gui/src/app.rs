@@ -2,18 +2,22 @@
 
 use std::path::Path;
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::panels::{ChatPanel, InspectorPanel, SidebarPanel};
 use crate::state::{Overlay, Telemetry, WorkspaceState};
+use crate::tokens::Tokens;
 
 gpui_kit::actions!(helix, [Dismiss, ToggleHelp]);
 
-/// A fixed width for the inspector dock.
-const INSPECTOR_WIDTH: Pixels = px(320.);
+/// Inspector width in `rem`, so the split scales with the shell's root size.
+const INSPECTOR_WIDTH_REMS: f32 = 20.;
+/// Overlay dialog width in `rem`.
+const OVERLAY_WIDTH_REMS: f32 = 24.;
+/// How many repository files the sidebar lists.
+const FILE_LIMIT: usize = 40;
 
 /// The desktop workspace: a dockable shell over one shared state entity.
 pub struct Workspace {
@@ -23,12 +27,19 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Build the sidebar / chat / inspector layout for `root`.
+    /// Build the sidebar / chat / inspector layout inside `window`.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.bind_keys([KeyBinding::new("escape", Dismiss, None)]);
+        cx.bind_keys([
+            KeyBinding::new("escape", Dismiss, None),
+            KeyBinding::new("?", ToggleHelp, None),
+        ]);
 
-        let state = cx
-            .new(|_| WorkspaceState::demo(host_telemetry(), rust_sources(Path::new("crates"), 40)));
+        let state = cx.new(|_| {
+            WorkspaceState::demo(
+                host_telemetry(),
+                rust_sources(Path::new("crates"), FILE_LIMIT),
+            )
+        });
 
         let sidebar = cx.new(|cx| SidebarPanel::new(state.clone(), cx));
         let chat = cx.new(|cx| ChatPanel::new(state.clone(), cx));
@@ -48,7 +59,10 @@ impl Workspace {
             dock.set_center(
                 DockLayout::h_split()
                     .child(DockLayout::tabs().panel(chat), None)
-                    .child(DockLayout::tabs().panel(inspector), Some(INSPECTOR_WIDTH)),
+                    .child(
+                        DockLayout::tabs().panel(inspector),
+                        Some(rems(INSPECTOR_WIDTH_REMS).to_pixels(window.rem_size())),
+                    ),
                 window,
                 cx,
             );
@@ -68,6 +82,12 @@ impl Workspace {
         &self.state
     }
 
+    /// The root focus handle (the headless tests focus it before pressing keys).
+    #[cfg(test)]
+    pub fn root_focus(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
     /// Show the shortcuts overlay.
     pub fn open_help(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
@@ -76,23 +96,28 @@ impl Workspace {
         });
     }
 
-    /// The root focus handle (the headless tests focus it before pressing keys).
-    #[cfg(test)]
-    pub fn root_focus(&self) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-
     /// The overlay currently shown, if any.
     pub fn overlay(&self, cx: &App) -> Option<Overlay> {
         self.state.read(cx).overlay
     }
 
-    fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            if state.dismiss_overlay() {
+    /// Close the topmost overlay and hand focus back to the workspace root.
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dismissed = self.state.update(cx, |state, cx| {
+            let dismissed = state.dismiss_overlay();
+            if dismissed {
                 cx.notify();
             }
+            dismissed
         });
+        if dismissed {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    /// Toggle the shortcuts overlay from a pointer trigger.
+    fn toggle_help(&mut self, cx: &mut Context<Self>) {
+        self.open_help(cx);
     }
 }
 
@@ -104,11 +129,12 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
+        let tokens = Tokens::read(cx);
         let overlay = self.overlay(cx);
-        let pending = self.state.read(cx).pending_approvals();
-        let status = self.state.read(cx).status.clone();
-        let help_state = self.state.clone();
+        let (status, pending) = {
+            let state = self.state.read(cx);
+            (state.status.clone(), state.pending_approvals())
+        };
 
         div()
             .id("helix-workspace-root")
@@ -116,10 +142,10 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.dismiss(cx)))
-            .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.open_help(cx)))
+            .bg(tokens.background)
+            .text_color(tokens.foreground)
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.toggle_help(cx)))
             .child(div().flex_1().min_h_0().child(self.dock.clone()))
             .child(
                 div()
@@ -129,40 +155,38 @@ impl Render for Workspace {
                     .px_3()
                     .py_1()
                     .border_t_1()
-                    .border_color(theme.border)
+                    .border_color(tokens.border)
                     .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_color(tokens.muted_foreground)
                     .child(div().child(format!(
-                        "{status} · {pending} approval(s) pending · Esc closes overlays"
+                        "{status} · {pending} pending · Esc closes overlays · ? shortcuts"
                     )))
                     .child(
                         div()
                             .id("help-hint")
                             .cursor_pointer()
+                            .hover(|this| this.text_color(tokens.foreground))
                             .child("? shortcuts")
-                            .on_click(move |_, _, cx| {
-                                help_state.update(cx, |state, cx| {
-                                    state.toggle_overlay(Overlay::Help);
-                                    cx.notify();
-                                });
-                            }),
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_help(cx))),
                     ),
             )
             .when_some(overlay, |this, overlay| {
-                this.child(render_overlay(overlay, &theme))
+                this.child(render_overlay(overlay, &tokens))
             })
     }
 }
 
 /// A centered dialog over a scrim, styled from theme tokens only.
-fn render_overlay(overlay: Overlay, theme: &gpui_kit::component::Theme) -> impl IntoElement {
-    let title = match overlay {
-        Overlay::Help => "Keyboard shortcuts",
-        Overlay::Approval => "Approve tool call",
-    };
-    let body = match overlay {
-        Overlay::Help => "Esc  close overlay\n?    toggle this help",
-        Overlay::Approval => "Decide the pending tool call in the chat pane.",
+fn render_overlay(overlay: Overlay, tokens: &Tokens) -> impl IntoElement {
+    let (title, body) = match overlay {
+        Overlay::Help => (
+            "Keyboard shortcuts",
+            "Esc   close this overlay\n?      toggle this help",
+        ),
+        Overlay::Approval => (
+            "Approve tool call",
+            "Decide the pending tool call in the chat pane.",
+        ),
     };
 
     div()
@@ -173,24 +197,24 @@ fn render_overlay(overlay: Overlay, theme: &gpui_kit::component::Theme) -> impl 
         .flex()
         .items_center()
         .justify_center()
-        .bg(theme.background.opacity(0.72))
+        .bg(tokens.background.opacity(0.72))
         .child(
             div()
                 .id("overlay-dialog")
-                .w(px(420.))
+                .w(rems(OVERLAY_WIDTH_REMS))
                 .flex()
                 .flex_col()
                 .gap_2()
                 .rounded_lg()
                 .border_1()
-                .border_color(theme.border)
-                .bg(theme.popover)
+                .border_color(tokens.border)
+                .bg(tokens.popover)
                 .p_4()
                 .child(div().text_base().child(title))
                 .child(
                     div()
                         .text_sm()
-                        .text_color(theme.muted_foreground)
+                        .text_color(tokens.muted_foreground)
                         .child(body),
                 ),
         )

@@ -96,7 +96,7 @@ impl Indexer {
     }
 
     /// Walk the workspace and index all `.rs` files, skipping unchanged files.
-    pub fn index_workspace(&mut self) -> Result<IndexStats, Box<dyn std::error::Error>> {
+    pub fn index_workspace(&mut self) -> anyhow::Result<IndexStats> {
         let mut stats = IndexStats::default();
         let walker = ignore::WalkBuilder::new(&self.workspace_root)
             .hidden(true)

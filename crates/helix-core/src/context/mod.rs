@@ -130,7 +130,7 @@ impl ContextEngine {
     pub fn new(
         db_path: impl Into<std::path::PathBuf>,
         workspace_root: impl Into<std::path::PathBuf>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    ) -> anyhow::Result<Self> {
         Ok(Self {
             db_path: db_path.into(),
             workspace_root: workspace_root.into(),
@@ -142,7 +142,7 @@ impl ContextEngine {
 
     /// Initialize: open SQLite connections, build/restore symbol index, enable memory layer.
     /// Should be called once at agent startup.
-    pub fn initialize(&mut self) -> Result<IndexStats, Box<dyn std::error::Error>> {
+    pub fn initialize(&mut self) -> anyhow::Result<IndexStats> {
         // Create .helix/ directory if needed
         if let Some(parent) = self.db_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -194,10 +194,7 @@ impl ContextEngine {
     }
 
     /// Build a context string for `query` within the specified token budget.
-    pub fn build_context(
-        &self,
-        query: &ContextQuery,
-    ) -> Result<String, Box<dyn std::error::Error>> {
+    pub fn build_context(&self, query: &ContextQuery) -> anyhow::Result<String> {
         match &self.indexer {
             Some(idx) => {
                 let engine = RetrievalEngine::new(idx);
@@ -214,7 +211,7 @@ impl ContextEngine {
         &self,
         query: &ContextQuery,
         session_id: &str,
-    ) -> Result<String, Box<dyn std::error::Error>> {
+    ) -> anyhow::Result<String> {
         let mut context = self.build_context(query)?;
         if let Some(brief) = self.enrich_with_research(&query.query, session_id).await {
             context
