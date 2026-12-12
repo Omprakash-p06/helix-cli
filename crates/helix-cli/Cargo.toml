@@ -2,6 +2,7 @@
 name = "helix-cli"
 version.workspace = true
 edition.workspace = true
+repository = "https://github.com/Omprakash-p06/helix-cli"
 # One integration-test binary: modules live in tests/integration/*.rs.
 autotests = false
 

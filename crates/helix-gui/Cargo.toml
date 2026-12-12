@@ -2,6 +2,7 @@
 name = "helix-gui"
 version.workspace = true
 edition.workspace = true
+repository = "https://github.com/Omprakash-p06/helix-cli"
 
 # Phase 3 (v2.2.0): GPUI desktop shell. Excluded from `default-members` in the
 # root Cargo.toml so CLI/core builds never pull in Wayland/X11/Vulkan crates.
@@ -12,3 +13,8 @@ gpui-kit = { version = "0.13", features = ["test-support"] }
 
 [lints]
 workspace = true
+
+# Excluded from cargo-dist releases: helix-gui ships as a separate optional
+# download so release runners never need GPUI system libraries.
+[package.metadata.dist]
+dist = false
