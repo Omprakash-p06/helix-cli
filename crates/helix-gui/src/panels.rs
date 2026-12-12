@@ -356,9 +356,12 @@ impl Render for InspectorPanel {
             .cloned()
             .unwrap_or_else(|| "no file selected".to_string());
 
+        // Rows size to their content so long lines can be scrolled sideways
+        // instead of being clipped at the pane edge.
         let mut diff_rows = div()
             .flex()
             .flex_col()
+            .items_start()
             .gap_1()
             .font_family(tokens.mono_font.clone())
             .text_sm();
@@ -372,11 +375,19 @@ impl Render for InspectorPanel {
                 div()
                     .id(("diff", index))
                     .flex()
+                    .flex_shrink_0()
                     .gap_2()
+                    .whitespace_nowrap()
                     .child(div().text_color(color).child(marker))
                     .child(div().text_color(tokens.foreground).child(line.text.clone())),
             );
         }
+
+        let label = if state.selected_file.is_none() {
+            "No file selected — use the sidebar to inspect a file".to_string()
+        } else {
+            format!("Inspecting {target}")
+        };
 
         div()
             .flex()
@@ -389,15 +400,29 @@ impl Render for InspectorPanel {
                 div()
                     .text_xs()
                     .text_color(tokens.muted_foreground)
-                    .child(format!("Inspecting {target}")),
+                    .child(label.clone()),
             )
             .child(
                 div()
                     .id("diff-lines")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
-                    .child(diff_rows),
+                    .overflow_scrollbar()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_col()
+                            .gap_1()
+                            .font_family(tokens.mono_font.clone())
+                            .text_sm()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(tokens.muted_foreground)
+                                    .child(label),
+                            )
+                            .child(diff_rows),
+                    ),
             )
     }
 }

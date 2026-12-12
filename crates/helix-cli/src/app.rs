@@ -149,14 +149,24 @@ impl App {
 
         let repo_skeleton = ctx_engine.build_repo_skeleton(5_000);
 
-        let dot_path = format!(
-            "misc/architecture_{}.dot",
-            chrono::Local::now().format("%Y-%m-%d")
-        );
+        let dot_dir = ctx_engine
+            .db_path
+            .parent()
+            .map(|dir| dir.join("graphs"))
+            .unwrap_or_else(|| std::path::PathBuf::from(".helix/graphs"));
         if let Some(idx) = &ctx_engine.indexer {
             let dot = idx.export_dot_graph();
-            match std::fs::write(&dot_path, &dot) {
-                Ok(()) => println!("  [✓] Architecture graph exported to {}", dot_path),
+            let dot_path = dot_dir.join(format!(
+                "architecture_{}.dot",
+                chrono::Local::now().format("%Y-%m-%d")
+            ));
+            let written =
+                std::fs::create_dir_all(&dot_dir).and_then(|()| std::fs::write(&dot_path, &dot));
+            match written {
+                Ok(()) => println!(
+                    "  [✓] Architecture graph exported to {}",
+                    dot_path.display()
+                ),
                 Err(err) => eprintln!("  [!] Failed to export architecture graph: {err}"),
             }
         }

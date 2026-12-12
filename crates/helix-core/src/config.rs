@@ -30,6 +30,16 @@ fn default_sandbox_interpreters() -> bool {
     true
 }
 
+/// Audit database next to the model catalog: `HELIX_DATA_DIR`, `XDG_DATA_HOME`,
+/// or `~/.local/share/helix`. Keeping it out of the working directory stops a
+/// plain `helix-agent` run from writing `audit.db` into whatever repo it is in.
+fn default_audit_db_path() -> String {
+    crate::model_hub::catalog::data_dir()
+        .join("audit.db")
+        .display()
+        .to_string()
+}
+
 #[derive(Debug, Clone, serde::Serialize, Deserialize, Default)]
 pub struct BackendCapabilities {
     pub function_calling: bool,
@@ -52,7 +62,7 @@ impl Default for AppConfig {
             agentic_system_prompt: String::new(),
             tool_permission_tier: "workspace_write".to_string(),
             audit_enabled: true,
-            audit_db_path: "audit.db".to_string(),
+            audit_db_path: default_audit_db_path(),
             sandbox_interpreters: true,
             permission_tier: PermissionTier::WorkspaceWrite,
             backend_capabilities: BackendCapabilities::default(),

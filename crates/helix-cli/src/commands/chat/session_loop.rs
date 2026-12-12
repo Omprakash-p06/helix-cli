@@ -355,6 +355,21 @@ async fn run_terminal_turn(
         }
         println!();
 
+        // A backend that ignores `stream: true` answers with one JSON body, which
+        // produces no SSE events. Recover with a non-stream call instead of
+        // rendering an empty turn.
+        if full_content.is_empty()
+            && tool_calls_map.is_empty()
+            && !had_stream_error
+            && let Some((content, tool_calls)) =
+                recover_non_stream(ctx.client, ctx.url, &request_body).await
+        {
+            full_content.push_str(&content);
+            for (idx, tool_call) in tool_calls.into_iter().enumerate() {
+                tool_calls_map.insert(idx, tool_call);
+            }
+        }
+
         let final_tool_calls = finalize_tool_calls(&tool_calls_map);
         let status = if had_stream_error {
             StreamStatus::Errored
@@ -363,10 +378,12 @@ async fn run_terminal_turn(
         };
         let turn = compose_assistant_turn(&full_content, status, final_tool_calls, mode);
 
-        if full_content.is_empty()
-            && let Some(fallback_msg) = &turn.content
+        // Chat mode suppresses live token printing, so the finished turn has to be
+        // written once here; agentic mode already streamed it.
+        if mode.is_chat()
+            && let Some(content) = turn.content.as_deref().filter(|text| !text.is_empty())
         {
-            print!("{fallback_msg}");
+            print!("{content}");
             flush_stdout();
         }
 

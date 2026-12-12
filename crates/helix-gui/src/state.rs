@@ -148,6 +148,7 @@ pub struct WorkspaceState {
 impl WorkspaceState {
     /// Seed a workspace with representative repository and session data.
     pub fn demo(telemetry: Telemetry, files: Vec<String>) -> Self {
+        let selected_file = (!files.is_empty()).then_some(0);
         Self {
             telemetry,
             entries: vec![
@@ -181,7 +182,7 @@ impl WorkspaceState {
             ],
             selected_session: 0,
             files,
-            selected_file: None,
+            selected_file,
             diff: diff_sample(),
             overlay: None,
             status: "Ready".to_string(),
@@ -304,6 +305,13 @@ mod tests {
             },
             vec!["src/main.rs".to_string(), "src/app.rs".to_string()],
         )
+    }
+
+    #[test]
+    fn demo_selects_the_file_its_diff_belongs_to() {
+        let state = sample();
+        assert_eq!(state.selected_file, Some(0));
+        assert!(!state.diff.is_empty());
     }
 
     #[test]

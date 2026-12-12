@@ -10,7 +10,6 @@ use helix_core::model_hub::catalog::default_catalog_path;
 use helix_core::model_hub::ranker::rank_catalog;
 use helix_core::model_hub::{ModelCatalog, detect_hardware, fetch_orchestration_spec};
 use serde_json::{Value, json};
-use sysinfo::Disks;
 
 use crate::cli::{ModelsAction, ModelsArgs};
 
@@ -172,43 +171,85 @@ async fn pull(repo_id: &str, quant: &str, output: Output) -> Result<()> {
         );
     }
 
-    let files = list_gguf_files(repo_id, quant).await?;
-    let file = files
-        .into_iter()
-        .max_by_key(|candidate| candidate.size)
-        .with_context(|| format!("no '{quant}' GGUF file found in {repo_id}"))?;
+    let candidates = record.gguf_candidates();
+    let mut found: Option<(String, Vec<RemoteFile>)> = None;
+    for candidate in &candidates {
+        let files = match list_gguf_files(candidate, quant).await {
+            Ok(files) => files,
+            Err(err) => {
+                // A missing or gated mirror must not abort the search.
+                eprintln!("  [.] {candidate}: {err}");
+                continue;
+            }
+        };
+        let selection = select_gguf_files(files);
+        if !selection.is_empty() {
+            found = Some((candidate.clone(), selection));
+            break;
+        }
+    }
+    let (source_repo, files) = found.with_context(|| {
+        format!(
+            "no '{quant}' GGUF file found; tried {}",
+            candidates.join(", ")
+        )
+    })?;
 
     let dest_dir = models_dir();
     std::fs::create_dir_all(&dest_dir)?;
-    let filename = file
-        .path
-        .rsplit('/')
-        .next()
-        .unwrap_or("model.gguf")
-        .to_string();
-    let destination = dest_dir.join(&filename);
-
-    download_file(repo_id, &file.path, &destination).await?;
+    let mut destinations = Vec::with_capacity(files.len());
+    for file in &files {
+        let filename = file
+            .path
+            .rsplit('/')
+            .next()
+            .unwrap_or("model.gguf")
+            .to_string();
+        let destination = dest_dir.join(&filename);
+        download_file(&source_repo, &file.path, &destination).await?;
+        destinations.push(destination);
+    }
+    let total_bytes: u64 = files.iter().map(|file| file.size).sum();
 
     if output.is_json() {
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({
                 "repo_id": repo_id,
+                "gguf_repo": source_repo,
                 "quant": quant,
-                "path": destination,
-                "bytes": file.size,
+                "path": destinations.first(),
+                "paths": destinations,
+                "bytes": total_bytes,
             }))?
         );
     } else {
         println!(
             "Downloaded {} ({:.1} GB) to {}",
             repo_id,
-            bytes_as_gb(file.size),
-            destination.display()
+            bytes_as_gb(total_bytes),
+            dest_dir.display()
         );
     }
     Ok(())
+}
+
+/// Choose the files that make up one quantization.
+///
+/// A single-file GGUF is preferred; when the quant is only published split into
+/// shards, every shard is needed for the model to load, so all are downloaded.
+fn select_gguf_files(files: Vec<RemoteFile>) -> Vec<RemoteFile> {
+    let single = files
+        .iter()
+        .filter(|file| !file.path.contains("-of-"))
+        .max_by_key(|file| file.size)
+        .cloned();
+    if let Some(file) = single {
+        return vec![file];
+    }
+    let mut shards = files;
+    shards.sort_by(|a, b| a.path.cmp(&b.path));
+    shards
 }
 
 async fn bench(repo_id: &str, output: Output) -> Result<()> {
@@ -280,7 +321,7 @@ fn tokens_per_second(body: &Value, elapsed_s: f32) -> f32 {
     completion_tokens as f32 / elapsed_s
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct RemoteFile {
     path: String,
     size: u64,
@@ -340,13 +381,23 @@ async fn download_file(repo_id: &str, remote_path: &str, destination: &Path) -> 
     let mut file = std::fs::File::create(destination)?;
     let mut stream = response.bytes_stream();
 
-    while let Some(chunk) = stream.next().await {
-        ensure_disk_headroom()?;
-        let bytes = chunk?;
-        file.write_all(&bytes)?;
+    let transferred = async {
+        while let Some(chunk) = stream.next().await {
+            ensure_disk_headroom()?;
+            let bytes = chunk?;
+            file.write_all(&bytes)?;
+        }
+        file.flush()?;
+        Ok::<(), anyhow::Error>(())
     }
-    file.flush()?;
-    Ok(())
+    .await;
+
+    if transferred.is_err()
+        && let Err(err) = std::fs::remove_file(destination)
+    {
+        eprintln!("  [!] Could not remove partial download: {err}");
+    }
+    transferred
 }
 
 fn ensure_disk_headroom() -> Result<()> {
@@ -359,19 +410,9 @@ fn ensure_disk_headroom() -> Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "Byte counts fit exactly in f64 and are truncated to f32 display precision"
-)]
+/// Free space on the volume that receives the download.
 fn free_disk_gb() -> f32 {
-    let disks = Disks::new_with_refreshed_list();
-    let available = disks
-        .iter()
-        .map(|disk| disk.available_space())
-        .max()
-        .unwrap_or(0);
-    (available as f64 / (1024.0 * 1024.0 * 1024.0)) as f32
+    helix_core::model_hub::profiler::free_disk_gb_for(&models_dir())
 }
 
 #[expect(
@@ -397,4 +438,38 @@ fn models_dir() -> PathBuf {
         .parent()
         .map(|parent| parent.join("models"))
         .unwrap_or_else(|| PathBuf::from("models"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, size: u64) -> RemoteFile {
+        RemoteFile {
+            path: path.to_string(),
+            size,
+        }
+    }
+
+    #[test]
+    fn a_single_gguf_beats_a_shard_set() {
+        let selection = select_gguf_files(vec![
+            file("m-q4_k_m-00001-of-00002.gguf", 3_900),
+            file("m-q4_k_m.gguf", 4_700),
+            file("m-q4_k_m-00002-of-00002.gguf", 800),
+        ]);
+        assert_eq!(selection.len(), 1);
+        assert_eq!(selection[0].path, "m-q4_k_m.gguf");
+    }
+
+    #[test]
+    fn a_sharded_quant_downloads_every_shard_in_order() {
+        let selection = select_gguf_files(vec![
+            file("m-q4_k_m-00002-of-00002.gguf", 800),
+            file("m-q4_k_m-00001-of-00002.gguf", 3_900),
+        ]);
+        assert_eq!(selection.len(), 2);
+        assert_eq!(selection[0].path, "m-q4_k_m-00001-of-00002.gguf");
+        assert_eq!(selection[1].path, "m-q4_k_m-00002-of-00002.gguf");
+    }
 }

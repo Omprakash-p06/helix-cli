@@ -26,6 +26,13 @@ const BUNDLED_CATALOG_JSON: &str = include_str!("../../data/model_catalog.json")
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelRecord {
     pub repo_id: String,
+    /// Repository that carries this model's GGUF quantizations.
+    ///
+    /// Curated upstream repos usually ship safetensors only, so downloads come
+    /// from a separate GGUF mirror (official when the org publishes one,
+    /// otherwise a well-known community conversion).
+    #[serde(default)]
+    pub gguf_repo: Option<String>,
     pub family: String,
     pub param_count_b: f32,
     pub active_params_b: Option<f32>,
@@ -39,6 +46,27 @@ impl ModelRecord {
     /// Download size in GB for a named quantization.
     pub fn size_for_quant(&self, quant: &str) -> Option<f32> {
         self.quant_sizes_gb.get(quant).copied()
+    }
+
+    /// Repositories to try, in order, when looking for a GGUF file.
+    ///
+    /// Prefers the curated mirror, then the model repo itself (some orgs ship
+    /// both), then the conventional `<repo>-GGUF` sibling.
+    pub fn gguf_candidates(&self) -> Vec<String> {
+        let mut candidates = Vec::with_capacity(3);
+        let mut push = |candidate: String| {
+            if !candidate.is_empty() && !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        };
+        if let Some(mirror) = &self.gguf_repo {
+            push(mirror.clone());
+        }
+        push(self.repo_id.clone());
+        if !self.repo_id.ends_with("-GGUF") {
+            push(format!("{}-GGUF", self.repo_id));
+        }
+        candidates
     }
 
     /// True when the record describes a mixture-of-experts model.
@@ -189,20 +217,25 @@ impl ModelCatalog {
     }
 }
 
-/// Default catalog path: `HELIX_DATA_DIR`, `XDG_DATA_HOME`, or `~/.local/share`.
-pub fn default_catalog_path() -> PathBuf {
+/// Per-user data directory: `HELIX_DATA_DIR`, `$XDG_DATA_HOME/helix`, or
+/// `~/.local/share/helix` (the `dirs::data_local_dir()` location on Linux).
+pub fn data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("HELIX_DATA_DIR") {
-        return PathBuf::from(dir).join("catalog.redb");
+        return PathBuf::from(dir);
     }
     if let Ok(dir) = std::env::var("XDG_DATA_HOME") {
-        return PathBuf::from(dir).join("helix").join("catalog.redb");
+        return PathBuf::from(dir).join("helix");
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join(".local")
         .join("share")
         .join("helix")
-        .join("catalog.redb")
+}
+
+/// Default catalog path: `HELIX_DATA_DIR`, `XDG_DATA_HOME`, or `~/.local/share`.
+pub fn default_catalog_path() -> PathBuf {
+    data_dir().join("catalog.redb")
 }
 
 fn now_secs() -> u64 {
@@ -210,4 +243,56 @@ fn now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(repo: &str, mirror: Option<&str>) -> ModelRecord {
+        ModelRecord {
+            repo_id: repo.to_string(),
+            gguf_repo: mirror.map(str::to_string),
+            family: "test".to_string(),
+            param_count_b: 1.0,
+            active_params_b: None,
+            quant_sizes_gb: std::collections::BTreeMap::new(),
+            coding_score: 0.0,
+            math_score: 0.0,
+            min_vram_gb: 0.0,
+        }
+    }
+
+    #[test]
+    fn gguf_candidates_prefer_the_curated_mirror() {
+        let candidates = record(
+            "Qwen/Qwen2.5-Coder-7B-Instruct",
+            Some("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF"),
+        )
+        .gguf_candidates();
+        // The mirror is first; the conventional `<repo>-GGUF` sibling is the
+        // same string, so it is not repeated.
+        assert_eq!(
+            candidates,
+            vec![
+                "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF".to_string(),
+                "Qwen/Qwen2.5-Coder-7B-Instruct".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn gguf_candidates_fall_back_to_the_conventional_sibling() {
+        let candidates = record("acme/Tiny-1B", None).gguf_candidates();
+        assert_eq!(
+            candidates,
+            vec!["acme/Tiny-1B".to_string(), "acme/Tiny-1B-GGUF".to_string()]
+        );
+    }
+
+    #[test]
+    fn gguf_candidates_never_repeat_the_same_repo() {
+        let candidates = record("acme/Tiny-1B-GGUF", Some("acme/Tiny-1B-GGUF")).gguf_candidates();
+        assert_eq!(candidates, vec!["acme/Tiny-1B-GGUF".to_string()]);
+    }
 }

@@ -32,20 +32,52 @@ pub fn detect_hardware() -> HardwareProfile {
     sys.refresh_all();
 
     let ram_gb = bytes_to_gb(sys.total_memory());
-    let disks = Disks::new_with_refreshed_list();
-    let free_bytes = disks
-        .iter()
-        .map(|disk| disk.available_space())
-        .max()
-        .unwrap_or(0);
 
     HardwareProfile {
         cpu_cores: sys.cpus().len(),
         ram_gb,
         vram_gb: detect_gpu_vram_gb(ram_gb),
-        free_disk_gb: bytes_to_gb(free_bytes),
+        free_disk_gb: free_data_disk_gb(),
         on_battery: detect_on_battery(),
     }
+}
+
+/// Free space in GB on the filesystem holding `path`.
+///
+/// Downloads land on the data volume, so its free space is what the disk
+/// safety gate must check. Reporting the roomiest mount instead lets a nearly
+/// full volume accept a download it cannot hold.
+pub fn free_disk_gb_for(path: &std::path::Path) -> f32 {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let disks = Disks::new_with_refreshed_list();
+    let mut best: Option<(&std::path::Path, usize, u64)> = None;
+    for disk in disks.iter() {
+        let mount = disk.mount_point();
+        if !canonical.starts_with(mount) {
+            continue;
+        }
+        let depth = mount.components().count();
+        if best.is_none_or(|(_, best_depth, _)| depth > best_depth) {
+            best = Some((mount, depth, disk.available_space()));
+        }
+    }
+    if let Some((_, _, bytes)) = best {
+        return bytes_to_gb(bytes);
+    }
+    // No mount matched (unusual filesystem layout): fall back to the space
+    // available to the whole set rather than refusing every download.
+    disks
+        .iter()
+        .map(|disk| disk.available_space())
+        .max()
+        .map(bytes_to_gb)
+        .unwrap_or(0.0)
+}
+
+/// Free space on the volume that stores downloaded models.
+fn free_data_disk_gb() -> f32 {
+    let data_dir = crate::model_hub::catalog::default_catalog_path();
+    free_disk_gb_for(data_dir.parent().unwrap_or(std::path::Path::new(".")))
 }
 
 #[cfg(target_os = "linux")]
@@ -53,18 +85,29 @@ fn detect_on_battery() -> bool {
     let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
         return false;
     };
+    let mut discharging = false;
     for entry in entries.flatten() {
         let path = entry.path();
         let kind = std::fs::read_to_string(path.join("type")).unwrap_or_default();
-        if kind.trim() != "Battery" {
-            continue;
-        }
-        let status = std::fs::read_to_string(path.join("status")).unwrap_or_default();
-        if status.trim() == "Discharging" {
-            return true;
+        match kind.trim() {
+            // Some laptops report a discharging battery while still on mains;
+            // an online adapter wins, otherwise telemetry contradicts `doctor`.
+            "Mains" | "USB" | "USB_C" | "AC" => {
+                let online = std::fs::read_to_string(path.join("online")).unwrap_or_default();
+                if online.trim() == "1" {
+                    return false;
+                }
+            }
+            "Battery" => {
+                let status = std::fs::read_to_string(path.join("status")).unwrap_or_default();
+                if status.trim() == "Discharging" {
+                    discharging = true;
+                }
+            }
+            _ => {}
         }
     }
-    false
+    discharging
 }
 
 #[cfg(target_os = "macos")]
