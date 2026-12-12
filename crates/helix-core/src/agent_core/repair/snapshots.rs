@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", windows))]
 use std::process::Command;
 
 #[derive(Debug)]

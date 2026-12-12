@@ -1,5 +1,6 @@
 //! Detects host capabilities that decide which models can actually run locally.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
