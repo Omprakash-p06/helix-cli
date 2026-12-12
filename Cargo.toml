@@ -121,3 +121,7 @@ targets = [
     "x86_64-pc-windows-msvc",
 ]
 pr-run-mode = "plan"
+
+# cargo-dist builds with --profile dist; inherit the lean release settings.
+[profile.dist]
+inherits = "release"
