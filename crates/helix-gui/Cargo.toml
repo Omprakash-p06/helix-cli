@@ -3,11 +3,15 @@ name = "helix-gui"
 version.workspace = true
 edition.workspace = true
 
-# Phase 0 stub (excluded from `default-members` in root Cargo.toml).
-# Phase 3 (v2.2.0) will add `gpui-kit = "0.13"` here without impacting CLI builds.
+# Phase 3 (v2.2.0): GPUI desktop shell. Excluded from `default-members` in the
+# root Cargo.toml so CLI/core builds never pull in Wayland/X11/Vulkan crates.
 
 [dependencies]
+anyhow.workspace = true
 helix-core = { path = "../helix-core" }
+gpui-kit = { version = "0.13", features = ["test-support"] }
+serde_json.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

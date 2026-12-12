@@ -28,6 +28,7 @@ This runs setup (if needed), launches the model server, and drops you into the a
 - **Terminal** (default) — classic REPL with readline
 - **TUI** — `HELIX_UI_MODE=tui` for rich streaming UI
 - **Web** — `HELIX_UI_MODE=web` for HTTP API
+- **Desktop** (v2.2.0) — `cargo run -p helix-gui` opens the GPUI workspace: a dockable repository sidebar, the streaming chat and tool log with approval cards, and a diff inspector. `crates/helix-gui` stays outside `default-members`, so CLI builds never pull in the GPU stack.
 
 ## Configuration
 

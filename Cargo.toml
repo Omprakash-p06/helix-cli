@@ -4,7 +4,7 @@ members = ["crates/helix-core", "crates/helix-cli", "crates/helix-gui"]
 default-members = ["crates/helix-core", "crates/helix-cli"]
 
 [workspace.package]
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 
 [workspace.dependencies]
