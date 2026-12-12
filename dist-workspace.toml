@@ -3,6 +3,10 @@
 cargo-dist-version = "0.30.3"
 ci = ["github"]
 installers = ["shell", "powershell"]
+# Ship only the helix-agent CLI binary; helix-gui is a separate optional
+# download built outside cargo-dist so release runners never need GPUI
+# system libraries (fontconfig, xkbcommon, Vulkan, ...).
+packages = ["helix-cli"]
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
