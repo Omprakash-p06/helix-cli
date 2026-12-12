@@ -7,11 +7,8 @@ edition.workspace = true
 # root Cargo.toml so CLI/core builds never pull in Wayland/X11/Vulkan crates.
 
 [dependencies]
-anyhow.workspace = true
 helix-core = { path = "../helix-core" }
 gpui-kit = { version = "0.13", features = ["test-support"] }
-serde_json.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

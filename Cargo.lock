@@ -5045,11 +5045,8 @@ dependencies = [
 name = "helix-gui"
 version = "2.2.0"
 dependencies = [
- "anyhow",
  "gpui-kit",
  "helix-core",
- "serde_json",
- "tokio",
 ]
 
 [[package]]
