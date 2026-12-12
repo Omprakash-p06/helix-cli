@@ -37,7 +37,7 @@ impl WebResearchPipeline {
         &self,
         query: &str,
         store: Arc<Mutex<EvidenceStore>>,
-    ) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> anyhow::Result<usize> {
         {
             let store_guard = store.lock().await;
             if !self.classifier.needs_live_search(query, &store_guard) {

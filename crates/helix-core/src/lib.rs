@@ -5,6 +5,8 @@ pub mod audit;
 pub mod config;
 pub mod context;
 pub mod eval;
+pub mod model_hub;
+pub mod runtime;
 pub mod runtime_profile;
 pub mod security;
 pub mod stream;

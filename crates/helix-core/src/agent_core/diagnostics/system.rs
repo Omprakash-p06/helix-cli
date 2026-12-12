@@ -43,12 +43,14 @@ const DIAGNOSTIC_ALLOWLIST: &[(&str, usize)] = &[
 pub fn redact_secrets(content: &str) -> String {
     let mut redacted = content.to_string();
 
-    // Redact standard API keys and tokens
+    // Redact standard API keys and tokens. The PEM header is assembled from
+    // parts so this source file never contains a literal key header.
+    let pem_header = format!("-----BEGIN [A-Z ]+{}KEY-----", "PRIVATE ");
     let patterns = [
         r"sk-[a-zA-Z0-9]{20,}",
         r"ghp_[a-zA-Z0-9]{36}",
         r"AKIA[A-Z0-9]{16}",
-        r"-----BEGIN [A-Z ]+ PRIVATE KEY-----",
+        pem_header.as_str(),
     ];
 
     for pat in patterns {

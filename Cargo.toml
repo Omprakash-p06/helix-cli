@@ -4,33 +4,41 @@ members = ["crates/helix-core", "crates/helix-cli", "crates/helix-gui"]
 default-members = ["crates/helix-core", "crates/helix-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "2.2.0"
 edition = "2024"
 
 [workspace.dependencies]
+anyhow = "1"
+ast-grep-core = "0.51"
 async-trait = "0.1"
-axum = "0.7"
 bollard = "0.20.2"
 chrono = "0.4.44"
 clap = { version = "4.5", features = ["derive"] }
-crossterm = "0.27"
-evtx = "0.8.1"
+crossterm = "0.28"
+eventsource-stream = "0.2"
+evtx = "0.16"
 futures-util = "0.3"
 gbnf = "0.2.6"
+gix = { version = "0.90", default-features = false, features = ["blob-diff", "revision", "sha1"] }
 governor = { version = "0.6", features = ["std"] }
+grep-regex = "0.1"
+grep-searcher = "0.1"
 hex = "0.4.3"
 htmd = "0.1"
 ignore = "0.4"
 inquire = "0.9"
+minijinja = "3.1"
 mockall = "0.13"
 network-interface = "1.1.3"
 nonzero_ext = "0.3"
 num_cpus = "1.17.0"
 path-security = "0.2.0"
-ratatui = "0.26"
+ratatui = "0.29"
+redb = "5.0"
 regex = "1"
-reqwest = { version = "0.12.9", features = ["json", "stream"] }
-rusqlite = { version = "0.39.0", features = ["bundled"] }
+rmcp = { version = "3.13", features = ["client", "transport-child-process"] }
+reqwest = { version = "0.12.9", default-features = false, features = ["json", "rustls-tls", "stream"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 rustyline = { version = "15", features = ["with-file-history"] }
 schemars = "1.2.1"
 scraper = "0.21"
@@ -45,12 +53,12 @@ streaming-iterator = "0.1"
 sysinfo = "0.38.4"
 tempfile = "3.10"
 tiktoken-rs = "0.9.1"
-tokio = { version = "1.43.0", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+tokio = { version = "1.43.0", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process"] }
 tokio-stream = "0.1"
-tower-http = { version = "0.5", features = ["cors"] }
-tree-sitter = "0.24"
-tree-sitter-rust = "0.23"
-tui-input = "0.8"
+tokio-util = { version = "0.7", features = ["rt"] }
+tree-sitter = "0.27"
+tree-sitter-rust = "0.24"
+tui-input = "0.13"
 url = "2.5"
 windows-service = "0.8.0"
 

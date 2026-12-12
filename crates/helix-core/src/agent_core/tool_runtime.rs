@@ -112,11 +112,15 @@ impl ToolRuntime {
         let id = req.call_id.clone();
         let func_name = req.name.clone();
 
-        if let Some(tx) = &event_tx {
-            let _ = tx.send(ToolLifecycle::Start {
-                id: id.clone(),
-                name: func_name.clone(),
-            });
+        if let Some(tx) = &event_tx
+            && tx
+                .send(ToolLifecycle::Start {
+                    id: id.clone(),
+                    name: func_name.clone(),
+                })
+                .is_err()
+        {
+            eprintln!("[Tools] Lifecycle receiver dropped; cannot report tool start.");
         }
 
         let result = match timeout(
@@ -172,11 +176,16 @@ impl ToolRuntime {
                     result.output.chars().take(100).collect::<String>()
                 )
             };
-            let _ = tx.send(ToolLifecycle::Result {
-                id: id.clone(),
-                success: result.success,
-                output_summary: summary,
-            });
+            if tx
+                .send(ToolLifecycle::Result {
+                    id: id.clone(),
+                    success: result.success,
+                    output_summary: summary,
+                })
+                .is_err()
+            {
+                eprintln!("[Tools] Lifecycle receiver dropped; cannot report tool result.");
+            }
         }
 
         (id, result, func_name)
@@ -225,7 +234,7 @@ impl ToolRuntime {
                     Some(remediation.as_str()),
                 ),
             };
-            let _ = store.append_event(
+            if let Err(err) = store.append_event(
                 "user",
                 path,
                 "policy",
@@ -237,7 +246,9 @@ impl ToolRuntime {
                 &args_hash,
                 None,
                 None,
-            );
+            ) {
+                eprintln!("[Audit] Failed to record policy decision: {err}");
+            }
         }
 
         match decision {
@@ -360,7 +371,7 @@ impl ToolRuntime {
         if let Some(store) = &audit_store {
             let outcome = if result.success { "success" } else { "failure" };
             let output_hash = audit::hash_payload(&result.output);
-            let _ = store.append_event(
+            if let Err(err) = store.append_event(
                 "agent",
                 path,
                 "execution",
@@ -372,7 +383,9 @@ impl ToolRuntime {
                 &args_hash,
                 Some(&output_hash),
                 Some(duration_ms),
-            );
+            ) {
+                eprintln!("[Audit] Failed to record tool execution: {err}");
+            }
         }
 
         result

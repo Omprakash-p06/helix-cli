@@ -42,6 +42,20 @@ fn lock_conn(mutex: &Mutex<Connection>) -> Result<std::sync::MutexGuard<'_, Conn
 
 impl AuditStore {
     pub fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+                    Some(format!(
+                        "failed to create audit directory {}: {err}",
+                        parent.display()
+                    )),
+                )
+            })?;
+        }
         let conn = Connection::open(path)?;
 
         conn.execute(

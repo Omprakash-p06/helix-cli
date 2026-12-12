@@ -26,23 +26,16 @@ fn security_logic_centralized_in_runtime() {
 
 #[test]
 fn terminal_path_uses_unified_runtime() {
-    let chat_rs = read("src/commands/chat.rs");
-    // Should use tool_runtime instance
+    let chat_rs = read("src/commands/chat/tool_dispatch.rs");
+    // Should route every tool call through the shared ToolRuntime
     assert!(chat_rs.contains(".execute("));
 }
 
 #[test]
-fn web_path_uses_unified_runtime() {
-    let server_rs = read("src/server.rs");
-    // Should use tool_runtime instance
-    assert!(server_rs.contains(".execute("));
-}
-
-#[test]
 fn read_only_tier_has_documented_config_hook() {
-    let cfg_py = read("../../scripts/config.py");
-    assert!(cfg_py.contains("TOOL_PERMISSION_TIER"));
-    assert!(cfg_py.contains("workspace_write"));
+    let cfg_rs = read("../helix-core/src/config.rs");
+    assert!(cfg_rs.contains("tool_permission_tier"));
+    assert!(cfg_rs.contains("workspace_write"));
 }
 
 #[test]

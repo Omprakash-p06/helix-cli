@@ -1,7 +1,8 @@
 //! Command-line surface for the `helix-agent` binary.
 
+use clap::{Args, Parser, Subcommand};
+
 use crate::tui::api::TuiLayoutMode;
-use clap::Parser;
 
 /// Helix CLI: a local-first AI agent orchestrator.
 #[derive(Debug, Parser)]
@@ -23,10 +24,100 @@ pub struct Cli {
         default_value = "wide"
     )]
     pub layout: String,
+
+    /// Optional maintenance subcommand.
+    #[command(subcommand)]
+    pub command: Option<Command>,
 }
 
 impl Cli {
     pub fn layout_mode(&self) -> TuiLayoutMode {
         TuiLayoutMode::from_str_or_default(&self.layout)
     }
+}
+
+/// Top-level maintenance subcommands that run without initializing the agent.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Inspect, sync, and download local models.
+    Models(ModelsArgs),
+    /// Diagnose hardware, catalog, and runtime health.
+    Doctor(DoctorArgs),
+    /// Review the diff between two refs and optionally post it to a PR.
+    Review(ReviewArgs),
+}
+
+/// Arguments for `helix review`.
+#[derive(Debug, Args)]
+pub struct ReviewArgs {
+    /// Base git ref to diff from.
+    #[arg(long, default_value = "HEAD~1")]
+    pub base: String,
+
+    /// Head git ref to diff to.
+    #[arg(long, default_value = "HEAD")]
+    pub head: String,
+
+    /// Post the review to this pull request number (requires GITHUB_TOKEN).
+    #[arg(long, value_name = "NUMBER")]
+    pub post_pr: Option<u64>,
+
+    /// Emit machine-readable JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `helix doctor`.
+#[derive(Debug, Args)]
+pub struct DoctorArgs {
+    /// Measure live tok/s and validate a synthetic tool call.
+    #[arg(long)]
+    pub probe_runtime: bool,
+
+    /// Download a prebuilt `llama-server` sidecar when no runtime binary or
+    /// local endpoint is available. Never compiles llama.cpp from source.
+    #[arg(long)]
+    pub install_runtime: bool,
+
+    /// Emit machine-readable JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `helix models`.
+#[derive(Debug, Args)]
+pub struct ModelsArgs {
+    /// Emit machine-readable JSON.
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    #[command(subcommand)]
+    pub action: ModelsAction,
+}
+
+/// `helix models` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum ModelsAction {
+    /// Rank catalog models for this machine.
+    List,
+    /// Seed the local catalog from the bundled manifest.
+    Sync,
+    /// Show the Hugging Face orchestration spec for a model.
+    Inspect {
+        /// Hugging Face repository id, e.g. `Qwen/Qwen2.5-Coder-7B-Instruct`.
+        repo_id: String,
+    },
+    /// Download a model quantization after the disk-safety check.
+    Pull {
+        /// Hugging Face repository id.
+        repo_id: String,
+        /// Quantization name present in the catalog (for example `q4_k_m`).
+        #[arg(long, default_value = "q4_k_m")]
+        quant: String,
+    },
+    /// Measure live tokens/second against the local runtime.
+    Bench {
+        /// Model name/id served by the local runtime.
+        repo_id: String,
+    },
 }

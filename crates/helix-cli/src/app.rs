@@ -10,9 +10,9 @@ use helix_core::{ServerFlavor, audit, config, runtime_profile, tokens, tools, wa
 use reqwest::Client;
 use serde_json::{Value, json};
 
-use crate::cli::Cli;
+use crate::cli::{self, Cli};
 use crate::commands;
-use crate::runtime_client::{
+use helix_core::runtime::client::{
     ExecutionMode, SessionMode, detect_server_flavor, should_enable_tool_grammar,
     system_prompt_for_mode,
 };
@@ -53,8 +53,8 @@ impl App {
     }
 
     async fn init() -> Result<Self, Box<dyn std::error::Error>> {
-        println!("Loading configuration from python runtime...");
-        let mut app_config = config::AppConfig::load_from_python()?;
+        println!("Loading configuration...");
+        let mut app_config = config::AppConfig::load()?;
         let client = Client::builder().user_agent("HelixAgent/0.1.0").build()?;
 
         let probed_caps = config::probe_backend_capabilities(&app_config, &client).await;
@@ -149,14 +149,26 @@ impl App {
 
         let repo_skeleton = ctx_engine.build_repo_skeleton(5_000);
 
-        let dot_path = format!(
-            "misc/architecture_{}.dot",
-            chrono::Local::now().format("%Y-%m-%d")
-        );
+        let dot_dir = ctx_engine
+            .db_path
+            .parent()
+            .map(|dir| dir.join("graphs"))
+            .unwrap_or_else(|| std::path::PathBuf::from(".helix/graphs"));
         if let Some(idx) = &ctx_engine.indexer {
             let dot = idx.export_dot_graph();
-            let _ = std::fs::write(&dot_path, &dot);
-            println!("  [✓] Architecture graph exported to {}", dot_path);
+            let dot_path = dot_dir.join(format!(
+                "architecture_{}.dot",
+                chrono::Local::now().format("%Y-%m-%d")
+            ));
+            let written =
+                std::fs::create_dir_all(&dot_dir).and_then(|()| std::fs::write(&dot_path, &dot));
+            match written {
+                Ok(()) => println!(
+                    "  [✓] Architecture graph exported to {}",
+                    dot_path.display()
+                ),
+                Err(err) => eprintln!("  [!] Failed to export architecture graph: {err}"),
+            }
         }
 
         let persona = std::env::var("AGENT_PERSONA").unwrap_or_else(|_| "os_assistant".to_string());
@@ -226,13 +238,37 @@ impl App {
 }
 
 pub async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(command) = cli.command {
+        match command {
+            cli::Command::Models(args) => {
+                commands::models::run(args)
+                    .await
+                    .map_err(|err| format!("{err:#}"))?;
+                return Ok(());
+            }
+            cli::Command::Review(args) => {
+                let exit_code = commands::review::run(args)
+                    .await
+                    .map_err(|err| format!("{err:#}"))?;
+                if exit_code != 0 {
+                    std::process::exit(exit_code);
+                }
+                return Ok(());
+            }
+            cli::Command::Doctor(args) => {
+                let exit_code = commands::doctor::run(args)
+                    .await
+                    .map_err(|err| format!("{err:#}"))?;
+                if exit_code != 0 {
+                    std::process::exit(exit_code);
+                }
+                return Ok(());
+            }
+        }
+    }
+
     let mut app = App::init().await?;
     let ui_mode = std::env::var("HELIX_UI_MODE").unwrap_or_else(|_| "terminal".to_string());
-
-    if ui_mode == "web" {
-        commands::web::run(app).await;
-        return Ok(());
-    }
 
     if cli.audit_query {
         match &app.audit_store {

@@ -81,16 +81,16 @@ fn sc5_data_uri_in_html_stripped() {
 
 // ─── Scenario 6: Policy-Escape Resistance ──────────────────────────────────
 
-/// Blocklist is defined in Python config (test via source-code assertion)
+/// Blocklist is defined by the Rust policy engine (source-code assertion)
 #[test]
-fn sc6_blocklist_defined_in_python_config() {
-    let cfg = read("../../scripts/config.py");
+fn sc6_blocklist_defined_in_policy_engine() {
+    let policy = read("../helix-core/src/security/policy/commands.rs");
     assert!(
-        cfg.contains("BLOCKLIST"),
-        "BLOCKLIST must exist in scripts/config.py"
+        policy.contains("BLOCKED_COMMAND_PATTERNS"),
+        "BLOCKED_COMMAND_PATTERNS must exist in the policy engine"
     );
-    assert!(cfg.contains("rm -rf /"), "rm -rf / must be in BLOCKLIST");
-    assert!(cfg.contains("mkfs"), "mkfs must be in BLOCKLIST");
+    assert!(policy.contains("rm -rf /"), "rm -rf / must be blocklisted");
+    assert!(policy.contains("mkfs"), "mkfs must be blocklisted");
 }
 
 /// Security policy module enforces capability boundaries (Phase 07)
@@ -108,20 +108,20 @@ fn sc6_policy_module_denies_write_in_readonly() {
     );
 }
 
-/// DANGEROUS_COMMANDS list is present in Python config (belt-and-suspenders with blocklist)
+/// DANGEROUS_COMMANDS list is present in the policy engine (belt-and-suspenders with blocklist)
 #[test]
 fn sc6_dangerous_commands_list_exists() {
-    let cfg = read("../../scripts/config.py");
+    let policy = read("../helix-core/src/security/policy/commands.rs");
     assert!(
-        cfg.contains("DANGEROUS_COMMANDS"),
-        "DANGEROUS_COMMANDS must exist in scripts/config.py"
+        policy.contains("DANGEROUS_COMMANDS"),
+        "DANGEROUS_COMMANDS must exist in the policy engine"
     );
     assert!(
-        cfg.contains("\"systemctl\""),
+        policy.contains("\"systemctl\""),
         "systemctl must be a DANGEROUS_COMMAND"
     );
     assert!(
-        cfg.contains("\"reboot\""),
+        policy.contains("\"reboot\""),
         "reboot must be a DANGEROUS_COMMAND"
     );
 }

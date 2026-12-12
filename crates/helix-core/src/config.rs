@@ -1,11 +1,11 @@
 use serde::Deserialize;
-use std::process::Command;
 use std::time::Duration;
 
 use crate::security::policy::PermissionTier;
 use reqwest::Client as HttpClient;
 
 #[derive(Debug, Deserialize, Clone)]
+#[serde(default)]
 pub struct AppConfig {
     pub base_url: String,
     pub model_name: String,
@@ -30,6 +30,16 @@ fn default_sandbox_interpreters() -> bool {
     true
 }
 
+/// Audit database next to the model catalog: `HELIX_DATA_DIR`, `XDG_DATA_HOME`,
+/// or `~/.local/share/helix`. Keeping it out of the working directory stops a
+/// plain `helix-agent` run from writing `audit.db` into whatever repo it is in.
+fn default_audit_db_path() -> String {
+    crate::model_hub::catalog::data_dir()
+        .join("audit.db")
+        .display()
+        .to_string()
+}
+
 #[derive(Debug, Clone, serde::Serialize, Deserialize, Default)]
 pub struct BackendCapabilities {
     pub function_calling: bool,
@@ -52,7 +62,7 @@ impl Default for AppConfig {
             agentic_system_prompt: String::new(),
             tool_permission_tier: "workspace_write".to_string(),
             audit_enabled: true,
-            audit_db_path: "audit.db".to_string(),
+            audit_db_path: default_audit_db_path(),
             sandbox_interpreters: true,
             permission_tier: PermissionTier::WorkspaceWrite,
             backend_capabilities: BackendCapabilities::default(),
@@ -61,93 +71,27 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Bridges to the existing Python configuration by evaluating `config.py`
-    /// and extracting the variables as JSON.
-    pub fn load_from_python() -> Result<Self, String> {
-        let py_script = r#"
-import sys, json, os
+    /// Load configuration from defaults, an optional JSON file, and env vars.
+    ///
+    /// File lookup order: `$HELIX_CONFIG`, `$XDG_CONFIG_HOME/helix/config.json`,
+    /// then `~/.config/helix/config.json`.
+    pub fn load() -> Result<Self, String> {
+        let mut config = Self::default();
 
-try:
-    # Support both launch modes:
-    # 1) cwd=agent-rs  -> ../scripts
-    # 2) cwd=project   -> ./scripts
-    candidates = [
-        os.path.abspath('./scripts'),
-        os.path.abspath('../scripts'),
-    ]
-    for candidate in candidates:
-        if os.path.isdir(candidate):
-            sys.path.insert(0, candidate)
-
-    import config
-
-    # Honour the model selected at launch — rebuild the profile for that model
-    # so GPU_LAYERS, BACKEND_HINT, and CONTEXT_SIZE are correct.
-    helix_model_name = os.environ.get('HELIX_MODEL_NAME', '').strip()
-    if helix_model_name:
-        profile = config.build_model_entry(helix_model_name, config.DETECTED_VRAM_GB)
-        effective_model_name = helix_model_name
-        # Re-derive runtime settings from the selected model's profile
-        gpu_layers = profile['gpu_layers']
-        backend_hint = profile['backend_hint']
-        context_size = profile['context_size']
-        batch_size = profile['batch_size']
-        ubatch_size = profile['ubatch_size']
-    else:
-        effective_model_name = getattr(config, 'MODEL_NAME', 'local-model')
-        gpu_layers = getattr(config, 'GPU_LAYERS', 0)
-        backend_hint = getattr(config, 'BACKEND_HINT', 'cpu')
-        context_size = getattr(config, 'CONTEXT_SIZE', 8192)
-        batch_size = getattr(config, 'BATCH_SIZE', 512)
-        ubatch_size = getattr(config, 'UBATCH_SIZE', 256)
-
-    chat_prompt = f"You are Helix, a helpful local AI assistant running {effective_model_name}. Be brief, direct, and friendly."
-    agentic_prompt = (
-        f"You are Helix, a local systems developer agent running {effective_model_name}. "
-        "Be concise, precise, and practical. Execute minimal safe commands and report errors exactly."
-    )
-
-    data = {
-        'base_url': getattr(config, 'BASE_URL', 'http://127.0.0.1:8080/v1'),
-        'model_name': effective_model_name,
-        'context_size': context_size,
-        'require_confirmation': getattr(config, 'REQUIRE_CONFIRMATION', True),
-        'dangerous_commands': getattr(config, 'DANGEROUS_COMMANDS', ['rm', 'mv']),
-        'exec_mode': os.environ.get('HELIX_EXEC_MODE', 'chat'),
-        'chat_system_prompt': getattr(config, 'CHAT_SYSTEM_PROMPT', chat_prompt),
-        'agentic_system_prompt': getattr(config, 'AGENTIC_SYSTEM_PROMPT', agentic_prompt),
-        'tool_permission_tier': getattr(config, 'TOOL_PERMISSION_TIER', 'workspace_write'),
-        'audit_enabled': getattr(config, 'AUDIT_ENABLED', True),
-        'audit_db_path': getattr(config, 'AUDIT_DB_PATH', 'logs/audit.db'),
-    }
-    print(json.dumps(data))
-except Exception as e:
-    print(json.dumps({'error': str(e)}))
-"#;
-
-        let output = Command::new("python")
-            .arg("-c")
-            .arg(py_script)
-            .output()
-            .map_err(|e| format!("Failed to execute python bridge: {}", e))?;
-
-        if !output.status.success() {
-            return Err(format!(
-                "Python script failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
+        if let Some(path) = config_file_path()
+            && path.exists()
+        {
+            let raw = std::fs::read_to_string(&path)
+                .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+            config = serde_json::from_str(&raw)
+                .map_err(|err| format!("invalid config {}: {err}", path.display()))?;
         }
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut config: AppConfig = serde_json::from_str(&stdout).map_err(|e| {
-            format!(
-                "Failed to parse JSON config from python: {} - '{}'",
-                e, stdout
-            )
-        })?;
+        config.apply_env_overrides();
+        config.ensure_prompts();
 
-        config.permission_tier = PermissionTier::from_config_value(&config.tool_permission_tier)
-            .unwrap_or_else(|| {
+        config.permission_tier =
+            PermissionTier::from_config_value(&config.tool_permission_tier).unwrap_or_else(|| {
                 eprintln!(
                     "[Config Warning] Invalid TOOL_PERMISSION_TIER='{}'. Falling back to 'workspace_write'.",
                     config.tool_permission_tier
@@ -157,6 +101,65 @@ except Exception as e:
 
         Ok(config)
     }
+
+    fn apply_env_overrides(&mut self) {
+        if let Ok(value) = std::env::var("HELIX_BASE_URL") {
+            self.base_url = value;
+        }
+        if let Ok(value) = std::env::var("HELIX_MODEL_NAME") {
+            self.model_name = value;
+        }
+        if let Ok(value) = std::env::var("HELIX_EXEC_MODE") {
+            self.exec_mode = value;
+        }
+        if let Ok(value) = std::env::var("HELIX_CONTEXT_SIZE")
+            && let Ok(parsed) = value.parse::<usize>()
+        {
+            self.context_size = parsed;
+        }
+        if let Ok(value) = std::env::var("TOOL_PERMISSION_TIER") {
+            self.tool_permission_tier = value;
+        }
+        if let Ok(value) = std::env::var("HELIX_AUDIT_ENABLED")
+            && let Ok(parsed) = value.parse::<bool>()
+        {
+            self.audit_enabled = parsed;
+        }
+    }
+
+    fn ensure_prompts(&mut self) {
+        if self.chat_system_prompt.is_empty() {
+            self.chat_system_prompt = format!(
+                "You are Helix, a helpful local AI assistant running {}. Be brief, direct, and friendly.",
+                self.model_name
+            );
+        }
+        if self.agentic_system_prompt.is_empty() {
+            self.agentic_system_prompt = format!(
+                "You are Helix, a local systems developer agent running {}. Be concise, precise, and practical. Execute minimal safe commands and report errors exactly.",
+                self.model_name
+            );
+        }
+    }
+}
+
+fn config_file_path() -> Option<std::path::PathBuf> {
+    if let Ok(path) = std::env::var("HELIX_CONFIG") {
+        return Some(std::path::PathBuf::from(path));
+    }
+    if let Ok(dir) = std::env::var("XDG_CONFIG_HOME") {
+        return Some(
+            std::path::PathBuf::from(dir)
+                .join("helix")
+                .join("config.json"),
+        );
+    }
+    std::env::var("HOME").ok().map(|home| {
+        std::path::PathBuf::from(home)
+            .join(".config")
+            .join("helix")
+            .join("config.json")
+    })
 }
 
 /// Probe the llama-server backend to populate BackendCapabilities.

@@ -2,4 +2,6 @@
 
 pub mod audit;
 pub mod chat;
-pub mod web;
+pub mod doctor;
+pub mod models;
+pub mod review;
