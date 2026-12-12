@@ -2,7 +2,10 @@
 
 use anyhow::Result;
 use helix_core::model_hub::{ModelCatalog, detect_hardware};
-use helix_core::runtime::{MagnitudeRuntime, ProbeReport, ToolCalling, verify_tool_calling};
+use helix_core::runtime::{
+    LLAMA_SERVER_BIN, MagnitudeRuntime, ProbeReport, ToolCalling, detect_existing_endpoint,
+    find_runtime_binary, install_llama_server, verify_tool_calling,
+};
 use serde::Serialize;
 use serde_json::json;
 
@@ -80,8 +83,46 @@ pub async fn run(args: DoctorArgs) -> Result<i32> {
     }
 
     let runtime = MagnitudeRuntime::new();
-    let endpoint = runtime.endpoint().to_string();
-    let healthy = runtime.is_healthy().await;
+    let mut endpoint = runtime.endpoint().to_string();
+    let mut healthy = runtime.is_healthy().await;
+    if !healthy && let Some(existing) = detect_existing_endpoint().await {
+        endpoint = existing;
+        healthy = true;
+    }
+
+    if args.install_runtime {
+        if healthy {
+            checks.push(Check::new(
+                "runtime_install",
+                Status::Ok,
+                format!("runtime already reachable at {endpoint}; nothing to install"),
+            ));
+        } else {
+            match find_runtime_binary(LLAMA_SERVER_BIN) {
+                Some(path) => checks.push(Check::new(
+                    "runtime_install",
+                    Status::Warn,
+                    format!(
+                        "llama-server found at {} but no runtime is serving; start it or `magnitude serve`",
+                        path.display()
+                    ),
+                )),
+                None => match install_llama_server().await {
+                    Ok(path) => checks.push(Check::new(
+                        "runtime_install",
+                        Status::Ok,
+                        format!("installed prebuilt llama-server to {}", path.display()),
+                    )),
+                    Err(err) => checks.push(Check::new(
+                        "runtime_install",
+                        Status::Fail,
+                        format!("failed to install prebuilt llama-server: {err}"),
+                    )),
+                },
+            }
+        }
+    }
+
     checks.push(Check::new(
         "runtime",
         if healthy { Status::Ok } else { Status::Fail },
@@ -90,7 +131,7 @@ pub async fn run(args: DoctorArgs) -> Result<i32> {
             if healthy {
                 "healthy"
             } else {
-                "unreachable; start `magnitude serve`"
+                "unreachable; run `helix-agent doctor --install-runtime` or start `magnitude serve`"
             }
         ),
     ));

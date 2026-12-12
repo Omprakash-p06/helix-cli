@@ -74,6 +74,11 @@ pub struct DoctorArgs {
     #[arg(long)]
     pub probe_runtime: bool,
 
+    /// Download a prebuilt `llama-server` sidecar when no runtime binary or
+    /// local endpoint is available. Never compiles llama.cpp from source.
+    #[arg(long)]
+    pub install_runtime: bool,
+
     /// Emit machine-readable JSON.
     #[arg(long)]
     pub json: bool,

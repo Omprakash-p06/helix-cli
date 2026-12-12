@@ -11,6 +11,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::llamacpp::LlamaServer;
 use super::probe::{ToolCalling, verify_tool_calling};
+use super::sidecar::{
+    MAGNITUDE_BIN, detect_existing_endpoint, discover_sidecar_model, resolve_runtime_binary,
+};
 use crate::model_hub::spec_reader::{OrchestrationProfile, ToolCallFormat};
 
 /// Default headless runtime endpoint.
@@ -82,7 +85,7 @@ impl MagnitudeRuntime {
             return Ok(());
         }
 
-        let child = Command::new("magnitude")
+        let child = Command::new(resolve_runtime_binary(MAGNITUDE_BIN))
             .args(["serve", "--model", model])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -207,12 +210,24 @@ async fn health_check(client: &reqwest::Client, endpoint: &str) -> bool {
     }
 }
 
+/// Fallback `llama-server`: the env-configured model, or the first GGUF
+/// previously downloaded into the sidecar models directory.
+fn llama_fallback() -> Option<LlamaServer> {
+    LlamaServer::from_env().or_else(|| discover_sidecar_model().map(LlamaServer::with_model_path))
+}
+
 /// Ensure a runtime is reachable for `model`, spawning Magnitude or falling
 /// back to a managed `llama-server` when the model needs it.
 pub async fn ensure_magnitude_running(
     model: &str,
     profile: &OrchestrationProfile,
 ) -> Result<String> {
+    // Reuse anything already serving locally (Magnitude, Ollama, LM Studio,
+    // or a hand-started llama-server) instead of spawning a second runtime.
+    if let Some(endpoint) = detect_existing_endpoint().await {
+        return Ok(endpoint);
+    }
+
     let mut runtime = MagnitudeRuntime::new();
     if runtime.is_healthy().await {
         return Ok(runtime.endpoint().to_string());
@@ -228,7 +243,7 @@ pub async fn ensure_magnitude_running(
                         "[Runtime] Tool-calling probe degraded for {model}: {}",
                         report.detail.unwrap_or_default()
                     );
-                    if let Some(fallback) = LlamaServer::from_env() {
+                    if let Some(fallback) = llama_fallback() {
                         let mut fallback = fallback;
                         if fallback.ensure_running().await.is_ok() {
                             return Ok(fallback.endpoint().to_string());
@@ -242,7 +257,7 @@ pub async fn ensure_magnitude_running(
             Ok(endpoint)
         }
         Err(err) => {
-            if let Some(mut fallback) = LlamaServer::from_env() {
+            if let Some(mut fallback) = llama_fallback() {
                 fallback
                     .ensure_running()
                     .await

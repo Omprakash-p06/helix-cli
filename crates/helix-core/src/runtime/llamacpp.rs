@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
+use super::sidecar::{LLAMA_SERVER_BIN, resolve_runtime_binary};
+
 /// Environment variable holding the GGUF path for the fallback server.
 pub const LLAMA_MODEL_ENV: &str = "HELIX_LLAMA_MODEL";
 /// Port for the fallback server.
@@ -19,21 +21,26 @@ pub struct LlamaServer {
 }
 
 impl LlamaServer {
+    /// Build a server handle for an explicit GGUF model path.
+    pub fn with_model_path(model_path: std::path::PathBuf) -> Self {
+        let port = std::env::var(LLAMA_PORT_ENV)
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .unwrap_or(8080);
+        Self {
+            endpoint: format!("http://127.0.0.1:{port}"),
+            model_path: model_path.display().to_string(),
+            child: None,
+        }
+    }
+
     /// Build a server handle from `HELIX_LLAMA_MODEL` when configured.
     pub fn from_env() -> Option<Self> {
         let model_path = std::env::var(LLAMA_MODEL_ENV).ok()?;
         if model_path.trim().is_empty() {
             return None;
         }
-        let port = std::env::var(LLAMA_PORT_ENV)
-            .ok()
-            .and_then(|value| value.parse::<u16>().ok())
-            .unwrap_or(8080);
-        Some(Self {
-            endpoint: format!("http://127.0.0.1:{port}"),
-            model_path,
-            child: None,
-        })
+        Some(Self::with_model_path(std::path::PathBuf::from(model_path)))
     }
 
     /// Endpoint this server serves on.
@@ -70,7 +77,7 @@ impl LlamaServer {
             .next()
             .unwrap_or("8080")
             .to_string();
-        let child = Command::new("llama-server")
+        let child = Command::new(resolve_runtime_binary(LLAMA_SERVER_BIN))
             .args([
                 "--model",
                 self.model_path.as_str(),

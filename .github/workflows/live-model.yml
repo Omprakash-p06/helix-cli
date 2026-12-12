@@ -1,0 +1,86 @@
+# Live GGUF smoke test against a prebuilt llama-server.
+#
+# Runs weekly (and on demand) on a GitHub runner with ~14 GB free disk, so
+# developers never need to build llama.cpp or download a multi-GB model on a
+# nearly-full laptop. Downloads the official prebuilt release plus the tiny
+# SmolLM2-135M-Instruct Q4_K_M GGUF (~100 MB) and exercises real GGUF
+# loading, tokenization, and SSE streaming over the OpenAI-compatible API.
+name: Live model
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  live-model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download prebuilt llama-server
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset_url="$(curl -fsSL \
+            -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5' \
+            | jq -r '[.[].assets[] | select(.name | test("bin-ubuntu-vulkan-x64\\.tar\\.gz$"))] | .[0].browser_download_url')"
+          echo "llama-server asset: $asset_url"
+          curl -fsSL "$asset_url" -o /tmp/llama-server.tar.gz
+          mkdir -p /tmp/llama-server
+          tar -xzf /tmp/llama-server.tar.gz -C /tmp/llama-server
+          # llama-server is a launcher stub linked against sibling shared
+          # libraries, so run it in place rather than copying it alone.
+          LLAMA_SERVER="$(find /tmp/llama-server -name llama-server -type f | head -n 1)"
+          chmod +x "$LLAMA_SERVER"
+          echo "LLAMA_SERVER=$LLAMA_SERVER" >> "$GITHUB_ENV"
+          "$LLAMA_SERVER" --version
+
+      - name: Download tiny GGUF model
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL \
+            "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf" \
+            -o /tmp/smollm2.gguf
+          ls -lh /tmp/smollm2.gguf
+
+      - name: Serve and smoke-test chat completions
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$LLAMA_SERVER" --model /tmp/smollm2.gguf --host 127.0.0.1 --port 8080 &
+          server_pid=$!
+          trap 'kill "$server_pid" || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+            if [ "$i" = "30" ]; then
+              echo "llama-server did not become healthy" >&2
+              exit 1
+            fi
+          done
+          # Non-streaming completion proves GGUF load + tokenization.
+          curl -fsS http://127.0.0.1:8080/v1/chat/completions \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"smollm2","messages":[{"role":"user","content":"Reply with the single word: ok"}],"max_tokens":16}' \
+            |tee /tmp/response.json
+          python3 - <<'PY'
+          import json
+          payload = json.load(open("/tmp/response.json"))
+          content = payload["choices"][0]["message"]["content"]
+          assert content.strip(), "empty completion content"
+          print(f"completion: {content!r}")
+          PY
+          # Streaming completion proves SSE token streaming end to end.
+          stream_out="$(curl -fsS -N http://127.0.0.1:8080/v1/chat/completions \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"smollm2","messages":[{"role":"user","content":"Reply with the single word: ok"}],"max_tokens":16,"stream":true}')"
+          grep -q '^data:' <<<"$stream_out"
+          echo "streaming smoke test passed"
