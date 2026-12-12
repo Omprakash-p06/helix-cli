@@ -106,7 +106,7 @@ strip = "symbols"
 opt-level = "z"
 
 [workspace.metadata.dist]
-cargo-dist-version = "0.30.3"
+cargo-dist-version = "0.34.0"
 ci = ["github"]
 installers = ["shell", "powershell"]
 # Ship only the helix-agent CLI binary; helix-gui is a separate optional

@@ -174,6 +174,7 @@ pub fn get_system_logs(limit: usize) -> Result<Vec<LogEntry>, String> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
+        let _ = limit;
         Err(format!(
             "Unsupported OS for log retrieval: {}",
             std::env::consts::OS
