@@ -25,7 +25,7 @@ jobs:
             clang mold \
             libfontconfig1-dev libfreetype-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libvulkan-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libx11-dev libgl1-mesa-dev
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
