@@ -1,0 +1,425 @@
+use crate::{
+    actions::*,
+    panels::chat::{ChatPanel, Tray},
+    widgets::{
+        button,
+        skeleton::{COLUMNS, ModelTraySkeleton},
+    },
+};
+use gpui_kit::{
+    base::Disableable,
+    component::{
+        ActiveTheme,
+        input::{Input, InputEvent, InputState},
+        popover::Popover,
+    },
+    prelude::FluentBuilder,
+    *,
+};
+use helix_core::{
+    model_hub::{
+        HardwareProfile, ModelCatalog, ModelRecord,
+        catalog::data_dir,
+        ranker::{DISK_SAFETY_BUFFER_GB, estimate_tok_per_sec, rank_catalog},
+    },
+    runtime::{install_llama_server, verify_tool_calling},
+};
+#[derive(Clone, Debug)]
+pub struct ModelRow {
+    pub name: String,
+    pub quant: String,
+    pub size: f32,
+    pub fit: &'static str,
+    pub speed: f64,
+    measured: bool,
+    pub code: f32,
+    pub math: f32,
+    pub action: &'static str,
+}
+#[derive(Debug, PartialEq)]
+pub enum Cache {
+    Local,
+    Remote,
+}
+impl ModelRow {
+    pub fn from_record(
+        r: &ModelRecord,
+        hw: &HardwareProfile,
+        quant: String,
+        size: f32,
+        cached: Cache,
+    ) -> Self {
+        let fit = if size <= hw.vram_gb {
+            "GPU"
+        } else if r.is_moe() && size > hw.vram_gb + hw.ram_gb {
+            if hw.on_battery {
+                "⚡ SSD MoE"
+            } else {
+                "SSD MoE"
+            }
+        } else {
+            "Hybrid"
+        };
+        let action = if cached == Cache::Local {
+            "Use"
+        } else if size > 0. && size + DISK_SAFETY_BUFFER_GB <= hw.free_disk_gb {
+            "Pull"
+        } else {
+            "Low Disk"
+        };
+        Self {
+            name: r.repo_id.clone(),
+            quant,
+            size,
+            fit,
+            speed: f64::from(estimate_tok_per_sec(r, hw)),
+            measured: false,
+            code: r.coding_score,
+            math: r.math_score,
+            action,
+        }
+    }
+}
+fn load() -> Result<Vec<ModelRow>, String> {
+    let catalog = ModelCatalog::open().map_err(|e| e.to_string())?;
+    let hw = helix_core::model_hub::detect_hardware();
+    let records = catalog.list_models().map_err(|e| e.to_string())?;
+    let files = std::fs::read_dir(data_dir().join("models"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_lowercase())
+        .collect::<Vec<_>>();
+    Ok(rank_catalog(&hw, &records)
+        .into_iter()
+        .filter_map(|m| {
+            let r = records.iter().find(|r| r.repo_id == m.repo_id)?;
+            let (quant, size) = if m.fits_disk {
+                (m.quant, m.size_gb)
+            } else {
+                r.quant_sizes_gb
+                    .iter()
+                    .min_by(|a, b| a.1.total_cmp(b.1))
+                    .map(|(q, s)| (q.clone(), *s))?
+            };
+            let name = m.repo_id.split('/').next_back()?.to_lowercase();
+            let cached = files.iter().any(|f| {
+                f.ends_with(".gguf") && f.contains(&name) && f.contains(&quant.to_lowercase())
+            });
+            let mut row = ModelRow::from_record(
+                r,
+                &hw,
+                quant,
+                size,
+                if cached { Cache::Local } else { Cache::Remote },
+            );
+            if let Ok(Some(probe)) = catalog.get_probe(&m.repo_id)
+                && let Some(speed) = probe["tok_per_sec"].as_f64()
+            {
+                row.speed = speed;
+                row.measured = true
+            }
+            Some(row)
+        })
+        .collect())
+}
+#[derive(Debug)]
+pub struct ModelTray {
+    pub search: Entity<InputState>,
+    pub rows: Vec<ModelRow>,
+    pub selected: usize,
+    filter: &'static str,
+    owner: WeakEntity<ChatPanel>,
+    pub status: String,
+    busy: bool,
+}
+impl ModelTray {
+    pub fn new(owner: WeakEntity<ChatPanel>, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(w, cx).placeholder("Search models"));
+        cx.subscribe(&search, |s, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                s.selected = 0;
+                cx.notify()
+            }
+        })
+        .detach();
+        Self {
+            owner,
+            search,
+            rows: vec![],
+            selected: 0,
+            filter: "All",
+            status: String::new(),
+            busy: false,
+        }
+    }
+    fn filtered(&self, cx: &App) -> Vec<usize> {
+        let query = self.search.read(cx).value().to_lowercase();
+        let mut rows = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| r.name.to_lowercase().contains(&query).then_some(i))
+            .collect::<Vec<_>>();
+        match self.filter {
+            "Coding" => rows.sort_by(|&a, &b| self.rows[b].code.total_cmp(&self.rows[a].code)),
+            "Math" => rows.sort_by(|&a, &b| self.rows[b].math.total_cmp(&self.rows[a].math)),
+            _ => {}
+        }
+        rows
+    }
+    pub fn run(&mut self, job: &'static str, row: Option<ModelRow>, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        self.busy = true;
+        self.status = format!("{job}…");
+        cx.notify();
+        let model = if job == "Probe" {
+            self.owner
+                .upgrade()
+                .map(|c| c.read(cx).model.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let task = rt.spawn(async move {
+            match job {
+                "Install Runtime" => {
+                    install_llama_server().await.map_err(|e| e.to_string())?;
+                }
+                "Probe" => {
+                    let report = verify_tool_calling("http://127.0.0.1:10100", &model)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let db = ModelCatalog::open().map_err(|e| e.to_string())?;
+                    report.persist(&db).map_err(|e| e.to_string())?;
+                }
+                "Pull" => {
+                    if let Some(row) = row {
+                        let result = tokio::process::Command::new("helix-agent")
+                            .args(["models", "pull", &row.name, "--quant", &row.quant])
+                            .output()
+                            .await
+                            .map_err(|e| format!("Install helix-agent to pull models. {e}"))?;
+                        if !result.status.success() {
+                            return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+                        }
+                    }
+                }
+                _ => {
+                    let db = ModelCatalog::open().map_err(|e| e.to_string())?;
+                    if job == "Sync Catalog"
+                        || db.list_models().map_err(|e| e.to_string())?.is_empty()
+                    {
+                        db.seed_bundled().map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            tokio::task::spawn_blocking(load)
+                .await
+                .map_err(|e| e.to_string())?
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await.map_err(|e| e.to_string()).and_then(|r| r);
+            if let Err(e) = this.update(cx, |s, cx| {
+                s.busy = false;
+                match result {
+                    Ok(rows) => {
+                        s.rows = rows;
+                        s.status = if job == "Load" {
+                            String::new()
+                        } else {
+                            format!("{job} complete")
+                        }
+                    }
+                    Err(e) => s.status = e,
+                }
+                cx.notify()
+            }) {
+                tracing::debug!("{e}")
+            }
+        })
+        .detach()
+    }
+    fn row(&self, index: usize, position: usize, cx: &Context<Self>) -> Stateful<Div> {
+        let r = &self.rows[index];
+        let color = match r.fit {
+            "GPU" => cx.theme().success,
+            "Hybrid" => cx.theme().primary,
+            _ => cx.theme().warning,
+        };
+        let tooltip = if r.action == "Low Disk" {
+            format!(
+                "{} requires {:.1} GB including the 5 GB reserve",
+                r.name,
+                r.size + DISK_SAFETY_BUFFER_GB
+            )
+        } else {
+            format!("{} {}", r.action, r.name)
+        };
+        let action = button(SharedString::from(r.name.clone()), r.action)
+            .accessibility_label(format!("{} {}", r.action, r.name))
+            .tooltip(tooltip)
+            .disabled(r.action == "Low Disk" || self.busy)
+            .on_click(cx.listener(move |s, _, w, cx| s.choose(index, w, cx)));
+        div()
+            .id(("model", index))
+            .role(Role::ListItem)
+            .aria_label(format!("{} {} {}", r.name, r.quant, r.fit))
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(36.))
+            .text_xs()
+            .when(position == self.selected, |v| v.bg(cx.theme().secondary))
+            .child(
+                div()
+                    .w(px(COLUMNS[0]))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(r.name.split('/').next_back().unwrap_or_default().to_owned())
+                    .child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{} · {:.1} GB", r.quant, r.size)),
+                    ),
+            )
+            .child(div().w(px(COLUMNS[1])).text_color(color).child(r.fit))
+            .child(div().w(px(COLUMNS[2])).child(format!(
+                "{}{:.0} t/s",
+                if r.measured { "" } else { "~" },
+                r.speed
+            )))
+            .child(
+                div()
+                    .w(px(COLUMNS[3]))
+                    .child(format!("C {:.0} · M {:.0}", r.code, r.math)),
+            )
+            .child(div().w(px(COLUMNS[4])).child(action))
+    }
+    fn choose(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(index).cloned() else {
+            return;
+        };
+        if row.action == "Pull" {
+            self.run("Pull", Some(row), cx)
+        } else if row.action == "Use"
+            && let Some(chat) = self.owner.upgrade()
+        {
+            chat.update(cx, |s, cx| {
+                s.model = row.name;
+                s.set_tray(None, w, cx)
+            })
+        }
+    }
+}
+impl Render for ModelTray {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.filtered(cx);
+        let len = rows.len();
+        let mut controls = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(Input::new(&self.search).aria_label("Search models"));
+        for label in ["All", "Coding", "Math"] {
+            controls = controls.child(
+                button(label, label)
+                    .aria_selected(self.filter == label)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.filter = label;
+                        s.selected = 0;
+                        cx.notify()
+                    })),
+            )
+        }
+        let mut view = div()
+            .id("model-tray")
+            .role(Role::Dialog)
+            .aria_label("Select model")
+            .key_context("Tray")
+            .w(px(560.))
+            .max_h(px(460.))
+            .p_2()
+            .gap_2()
+            .flex()
+            .flex_col()
+            .bg(cx.theme().popover)
+            .on_action(cx.listener(|s, _: &NextModel, _, cx| {
+                s.selected = (s.selected + 1).min(s.filtered(cx).len().saturating_sub(1));
+                cx.notify()
+            }))
+            .on_action(cx.listener(|s, _: &PreviousModel, _, cx| {
+                s.selected = s.selected.saturating_sub(1);
+                cx.notify()
+            }))
+            .on_action(cx.listener(|s, _: &ChooseModel, w, cx| {
+                if let Some(row) = s.filtered(cx).get(s.selected) {
+                    s.choose(*row, w, cx)
+                }
+            }))
+            .on_action(cx.listener(|s, _: &CloseTray, w, cx| {
+                if let Some(chat) = s.owner.upgrade() {
+                    chat.update(cx, |c, cx| c.set_tray(None, w, cx))
+                }
+            }))
+            .child(controls);
+        if let Some(chat) = self.owner.upgrade() {
+            let t = chat.read(cx).telemetry.read(cx);
+            if let Some(endpoint) = &t.endpoint {
+                view = view.child(
+                    div()
+                        .text_color(cx.theme().success)
+                        .child(format!("● {endpoint}")),
+                )
+            }
+        }
+        if self.busy && len == 0 {
+            view = view.child(ModelTraySkeleton::rows())
+        } else if len == 0 {
+            view = view.child("No matching models. Clear the search or sync the catalog.")
+        } else {
+            view = view.child(
+                uniform_list(
+                    "ranked-models",
+                    len,
+                    cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                        range.map(|i| s.row(rows[i], i, cx)).collect()
+                    }),
+                )
+                .h(px(36. * f32::from(u16::try_from(len.min(8)).unwrap_or(8))))
+                .max_h(px(280.))
+                .min_h_0(),
+            )
+        }
+        let mut footer = div().flex().gap_2();
+        for job in ["Sync Catalog", "Install Runtime", "Probe"] {
+            footer = footer.child(
+                button(job, job)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |s, _, _, cx| s.run(job, None, cx))),
+            )
+        }
+        view.child(footer).child(self.status.clone())
+    }
+}
+pub(crate) fn pill(chat: &ChatPanel, cx: &mut Context<ChatPanel>) -> impl IntoElement {
+    let tray = chat.models.clone();
+    Popover::new("model-menu")
+        .trigger(button(
+            "models",
+            format!(
+                "{} ▾",
+                chat.model.split('/').next_back().unwrap_or_default()
+            ),
+        ))
+        .open(chat.tray == Some(Tray::Models))
+        .on_open_change(
+            cx.listener(|s, open: &bool, w, cx| s.set_tray(open.then_some(Tray::Models), w, cx)),
+        )
+        .content(move |_, _, _| tray.clone())
+}

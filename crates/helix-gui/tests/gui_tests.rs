@@ -1,0 +1,287 @@
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Bounds, Entity, Focusable, ScrollDelta, TestAppContext,
+    WindowBounds, WindowOptions, point, px, size, test::TestWindowExt,
+};
+use helix_core::{
+    model_hub::{HardwareProfile, ModelRecord, detect_hardware},
+    types::PermissionResponse,
+};
+use helix_gui::{
+    actions,
+    panels::chat::Tray,
+    state::stream_entity::Delta,
+    theme,
+    widgets::{
+        model_tray::{Cache, ModelRow},
+        research_banner::{ResearchBanner, Source},
+        tool_card::{Request, ToolCard},
+    },
+    workspace::HelixWorkspace,
+};
+use tokio::sync::oneshot;
+#[cfg(test)]
+async fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<HelixWorkspace>) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        theme::apply_helix_dark(cx);
+        actions::bind(cx);
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1320.), px(840.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |w, cx| cx.new(|cx| HelixWorkspace::new(w, cx)),
+        )
+    })
+    .await
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_workspace_layout_roundtrip(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let dock = root.read(cx).dock.clone();
+        let state = dock.read(cx).dump(cx);
+        assert_eq!(state.version, Some(1));
+        assert_eq!(state.left_dock.as_ref().unwrap().size(), px(240.));
+        assert_eq!(state.right_dock.as_ref().unwrap().size(), px(420.));
+        let json = serde_json::to_string(&state).unwrap();
+        for id in ["helix-chat", "helix-sidebar", "helix-inspector"] {
+            assert!(json.contains(id))
+        }
+        dock.update(cx, |d, cx| {
+            d.load(serde_json::from_str(&json).unwrap(), w, cx)
+        })
+        .unwrap();
+        assert_eq!(dock.read(cx).dump(cx), state)
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_stream_entity_isolation(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, w, cx| {
+        let chat = root.read(cx).chat.clone();
+        chat.update(cx, |s, cx| s.begin_turn("hello".into(), cx));
+        w.render_frame(cx);
+        w.draw(cx).clear(cx);
+        let view = root.read(cx);
+        let sidebar = view.sidebar.clone();
+        let stream = view.chat.read(cx).stream.clone();
+        let before = sidebar.read(cx).renders;
+        for _ in 0..100 {
+            stream.update(cx, |s, cx| {
+                s.push("x", Delta::Answer);
+                cx.notify()
+            })
+        }
+        w.draw(cx).clear(cx);
+        assert_eq!(stream.read(cx).answer.len(), 100);
+        assert_eq!(sidebar.read(cx).renders, before)
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_think_block_auto_collapse(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, _, cx| {
+        let stream = root.read(cx).chat.read(cx).stream.clone();
+        stream.update(cx, |s, _| {
+            for t in ["<thi", "nk>working", "</thi", "nk>"] {
+                s.push(t, Delta::Answer)
+            }
+            assert!(s.expanded);
+            s.push("Result", Delta::Answer);
+            assert!(!s.expanded);
+            assert_eq!(s.thought, "working");
+            assert_eq!(s.answer, "Result")
+        })
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_smart_scroll_lock_disengages_on_wheel_up(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, w, cx| {
+        let chat = root.read(cx).chat.clone();
+        chat.update(cx, |s, cx| s.begin_turn("hello".into(), cx));
+        w.render_frame(cx);
+        w.scroll("feed", ScrollDelta::Pixels(point(px(0.), px(60.))), cx);
+        assert!(!chat.read(cx).auto_scroll);
+        assert!(w.find("jump-live").visible());
+        w.click("jump-live", cx);
+        assert!(chat.read(cx).auto_scroll);
+    })
+    .unwrap()
+}
+fn card(
+    root: &Entity<HelixWorkspace>,
+    cx: &mut gpui_kit::App,
+) -> (Entity<ToolCard>, oneshot::Receiver<PermissionResponse>) {
+    let chat = root.read(cx).chat.clone();
+    let inspector = root.read(cx).inspector.clone();
+    let (response, rx) = oneshot::channel();
+    let card = cx.new(|cx| {
+        ToolCard::new(
+            Request {
+                name: "read_file".into(),
+                args: serde_json::json!({"absolutePath":"Cargo.toml"}),
+                snapshot: Some("snap_1".into()),
+                response,
+                cancel: Default::default(),
+            },
+            inspector,
+            cx,
+        )
+    });
+    chat.update(cx, |s, cx| {
+        s.cards = vec![card.clone()];
+        cx.notify()
+    });
+    (card, rx)
+}
+#[gpui_kit::test]
+async fn test_tool_approval_card_keyboard_flow(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, w, cx| {
+        for (key, decision) in [
+            ("enter", PermissionResponse::Allow),
+            ("escape", PermissionResponse::Deny),
+        ] {
+            let (card, mut rx) = card(&root, cx);
+            w.render_frame(cx);
+            assert_eq!(card.read(cx).snapshot.as_deref(), Some("snap_1"));
+            let focus = card.read(cx).focus.clone();
+            w.focus(&focus, cx);
+            w.render_frame(cx);
+            w.press(key, cx);
+            assert_eq!(rx.try_recv().unwrap(), decision);
+        }
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_model_tray_disk_guard_and_battery_badge(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    let hw = HardwareProfile {
+        ram_gb: 2.,
+        vram_gb: 1.,
+        cpu_cores: 4,
+        on_battery: true,
+        free_disk_gb: 6.,
+    };
+    let mut records: Vec<ModelRecord> =
+        serde_json::from_str(include_str!("../../helix-core/data/model_catalog.json")).unwrap();
+    let r = records.iter_mut().find(|r| r.is_moe()).unwrap();
+    let row = ModelRow::from_record(r, &hw, "q4_k_m".into(), 4.7, Cache::Remote);
+    assert_eq!(row.action, "Low Disk");
+    assert_eq!(row.fit, "⚡ SSD MoE");
+    cx.update_window(handle, |_, w, cx| {
+        let tray = root.read(cx).chat.read(cx).models.clone();
+        tray.update(cx, |s, cx| {
+            s.rows = vec![row];
+            cx.notify()
+        });
+        w.render_frame(cx);
+        w.click("models", cx);
+        w.render_frame(cx);
+        assert!(
+            w.find(gpui_kit::SharedString::from(r.repo_id.clone()))
+                .disabled()
+                .unwrap_or_default()
+        );
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_model_tray_escape_restores_composer_focus(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let chat = root.read(cx).chat.clone();
+        w.press(
+            if cfg!(target_os = "macos") {
+                "cmd-m"
+            } else {
+                "ctrl-m"
+            },
+            cx,
+        );
+        assert_eq!(chat.read(cx).tray, Some(Tray::Models));
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(chat.read(cx).tray.is_none());
+        assert!(chat.read(cx).input.focus_handle(cx).is_focused(w))
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_research_banner_sanitized_pills_and_citations(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, w, cx| {
+        let chat = root.read(cx).chat.clone();
+        let stream = chat.read(cx).stream.clone();
+        let sources = ["docs.rs", "github.com", "zed.dev"]
+            .map(|d| Source::new(format!("https://{d}"), d.into(), "A snippet".into()).unwrap())
+            .to_vec();
+        stream.update(cx, |s, cx| {
+            s.research = ResearchBanner {
+                total: 3,
+                sources,
+                ..Default::default()
+            };
+            s.push("See [1]", Delta::Answer);
+            s.finish();
+            cx.notify()
+        });
+        chat.update(cx, |s, cx| {
+            s.history
+                .append("assistant", "See [1]".into(), Some(stream.clone()));
+            cx.notify()
+        });
+        w.render_frame(cx);
+        for i in 0..3usize {
+            assert!(w.find(("cite", i)).visible())
+        }
+        w.hover(("cite", 0usize), cx);
+        assert!(
+            stream
+                .read(cx)
+                .research
+                .linkify("See [1]".into())
+                .contains("https://docs.rs")
+        );
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_inspector_binds_to_selected_diff_without_clipping(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, w, cx| {
+        let (card, _) = card(&root, cx);
+        card.update(cx, |s, cx| s.complete(Ok("read".into()), cx));
+        w.render_frame(cx);
+        w.click("diff", cx);
+        let inspector = root.read(cx).inspector.read(cx);
+        assert_eq!(inspector.filename, "Cargo.toml");
+        assert!(!inspector.wrap);
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
+async fn test_power_state_matches_core_profiler(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    let hw = detect_hardware();
+    let power = if hw.on_battery { "Battery" } else { "AC" };
+    cx.update_window(handle, |_, _, cx| {
+        let telemetry = root.read(cx).telemetry.clone();
+        telemetry.update(cx, |t, _| t.profile = Some(hw));
+        assert_eq!(telemetry.read(cx).power(), power)
+    })
+    .unwrap()
+}

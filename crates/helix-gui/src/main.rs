@@ -1,30 +1,34 @@
-//! Helix desktop shell (`v2.2.0`).
-//!
-//! A GPUI workspace over `helix-core`: the same agent, model, and review
-//! capabilities as the CLI, in a dockable three-pane window. Excluded from the
-//! workspace `default-members` so CLI builds never pull the GPU stack.
-
-#![recursion_limit = "256"]
-#![deny(dead_code, unused_imports, unused_variables)]
-
 use gpui_kit::*;
+use helix_gui::{actions, theme, workspace::HelixWorkspace};
 
-mod app;
-mod panels;
-mod state;
-mod tokens;
-
-#[cfg(test)]
-mod ui_tests;
-
-fn main() {
+fn main() -> std::io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let _guard = runtime.enter();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| app::Workspace::new(window, cx))
+            theme::apply_helix_dark(cx);
+            actions::bind(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1320.), px(840.)),
+                    cx,
+                ))),
+                window_background: if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                    WindowBackgroundAppearance::Blurred
+                } else {
+                    WindowBackgroundAppearance::Opaque
+                },
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| HelixWorkspace::new(window, cx))
             })
-            .detach();
+            .detach_and_log_err(cx);
         });
+    Ok(())
 }
