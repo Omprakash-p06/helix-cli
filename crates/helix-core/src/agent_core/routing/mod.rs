@@ -2,7 +2,13 @@ pub mod classifier;
 
 use crate::config::BackendCapabilities;
 use crate::context::ContextBudgetTier;
-use crate::runtime_profile::RuntimeProfile;
+use crate::runtime_profile::{Acceleration, RuntimeProfile};
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    Online,
+    Offline,
+}
+
 use serde::{Deserialize, Serialize};
 
 /// Hardware constraints and available compute resources.
@@ -17,11 +23,8 @@ pub struct HardwareCapabilities {
 
 impl HardwareCapabilities {
     /// Detect capabilities from system properties.
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "Public v1 hardware capability constructor preserved for existing callers and tests"
-    )]
-    pub fn from_environment(vram_gb: f32, is_cpu_only: bool, cpu_cores: usize) -> Self {
+    pub fn from_environment(vram_gb: f32, acceleration: Acceleration, cpu_cores: usize) -> Self {
+        let is_cpu_only = acceleration == Acceleration::CpuOnly;
         Self {
             vram_gb,
             ram_gb: 16.0, // Default baseline
@@ -36,17 +39,14 @@ impl HardwareCapabilities {
     }
 
     /// Construct capabilities directly from the active RuntimeProfile.
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "Public v1 runtime profile adapter preserved for existing callers and tests"
-    )]
     pub fn from_runtime_profile(
         profile: &RuntimeProfile,
         vram_gb: f32,
-        is_cpu_only: bool,
+        acceleration: Acceleration,
         cpu_cores: usize,
     ) -> Self {
         let settings = profile.settings(cpu_cores, 8192);
+        let is_cpu_only = acceleration == Acceleration::CpuOnly;
         Self {
             vram_gb,
             ram_gb: 16.0,
@@ -80,16 +80,12 @@ pub struct ModelCapabilities {
 }
 
 impl ModelCapabilities {
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "Public v1 backend capability adapter preserved for existing callers and tests"
-    )]
-    pub fn from_backend(backend: &BackendCapabilities, is_online: bool) -> Self {
+    pub fn from_backend(backend: &BackendCapabilities, availability: Availability) -> Self {
         Self {
             model_id: backend.model_id.clone(),
             context_window: backend.context_window as usize,
             function_calling: backend.function_calling,
-            is_available: is_online,
+            is_available: availability == Availability::Online,
         }
     }
 }

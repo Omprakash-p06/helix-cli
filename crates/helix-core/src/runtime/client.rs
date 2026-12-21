@@ -1,8 +1,10 @@
 //! Model-server transport helpers shared by the CLI and TUI command handlers.
 
+mod logs;
 use crate::{
     ChatMessage, ServerFlavor, config, expose_think_blocks, runtime_profile, utils, watchdog,
 };
+pub use logs::{latest_oom_excerpt, open_log_file, read_server_stderr_log};
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::thread;
@@ -213,53 +215,6 @@ pub fn should_enable_tool_grammar(mode: ExecutionMode, server_flavor: ServerFlav
     server_flavor == ServerFlavor::KoboldCpp
 }
 
-pub fn read_server_stderr_log() -> Option<String> {
-    let candidates = [
-        "logs/start_server.stderr.log",
-        "../logs/start_server.stderr.log",
-    ];
-    for path in candidates {
-        if std::path::Path::new(path).exists()
-            && let Ok(content) = std::fs::read_to_string(path)
-            && !content.trim().is_empty()
-        {
-            return Some(content);
-        }
-    }
-    None
-}
-
-pub fn latest_oom_excerpt() -> Option<String> {
-    let content = read_server_stderr_log()?;
-    let lines: Vec<&str> = content.lines().collect();
-    if lines.is_empty() {
-        return None;
-    }
-
-    let mut hit_idx: Option<usize> = None;
-    for (idx, line) in lines.iter().enumerate().rev() {
-        let lower = line.to_lowercase();
-        if lower.contains("out of memory")
-            || lower.contains("cuda error")
-            || lower.contains("failed to allocate")
-            || lower.contains("bad allocation")
-        {
-            hit_idx = Some(idx);
-            break;
-        }
-    }
-
-    let idx = hit_idx?;
-    let start = idx.saturating_sub(2);
-    let end = std::cmp::min(lines.len(), idx + 3);
-    let excerpt = lines[start..end].join("\n");
-    if excerpt.trim().is_empty() {
-        None
-    } else {
-        Some(excerpt)
-    }
-}
-
 pub fn read_gpu_layer_hint() -> String {
     let gpu_layers = std::env::var("GPU_LAYERS").unwrap_or_else(|_| "unset".to_string());
 
@@ -393,21 +348,6 @@ pub async fn probe_model_chat_ready(client: &Client, app_config: &config::AppCon
         Ok(Ok(resp)) => resp.status().is_success(),
         _ => false,
     }
-}
-
-pub fn open_log_file(path: &str) -> Option<std::fs::File> {
-    if let Some(parent) = std::path::Path::new(path).parent()
-        && !parent.as_os_str().is_empty()
-        && let Err(err) = std::fs::create_dir_all(parent)
-    {
-        eprintln!("[Logs] Could not create {}: {err}", parent.display());
-    }
-
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .ok()
 }
 
 pub async fn maybe_boot_model_server(

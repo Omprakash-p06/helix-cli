@@ -39,7 +39,13 @@ impl Tool for ReadFileTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(ReadFileInput).into()
     }
-    fn execute(&self, args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         match serde_json::from_value::<ReadFileInput>(args) {
             Ok(input) => execute_read_file(input),
             Err(e) => ToolResult {
@@ -61,7 +67,13 @@ impl Tool for WriteFileTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(WriteFileInput).into()
     }
-    fn execute(&self, args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         match serde_json::from_value::<WriteFileInput>(args) {
             Ok(input) => execute_write_file(input),
             Err(e) => ToolResult {
@@ -83,7 +95,13 @@ impl Tool for AppendFileTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(AppendFileInput).into()
     }
-    fn execute(&self, args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         match serde_json::from_value::<AppendFileInput>(args) {
             Ok(input) => execute_append_file(input),
             Err(e) => ToolResult {
@@ -105,7 +123,13 @@ impl Tool for ListDirectoryTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(ListDirectoryInput).into()
     }
-    fn execute(&self, args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         match serde_json::from_value::<ListDirectoryInput>(args) {
             Ok(input) => execute_list_directory(input),
             Err(e) => ToolResult {

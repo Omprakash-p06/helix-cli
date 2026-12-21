@@ -31,7 +31,13 @@ use fs::{AppendFileTool, ListDirectoryTool, ReadFileTool, WriteFileTool};
 use shell::RunTerminalCommandTool;
 
 pub use fs::{AppendFileInput, ListDirectoryInput, ReadFileInput, WriteFileInput};
-pub use shell::RunTerminalCommandInput;
+pub use shell::{ConfirmationPolicy, RunTerminalCommandInput};
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemaMode {
+    Strict,
+    Standard,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 pub struct GetSystemStatsInput {
     pub dummy: Option<String>,
@@ -73,15 +79,11 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> String;
     fn description(&self) -> String;
     fn schema(&self) -> Value;
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "Public Tool trait signature preserved for existing integration test contracts"
-    )]
     fn execute(
         &self,
         args: Value,
         dangerous_commands: &[String],
-        require_confirmation: bool,
+        require_confirmation: crate::tools::ConfirmationPolicy,
         policy_context: &PolicyContext,
     ) -> ToolResult;
     fn is_transactional(&self) -> bool {
@@ -121,11 +123,8 @@ impl ToolRegistry {
         self.tools.values().map(|b| b.as_ref()).collect()
     }
 
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "Public ToolRegistry payload builder preserved for existing callers and tests"
-    )]
-    pub fn build_tools_payload(&self, persona: &str, strict_tools: bool) -> Value {
+    pub fn build_tools_payload(&self, persona: &str, mode: SchemaMode) -> Value {
+        let strict_tools = mode == SchemaMode::Strict;
         let mut tools = Vec::new();
         for tool in self.list_tools() {
             // Replicate persona filtering logic
@@ -187,7 +186,13 @@ impl Tool for GetSystemStatsTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(GetSystemStatsInput).into()
     }
-    fn execute(&self, _args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        _args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         execute_get_system_stats()
     }
 }
@@ -203,7 +208,13 @@ impl Tool for SearchCodebaseTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(SearchCodebaseInput).into()
     }
-    fn execute(&self, args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         match serde_json::from_value::<SearchCodebaseInput>(args) {
             Ok(input) => {
                 let workspace_root = get_allowed_dir();
@@ -310,7 +321,13 @@ impl Tool for ListProcessesTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(ListProcessesInput).into()
     }
-    fn execute(&self, _args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        _args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         execute_list_processes()
     }
 }
@@ -326,7 +343,13 @@ impl Tool for GetServiceStatusTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(GetServiceStatusInput).into()
     }
-    fn execute(&self, args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         match serde_json::from_value::<GetServiceStatusInput>(args) {
             Ok(input) => execute_get_service_status(input),
             Err(e) => ToolResult {
@@ -348,7 +371,13 @@ impl Tool for SearchSystemFilesTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(SearchSystemFilesInput).into()
     }
-    fn execute(&self, args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         match serde_json::from_value::<SearchSystemFilesInput>(args) {
             Ok(input) => execute_search_system_files(input),
             Err(e) => ToolResult {
@@ -370,7 +399,13 @@ impl Tool for GetSystemLogsTool {
     fn schema(&self) -> Value {
         schemars::schema_for!(GetSystemLogsInput).into()
     }
-    fn execute(&self, args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        args: Value,
+        _dc: &[String],
+        _rc: crate::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         match serde_json::from_value::<GetSystemLogsInput>(args) {
             Ok(input) => execute_get_system_logs(input),
             Err(e) => ToolResult {

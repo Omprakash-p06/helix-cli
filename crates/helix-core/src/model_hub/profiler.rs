@@ -39,7 +39,7 @@ pub fn detect_hardware() -> HardwareProfile {
         ram_gb,
         vram_gb: detect_gpu_vram_gb(ram_gb),
         free_disk_gb: free_data_disk_gb(),
-        on_battery: detect_on_battery(),
+        on_battery: detect_power_state(),
     }
 }
 
@@ -82,7 +82,7 @@ fn free_data_disk_gb() -> f32 {
 }
 
 #[cfg(target_os = "linux")]
-fn detect_on_battery() -> bool {
+pub fn detect_power_state() -> bool {
     let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
         return false;
     };
@@ -112,7 +112,7 @@ fn detect_on_battery() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn detect_on_battery() -> bool {
+pub fn detect_power_state() -> bool {
     Command::new("pmset")
         .args(["-g", "batt"])
         .output()
@@ -121,7 +121,7 @@ fn detect_on_battery() -> bool {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn detect_on_battery() -> bool {
+pub fn detect_power_state() -> bool {
     false
 }
 

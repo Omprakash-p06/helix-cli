@@ -40,7 +40,7 @@ impl Tool for ServiceRepairTool {
         &self,
         args: Value,
         _dangerous_commands: &[String],
-        _require_confirmation: bool,
+        _require_confirmation: crate::tools::ConfirmationPolicy,
         _policy_context: &PolicyContext,
     ) -> ToolResult {
         match serde_json::from_value::<ServiceRepairInput>(args) {
@@ -225,7 +225,7 @@ impl Tool for PackageRepairTool {
         &self,
         args: Value,
         _dangerous_commands: &[String],
-        _require_confirmation: bool,
+        _require_confirmation: crate::tools::ConfirmationPolicy,
         _policy_context: &PolicyContext,
     ) -> ToolResult {
         let input: PackageRepairInput = match serde_json::from_value(args) {
@@ -320,7 +320,7 @@ impl Tool for PermissionRepairTool {
         &self,
         args: Value,
         _dangerous_commands: &[String],
-        _require_confirmation: bool,
+        _require_confirmation: crate::tools::ConfirmationPolicy,
         _policy_context: &PolicyContext,
     ) -> ToolResult {
         let input: PermissionRepairInput = match serde_json::from_value(args) {
@@ -488,7 +488,12 @@ mod tests {
         let args = json!({
             "path": "/tmp/test"
         });
-        let result = tool.execute(args, &[], false, &mock_ctx());
+        let result = tool.execute(
+            args,
+            &[],
+            crate::tools::ConfirmationPolicy::Bypassed,
+            &mock_ctx(),
+        );
         assert!(!result.success);
         assert!(result.output.contains("No action specified"));
     }
