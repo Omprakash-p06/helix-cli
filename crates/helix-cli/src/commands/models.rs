@@ -1,8 +1,8 @@
 //! `helix models` handlers: list, sync, inspect, pull, and bench.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use tokio::io::AsyncWriteExt;
 
 use anyhow::{Context, Result};
 use futures_util::stream::StreamExt;
@@ -196,7 +196,7 @@ async fn pull(repo_id: &str, quant: &str, output: Output) -> Result<()> {
     })?;
 
     let dest_dir = models_dir();
-    std::fs::create_dir_all(&dest_dir)?;
+    tokio::fs::create_dir_all(&dest_dir).await?;
     let mut destinations = Vec::with_capacity(files.len());
     for file in &files {
         let filename = file
@@ -378,22 +378,23 @@ async fn download_file(repo_id: &str, remote_path: &str, destination: &Path) -> 
     }
 
     let response = request.send().await?.error_for_status()?;
-    let mut file = std::fs::File::create(destination)?;
+    let mut file = tokio::fs::File::create(destination).await?;
     let mut stream = response.bytes_stream();
 
     let transferred = async {
         while let Some(chunk) = stream.next().await {
             ensure_disk_headroom()?;
             let bytes = chunk?;
-            file.write_all(&bytes)?;
+            file.write_all(&bytes).await?;
         }
-        file.flush()?;
+        file.flush().await?;
         Ok::<(), anyhow::Error>(())
     }
     .await;
 
+    drop(file);
     if transferred.is_err()
-        && let Err(err) = std::fs::remove_file(destination)
+        && let Err(err) = tokio::fs::remove_file(destination).await
     {
         eprintln!("  [!] Could not remove partial download: {err}");
     }

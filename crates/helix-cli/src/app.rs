@@ -52,9 +52,9 @@ impl App {
         }
     }
 
-    async fn init() -> Result<Self, Box<dyn std::error::Error>> {
+    async fn init() -> anyhow::Result<Self> {
         println!("Loading configuration...");
-        let mut app_config = config::AppConfig::load()?;
+        let mut app_config = config::AppConfig::load().map_err(anyhow::Error::msg)?;
         let client = Client::builder().user_agent("HelixAgent/0.1.0").build()?;
 
         let probed_caps = config::probe_backend_capabilities(&app_config, &client).await;
@@ -75,7 +75,12 @@ impl App {
             .map(|v| v == 0)
             .unwrap_or(false);
 
-        let runtime_profile = runtime_profile::select_runtime_profile(is_cpu_only, cpu_cores);
+        let acceleration = if is_cpu_only {
+            runtime_profile::Acceleration::CpuOnly
+        } else {
+            runtime_profile::Acceleration::GpuAssisted
+        };
+        let runtime_profile = runtime_profile::select_runtime_profile(acceleration, cpu_cores);
         println!(
             "[Runtime] Selected profile: {} ({} CPU cores detected)",
             runtime_profile.as_str(),
@@ -123,7 +128,7 @@ impl App {
         let hardware_capabilities = HardwareCapabilities::from_runtime_profile(
             &runtime_profile,
             if is_cpu_only { 0.0 } else { 8.0 },
-            is_cpu_only,
+            acceleration,
             cpu_cores,
         );
 
@@ -160,8 +165,11 @@ impl App {
                 "architecture_{}.dot",
                 chrono::Local::now().format("%Y-%m-%d")
             ));
-            let written =
-                std::fs::create_dir_all(&dot_dir).and_then(|()| std::fs::write(&dot_path, &dot));
+            let written = async {
+                tokio::fs::create_dir_all(&dot_dir).await?;
+                tokio::fs::write(&dot_path, &dot).await
+            }
+            .await;
             match written {
                 Ok(()) => println!(
                     "  [✓] Architecture graph exported to {}",
@@ -183,7 +191,14 @@ impl App {
         let tools_payload = if is_chat_mode {
             json!([])
         } else {
-            registry.build_tools_payload(&persona, strict_tools)
+            registry.build_tools_payload(
+                &persona,
+                if strict_tools {
+                    helix_core::tools::SchemaMode::Strict
+                } else {
+                    helix_core::tools::SchemaMode::Standard
+                },
+            )
         };
         if server_flavor == ServerFlavor::KoboldCpp {
             println!(
@@ -237,28 +252,22 @@ impl App {
     }
 }
 
-pub async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run(cli: Cli) -> anyhow::Result<()> {
     if let Some(command) = cli.command {
         match command {
             cli::Command::Models(args) => {
-                commands::models::run(args)
-                    .await
-                    .map_err(|err| format!("{err:#}"))?;
+                commands::models::run(args).await?;
                 return Ok(());
             }
             cli::Command::Review(args) => {
-                let exit_code = commands::review::run(args)
-                    .await
-                    .map_err(|err| format!("{err:#}"))?;
+                let exit_code = commands::review::run(args).await?;
                 if exit_code != 0 {
                     std::process::exit(exit_code);
                 }
                 return Ok(());
             }
             cli::Command::Doctor(args) => {
-                let exit_code = commands::doctor::run(args)
-                    .await
-                    .map_err(|err| format!("{err:#}"))?;
+                let exit_code = commands::doctor::run(args).await?;
                 if exit_code != 0 {
                     std::process::exit(exit_code);
                 }
