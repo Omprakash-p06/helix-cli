@@ -9,7 +9,21 @@ repository = "https://github.com/Omprakash-p06/helix-cli"
 
 [dependencies]
 helix-core = { path = "../helix-core" }
-gpui-kit = { version = "0.13", features = ["test-support"] }
+gpui-kit = { version = "1.1", features = ["tree-sitter-rust","tree-sitter-diff"] }
+tokio.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+similar = "2.7"
+gix.workspace = true
+url.workspace = true
+
+[features]
+driver = ["gpui-kit/driver"]
+
+[dev-dependencies]
+gpui-kit = { version = "1.1", features = ["test-support"] }
 
 [lints]
 workspace = true

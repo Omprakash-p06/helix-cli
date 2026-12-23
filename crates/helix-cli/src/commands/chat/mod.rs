@@ -14,7 +14,7 @@ use helix_core::security::policy::PolicyContext;
 use helix_core::{ChatMessage, audit, config, runtime_profile, tokens, tools, watchdog};
 use reqwest::Client;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 use crate::app::App;
 use crate::tui::TuiEvent;
@@ -55,16 +55,16 @@ impl<'a> TurnContext<'a> {
             watchdog: &mut app.watchdog,
             profile: &app.runtime_profile,
             audit_store: app.audit_store.clone(),
-            registry: app.registry.clone(),
-            tool_runtime: app.tool_runtime.clone(),
-            token_counter: app.token_counter.clone(),
+            registry: std::sync::Arc::clone(&app.registry),
+            tool_runtime: std::sync::Arc::clone(&app.tool_runtime),
+            token_counter: std::sync::Arc::clone(&app.token_counter),
         }
     }
 }
 
 /// Send a TUI event without silently discarding a closed-channel error.
-pub(crate) fn send_event(tx: &UnboundedSender<TuiEvent>, event: TuiEvent) {
-    if tx.send(event).is_err() {
+pub(crate) async fn send_event(tx: &Sender<TuiEvent>, event: TuiEvent) {
+    if tx.send(event).await.is_err() {
         eprintln!("[TUI] Event channel closed; dropping event.");
     }
 }
@@ -88,9 +88,9 @@ pub(crate) fn user_message(text: String) -> ChatMessage {
 }
 
 /// Push the full HUD snapshot the TUI stores for the sidebar and status bar.
-pub(crate) fn send_context_snapshot(
+pub(crate) async fn send_context_snapshot(
     app: &App,
-    tx: &UnboundedSender<TuiEvent>,
+    tx: &Sender<TuiEvent>,
     tokens_used: usize,
     connection: &ConnectionState,
 ) {
@@ -104,7 +104,8 @@ pub(crate) fn send_context_snapshot(
             exec_mode: app.exec_mode.clone(),
             connection: connection.clone(),
         },
-    );
+    )
+    .await;
 }
 
 /// Reset conversation history while preserving the system prompt.
@@ -120,24 +121,26 @@ pub(crate) async fn handle_system_command(
     app: &mut App,
     messages: &mut Vec<ChatMessage>,
     command: &str,
-    event_tx: &UnboundedSender<TuiEvent>,
+    event_tx: &Sender<TuiEvent>,
     connection: &ConnectionState,
 ) {
     let command = command.trim();
 
     if command == "/clear" {
         clear_messages(messages);
-        send_event(event_tx, TuiEvent::ClearHistory);
+        send_event(event_tx, TuiEvent::ClearHistory).await;
         send_event(
             event_tx,
             TuiEvent::SystemMessage("[Context Cleared]".to_string()),
-        );
+        )
+        .await;
         let current_tokens = app.token_counter.count_message_tokens(messages).await;
         send_event(
             event_tx,
             TuiEvent::ContextUpdate(current_tokens, app.app_config.context_size),
-        );
-        send_context_snapshot(app, event_tx, current_tokens, connection);
+        )
+        .await;
+        send_context_snapshot(app, event_tx, current_tokens, connection).await;
     } else if command.starts_with("/mode") {
         handle_mode_command(app, messages, command, event_tx, connection).await;
     } else if command.starts_with("/diagnose") {
@@ -146,7 +149,8 @@ pub(crate) async fn handle_system_command(
             TuiEvent::SystemMessage(
                 "[Diagnostics] Running cross-platform OS & system health checks...".to_string(),
             ),
-        );
+        )
+        .await;
         let req = ToolRequest {
             call_id: "diag-slash-cmd".to_string(),
             name: "get_system_stats".to_string(),
@@ -158,18 +162,19 @@ pub(crate) async fn handle_system_command(
             .execute(
                 req,
                 app.app_config.dangerous_commands.clone(),
-                app.app_config.require_confirmation,
+                app.app_config.confirmation_policy(),
                 PolicyContext::default(),
                 app.audit_store.clone(),
                 "tui-session".to_string(),
-                app.registry.clone(),
+                std::sync::Arc::clone(&app.registry),
                 None,
             )
             .await;
         send_event(
             event_tx,
             TuiEvent::SystemMessage(format!("[Diagnostics Result]\n{}", res.output)),
-        );
+        )
+        .await;
     } else if command.starts_with("/status") {
         send_event(
             event_tx,
@@ -182,7 +187,7 @@ pub(crate) async fn handle_system_command(
                 app.app_config.audit_enabled,
                 app.app_config.sandbox_interpreters,
             )),
-        );
+        ).await;
     } else if command.starts_with("/context") {
         let parts: Vec<&str> = command.split_whitespace().collect();
         let subcmd = parts.get(1).copied().unwrap_or("inspect");
@@ -198,13 +203,15 @@ pub(crate) async fn handle_system_command(
                     send_event(
                         event_tx,
                         TuiEvent::SystemMessage(format!("[Context Skeleton]\n{ctx}")),
-                    );
+                    )
+                    .await;
                 }
                 Err(err) => {
                     send_event(
                         event_tx,
                         TuiEvent::SystemMessage(format!("[Context Error] {err}")),
-                    );
+                    )
+                    .await;
                 }
             }
         } else {
@@ -213,7 +220,7 @@ pub(crate) async fn handle_system_command(
                 TuiEvent::SystemMessage(
                     "[Context Engine]\nIndexed Symbols in SQLite cache: active\nDurable Session Memory: active\nUsage: /context skeleton | /context inspect".to_string(),
                 ),
-            );
+            ).await;
         }
     } else if command.starts_with("/history") {
         let resume_text = if let Some(mem) = &app.ctx_engine.memory {
@@ -224,7 +231,8 @@ pub(crate) async fn handle_system_command(
         send_event(
             event_tx,
             TuiEvent::SystemMessage(format!("[Durable Session Memory]\n{resume_text}")),
-        );
+        )
+        .await;
     } else if command.starts_with("/research") {
         let parts: Vec<&str> = command.split_whitespace().collect();
         let query = if parts.len() > 1 {
@@ -237,7 +245,8 @@ pub(crate) async fn handle_system_command(
             TuiEvent::SystemMessage(format!(
                 "[Web Research] Gathering external intelligence for: '{query}'..."
             )),
-        );
+        )
+        .await;
         if let Some(brief) = app
             .ctx_engine
             .enrich_with_research(&query, "tui-session")
@@ -250,7 +259,8 @@ pub(crate) async fn handle_system_command(
                     brief.to_context_string(),
                     brief.citations.len()
                 )),
-            );
+            )
+            .await;
         } else {
             send_event(
                 event_tx,
@@ -258,7 +268,8 @@ pub(crate) async fn handle_system_command(
                     "[Web Research] No fresh external sources required or pipeline returned empty."
                         .to_string(),
                 ),
-            );
+            )
+            .await;
         }
     } else if command.starts_with("/repair") {
         send_event(
@@ -266,12 +277,13 @@ pub(crate) async fn handle_system_command(
             TuiEvent::SystemMessage(
                 "[Repair Guide] Available diagnostic tools: get_system_stats, list_processes, view_system_logs, check_path_permission.\nRun /diagnose first to inspect root causes.".to_string(),
             ),
-        );
+        ).await;
     } else {
         send_event(
             event_tx,
             TuiEvent::SystemMessage(format!("[Unknown command] {command}")),
-        );
+        )
+        .await;
     }
 }
 
@@ -280,7 +292,7 @@ async fn handle_mode_command(
     app: &mut App,
     messages: &mut Vec<ChatMessage>,
     command: &str,
-    event_tx: &UnboundedSender<TuiEvent>,
+    event_tx: &Sender<TuiEvent>,
     connection: &ConnectionState,
 ) {
     let parts: Vec<&str> = command.split_whitespace().collect();
@@ -292,7 +304,8 @@ async fn handle_mode_command(
                 "[Mode] Current mode: {}. Use `/mode chat` or `/mode agentic`.",
                 app.exec_mode
             )),
-        );
+        )
+        .await;
         return;
     }
 
@@ -302,7 +315,8 @@ async fn handle_mode_command(
             TuiEvent::SystemMessage(
                 "[Mode] Usage: /mode chat | /mode agentic | /mode status".to_string(),
             ),
-        );
+        )
+        .await;
         return;
     }
 
@@ -311,7 +325,8 @@ async fn handle_mode_command(
         send_event(
             event_tx,
             TuiEvent::SystemMessage("[Mode] Unknown mode. Use `chat` or `agentic`.".to_string()),
-        );
+        )
+        .await;
         return;
     }
 
@@ -319,7 +334,8 @@ async fn handle_mode_command(
         send_event(
             event_tx,
             TuiEvent::SystemMessage(format!("[Mode] Already in {} mode.", app.exec_mode)),
-        );
+        )
+        .await;
         return;
     }
 
@@ -328,8 +344,14 @@ async fn handle_mode_command(
     let tools_payload = if app.is_chat_mode {
         json!([])
     } else {
-        app.registry
-            .build_tools_payload(&app.persona, app.strict_tools)
+        app.registry.build_tools_payload(
+            &app.persona,
+            if app.strict_tools {
+                helix_core::tools::SchemaMode::Strict
+            } else {
+                helix_core::tools::SchemaMode::Standard
+            },
+        )
     };
     app.tools_payload = tools_payload;
 
@@ -345,7 +367,7 @@ async fn handle_mode_command(
             TuiEvent::SystemMessage(
                 "[Mode] Tool grammar is disabled for this backend; using native tool-calling. Set HELIX_FORCE_TOOL_GRAMMAR=1 to force grammar.".to_string(),
             ),
-        );
+        ).await;
     }
 
     app.system_prompt = system_prompt_for_mode(&app.exec_mode, &app.persona, &app.app_config);
@@ -354,10 +376,12 @@ async fn handle_mode_command(
     send_event(
         event_tx,
         TuiEvent::ContextUpdate(current_tokens, app.app_config.context_size),
-    );
-    send_context_snapshot(app, event_tx, current_tokens, connection);
+    )
+    .await;
+    send_context_snapshot(app, event_tx, current_tokens, connection).await;
     send_event(
         event_tx,
         TuiEvent::SystemMessage(format!("[Mode] Switched to {} mode.", app.exec_mode)),
-    );
+    )
+    .await;
 }

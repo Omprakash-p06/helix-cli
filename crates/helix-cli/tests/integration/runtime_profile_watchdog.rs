@@ -4,10 +4,16 @@ use std::time::Duration;
 
 #[test]
 fn test_runtime_profile_selection() {
-    assert_eq!(select_runtime_profile(true, 4), RuntimeProfile::LatencyCpu);
-    assert_eq!(select_runtime_profile(true, 8), RuntimeProfile::BalancedCpu);
     assert_eq!(
-        select_runtime_profile(false, 16),
+        select_runtime_profile(helix_core::runtime_profile::Acceleration::CpuOnly, 4),
+        RuntimeProfile::LatencyCpu
+    );
+    assert_eq!(
+        select_runtime_profile(helix_core::runtime_profile::Acceleration::CpuOnly, 8),
+        RuntimeProfile::BalancedCpu
+    );
+    assert_eq!(
+        select_runtime_profile(helix_core::runtime_profile::Acceleration::GpuAssisted, 16),
         RuntimeProfile::BalancedCpu
     );
 }

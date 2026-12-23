@@ -99,7 +99,7 @@ pub fn candidate_from_record(
 
 /// Rank every catalog record that can be sized for this host.
 pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<RankedModel> {
-    let mut eligible: Vec<(ModelCandidate, String)> = Vec::new();
+    let mut eligible: Vec<ModelCandidate> = Vec::new();
     let mut sized: Vec<RankedModel> = Vec::new();
 
     for record in records {
@@ -120,19 +120,16 @@ pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<Ranked
             repo_id: record.repo_id.clone(),
             family: record.family.clone(),
             score: 0.0,
-            quant: quant.clone(),
+            quant,
             size_gb: candidate.size_gb,
             min_vram_gb: record.min_vram_gb,
             requires_ssd_offload: candidate.requires_ssd_offload,
             fits_disk: candidate.size_gb + DISK_SAFETY_BUFFER_GB <= hw.free_disk_gb,
         });
-        eligible.push((candidate, quant));
+        eligible.push(candidate);
     }
 
-    let scores = rank_models(
-        hw,
-        &eligible.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
-    );
+    let scores = rank_models(hw, &eligible);
 
     for ranked in &mut sized {
         if let Some((_, score)) = scores.iter().find(|(repo, _)| *repo == ranked.repo_id) {

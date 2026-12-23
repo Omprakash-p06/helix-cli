@@ -31,7 +31,7 @@ async fn test_tool_runtime_basic_execution() {
         .execute(
             req,
             vec![],
-            false,
+            helix_core::tools::ConfirmationPolicy::Bypassed,
             policy_context,
             None,
             "test".to_string(),
@@ -89,7 +89,7 @@ async fn test_tool_runtime_concurrent_ordering() {
                         .execute(
                             req,
                             vec![],
-                            false,
+                            helix_core::tools::ConfirmationPolicy::Bypassed,
                             pc_owned,
                             None,
                             "test".to_string(),
@@ -120,7 +120,13 @@ impl Tool for SlowTool {
     fn schema(&self) -> Value {
         json!({})
     }
-    fn execute(&self, _args: Value, _dc: &[String], _rc: bool, _ctx: &PolicyContext) -> ToolResult {
+    fn execute(
+        &self,
+        _args: Value,
+        _dc: &[String],
+        _rc: helix_core::tools::ConfirmationPolicy,
+        _ctx: &PolicyContext,
+    ) -> ToolResult {
         std::thread::sleep(std::time::Duration::from_secs(35));
         ToolResult {
             success: true,
@@ -167,7 +173,7 @@ async fn test_tool_runtime_timeout() {
         .execute(
             req,
             vec![],
-            false,
+            helix_core::tools::ConfirmationPolicy::Bypassed,
             policy_context,
             None,
             "test".to_string(),
@@ -215,7 +221,7 @@ async fn test_tool_runtime_lifecycle_events() {
         .execute(
             req,
             vec![],
-            false,
+            helix_core::tools::ConfirmationPolicy::Bypassed,
             policy_context,
             None,
             "test".to_string(),

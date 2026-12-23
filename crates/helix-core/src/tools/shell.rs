@@ -6,7 +6,7 @@ pub struct RunTerminalCommandInput {
     pub command: String,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ConfirmationPolicy {
+pub enum ConfirmationPolicy {
     Required,
     Bypassed,
 }
@@ -26,20 +26,13 @@ impl Tool for RunTerminalCommandTool {
         &self,
         args: Value,
         dangerous_commands: &[String],
-        require_confirmation: bool,
+        require_confirmation: crate::tools::ConfirmationPolicy,
         _ctx: &PolicyContext,
     ) -> ToolResult {
         match serde_json::from_value::<RunTerminalCommandInput>(args) {
-            Ok(input) => execute_run_terminal_command(
-                input,
-                dangerous_commands,
-                if require_confirmation {
-                    ConfirmationPolicy::Required
-                } else {
-                    ConfirmationPolicy::Bypassed
-                },
-                _ctx,
-            ),
+            Ok(input) => {
+                execute_run_terminal_command(input, dangerous_commands, require_confirmation, _ctx)
+            }
             Err(e) => ToolResult {
                 success: false,
                 output: format!("Schema error: {}", e),
