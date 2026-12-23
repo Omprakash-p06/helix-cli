@@ -5,7 +5,6 @@ actions!(
         RevealInspector,
         Palette,
         Models,
-        Harness,
         Web,
         Tools,
         Inspector,
@@ -23,82 +22,26 @@ actions!(
         ChooseModel
     ]
 );
+macro_rules! chord {
+    ($k:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $k)
+        } else {
+            concat!("ctrl-", $k)
+        }
+    };
+}
 pub fn bind(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-k"
-            } else {
-                "ctrl-k"
-            },
-            Palette,
-            None,
-        ),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-o"
-            } else {
-                "ctrl-o"
-            },
-            OpenWorkspace,
-            None,
-        ),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-n"
-            } else {
-                "ctrl-n"
-            },
-            NewThread,
-            None,
-        ),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-m"
-            } else {
-                "ctrl-m"
-            },
-            Models,
-            None,
-        ),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-h"
-            } else {
-                "ctrl-h"
-            },
-            Harness,
-            None,
-        ),
+        KeyBinding::new(chord!("k"), Palette, None),
+        KeyBinding::new(chord!("o"), OpenWorkspace, None),
+        KeyBinding::new(chord!("n"), NewThread, None),
+        KeyBinding::new(chord!("m"), Models, None),
         KeyBinding::new("alt-w", Web, None),
         KeyBinding::new("alt-t", Tools, None),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-b"
-            } else {
-                "ctrl-b"
-            },
-            Inspector,
-            None,
-        ),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-shift-b"
-            } else {
-                "ctrl-shift-b"
-            },
-            Sidebar,
-            None,
-        ),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-w"
-            } else {
-                "ctrl-w"
-            },
-            Wrap,
-            None,
-        ),
+        KeyBinding::new(chord!("b"), Inspector, None),
+        KeyBinding::new(chord!("shift-b"), Sidebar, None),
+        KeyBinding::new(chord!("w"), Wrap, None),
         KeyBinding::new("ctrl-c", Abort, Some("Streaming")),
         KeyBinding::new("enter", Approve, Some("Approval")),
         KeyBinding::new("escape", Deny, Some("Approval")),

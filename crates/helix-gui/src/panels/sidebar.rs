@@ -1,7 +1,7 @@
 use crate::{
     actions::{Models, NewThread, OpenWorkspace, Palette},
     panels::chat::ChatPanel,
-    state::workspace_store::WorkspaceRepo,
+    state::workspace_store::WorkspaceStore,
     widgets::{button, icon_button},
 };
 use gpui_kit::{
@@ -13,14 +13,11 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use std::path::PathBuf;
-use std::sync::Arc;
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum SidebarEvent {
-    SelectRepo(PathBuf),
-    SelectThread { repo: PathBuf, index: usize },
-    NewThread(PathBuf),
+    SelectRepo(usize),
+    SelectThread { repo: usize, index: usize },
+    NewThread(usize),
 }
 
 #[derive(Debug)]
@@ -28,8 +25,7 @@ pub struct SidebarPanel {
     focus: FocusHandle,
     search: Entity<InputState>,
     chat: Entity<ChatPanel>,
-    pub repos: Vec<Arc<WorkspaceRepo>>,
-    pub active_root: PathBuf,
+    workspace: Entity<WorkspaceStore>,
     pub renders: usize,
 }
 panel!(SidebarPanel, "helix-sidebar", "Workspaces");
@@ -37,8 +33,8 @@ impl EventEmitter<SidebarEvent> for SidebarPanel {}
 
 impl SidebarPanel {
     pub fn new(
-        chat: Entity<ChatPanel>,
-        repos: Vec<Arc<WorkspaceRepo>>,
+        chat: &Entity<ChatPanel>,
+        workspace: &Entity<WorkspaceStore>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -49,26 +45,14 @@ impl SidebarPanel {
             }
         })
         .detach();
-        let active_root = chat.read(cx).repo.root.to_path_buf();
+        cx.observe(workspace, |_, _, cx| cx.notify()).detach();
         Self {
             focus: cx.focus_handle(),
             search,
-            chat,
-            repos,
-            active_root,
+            chat: chat.clone(),
+            workspace: workspace.clone(),
             renders: 0,
         }
-    }
-
-    pub fn set_repos(
-        &mut self,
-        repos: Vec<Arc<WorkspaceRepo>>,
-        active_root: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        self.repos = repos;
-        self.active_root = active_root;
-        cx.notify();
     }
 }
 
@@ -78,6 +62,8 @@ impl Render for SidebarPanel {
         let t = cx.theme();
         let query = self.search.read(cx).value().trim().to_ascii_lowercase();
         let chat_ref = self.chat.read(cx);
+        let store = self.workspace.read(cx);
+        let active_root = &store.active().root;
 
         let header = div()
             .flex()
@@ -131,21 +117,21 @@ impl Render for SidebarPanel {
             .gap_3()
             .overflow_y_scrollbar();
 
-        for (repo_idx, repo) in self.repos.iter().enumerate() {
-            let is_active_repo = repo.root == self.active_root;
-            let threads = chat_ref.thread_summaries_for(&repo.root);
+        for (repo_idx, repo) in store.repos().iter().enumerate() {
+            let is_active_repo = &repo.root == active_root;
             let repo_matches = query.is_empty() || repo.name.to_ascii_lowercase().contains(&query);
-            let visible_threads: Vec<_> = threads
+            let threads: Vec<_> = chat_ref
+                .thread_rows(&repo.root)
                 .into_iter()
-                .filter(|(_, title, _, _)| {
-                    query.is_empty() || repo_matches || title.to_ascii_lowercase().contains(&query)
+                .filter(|row| {
+                    query.is_empty()
+                        || repo_matches
+                        || row.title.to_ascii_lowercase().contains(&query)
                 })
                 .collect();
-            if !query.is_empty() && !repo_matches && visible_threads.is_empty() {
+            if !query.is_empty() && !repo_matches && threads.is_empty() {
                 continue;
             }
-            let repo_root_click = repo.root.to_path_buf();
-            let repo_root_new = repo.root.to_path_buf();
 
             let mut group = div().flex().flex_col().gap_1().child(
                 div()
@@ -159,7 +145,7 @@ impl Render for SidebarPanel {
                     .when(is_active_repo, |d| d.bg(t.muted))
                     .hover(|s| s.bg(t.accent))
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(SidebarEvent::SelectRepo(repo_root_click.to_path_buf()));
+                        cx.emit(SidebarEvent::SelectRepo(repo_idx));
                     }))
                     .child(
                         div()
@@ -178,7 +164,7 @@ impl Render for SidebarPanel {
                             } else {
                                 t.muted_foreground
                             })
-                            .child(repo.monogram.to_owned()),
+                            .child(repo.monogram.clone()),
                     )
                     .child(
                         div()
@@ -192,7 +178,7 @@ impl Render for SidebarPanel {
                                 t.muted_foreground
                             })
                             .truncate()
-                            .child(repo.name.to_owned()),
+                            .child(repo.name.clone()),
                     )
                     .when(!repo.branch.is_empty(), |row| {
                         row.child(
@@ -202,23 +188,23 @@ impl Render for SidebarPanel {
                                 .font_family(t.mono_font_family.to_owned())
                                 .text_color(t.muted_foreground)
                                 .truncate()
-                                .child(repo.branch.to_owned()),
+                                .child(repo.branch.clone()),
                         )
                     })
                     .child(
                         icon_button(("repo-new", repo_idx), IconName::Plus, "New thread in repo")
                             .xsmall()
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(SidebarEvent::NewThread(repo_root_new.to_path_buf()));
+                                cx.emit(SidebarEvent::NewThread(repo_idx));
                             })),
                     ),
             );
 
-            for (session_idx, title, age, selected) in visible_threads {
-                let target_root = repo.root.to_path_buf();
+            for row in threads {
+                let selected = row.selected && is_active_repo;
                 group = group.child(
                     div()
-                        .id(("thread", session_idx))
+                        .id(("thread", row.index))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -226,12 +212,12 @@ impl Render for SidebarPanel {
                         .px_2p5()
                         .py_1p5()
                         .rounded_md()
-                        .when(selected && is_active_repo, |d| d.bg(t.accent))
+                        .when(selected, |d| d.bg(t.accent))
                         .hover(|s| s.bg(t.accent))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(SidebarEvent::SelectThread {
-                                repo: target_root.to_path_buf(),
-                                index: session_idx,
+                                repo: repo_idx,
+                                index: row.index,
                             });
                         }))
                         .child(
@@ -239,15 +225,20 @@ impl Render for SidebarPanel {
                                 .flex_1()
                                 .min_w_0()
                                 .text_sm()
-                                .text_color(if selected && is_active_repo {
+                                .text_color(if selected {
                                     t.foreground
                                 } else {
                                     t.muted_foreground
                                 })
                                 .truncate()
-                                .child(title),
+                                .child(row.title),
                         )
-                        .child(div().text_xs().text_color(t.muted_foreground).child(age)),
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(t.muted_foreground)
+                                .child(row.age),
+                        ),
                 );
             }
             list = list.child(group);
@@ -260,7 +251,7 @@ impl Render for SidebarPanel {
             .flex()
             .flex_col()
             .gap_2()
-            .child(Entity::clone(&chat_ref.telemetry))
+            .child(chat_ref.telemetry.clone())
             .child(
                 div()
                     .flex()

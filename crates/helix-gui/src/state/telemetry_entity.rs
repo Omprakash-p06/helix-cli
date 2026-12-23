@@ -9,7 +9,6 @@ use helix_core::model_hub::HardwareProfile;
 pub struct TelemetryEntity {
     pub profile: Option<HardwareProfile>,
     pub endpoint: Option<String>,
-    pub speed: Option<f64>,
 }
 
 impl TelemetryEntity {
@@ -68,13 +67,9 @@ impl Render for RuntimeBadge {
         let t = cx.theme();
         let data = self.0.read(cx);
         let online = data.endpoint.is_some();
-        let speed = data
-            .speed
-            .map(|v| format!(" · {v:.0} t/s"))
-            .unwrap_or_default();
         let label = data.endpoint.as_ref().map_or_else(
             || "Local runtime offline".to_string(),
-            |s| format!("Local {}{speed}", s.trim_start_matches("http://127.0.0.1")),
+            |s| format!("Local {}", s.trim_start_matches("http://127.0.0.1")),
         );
         div()
             .id("runtime")

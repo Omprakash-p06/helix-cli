@@ -255,7 +255,7 @@ async fn test_research_banner_sanitized_pills_and_citations(cx: &mut TestAppCont
             cx.notify()
         });
         chat.update(cx, |s, cx| {
-            s.history
+            s.history_mut()
                 .append("assistant", "See [1]".into(), Some(stream.clone()));
             cx.notify()
         });

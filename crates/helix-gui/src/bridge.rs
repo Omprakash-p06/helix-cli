@@ -1,7 +1,6 @@
 use crate::{
-    state::transcript_store::TurnRecord,
+    state::{transcript_store::TurnRecord, workspace_store::WorkspaceRepo},
     widgets::{
-        harness_pill::HarnessAdapter,
         research_banner::{self, ResearchBanner, WebMode},
         tool_card::Request,
     },
@@ -16,12 +15,7 @@ use helix_core::{
     types::PermissionResponse,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant as StdInstant},
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot},
     time::Instant,
@@ -103,7 +97,6 @@ pub(crate) enum RuntimeUiEvent {
     ToolCallRequested(Request),
     ToolResult(bool, String),
     ResearchProgress(ResearchBanner),
-    SpeedMeasured(f64),
     TurnFinalized(Result<(), String>),
 }
 type Sender = mpsc::Sender<RuntimeUiEvent>;
@@ -158,10 +151,7 @@ pub(crate) struct Turn {
     pub messages: Vec<TurnRecord>,
     pub web: WebMode,
     pub tools: ToolsMode,
-    pub harness: HarnessAdapter,
-    pub workspace_root: PathBuf,
-    pub workspace_name: String,
-    pub workspace_branch: String,
+    pub repo: Arc<WorkspaceRepo>,
 }
 pub(crate) fn start(turn: Turn, cancel: CancellationToken) -> mpsc::Receiver<RuntimeUiEvent> {
     let (tx, rx) = mpsc::channel(256);
@@ -184,17 +174,18 @@ enum ToolAttachment {
 }
 
 fn system_prompt(turn: &Turn, tools: ToolAttachment, evidence: &str) -> String {
-    let branch = if turn.workspace_branch.is_empty() {
+    let repo = &turn.repo;
+    let branch = if repo.branch.is_empty() {
         String::new()
     } else {
-        format!(" on branch `{}`", turn.workspace_branch)
+        format!(" on branch `{}`", repo.branch)
     };
     let mut prompt = format!(
         "You are Helix, a concise local coding assistant running on the user's machine.\n\
          Active repository: `{}` ({}){branch}.\n\
          Reply directly in clear, well-formatted Markdown. Never emit raw JSON tool calls as plain text.",
-        turn.workspace_name,
-        turn.workspace_root.display()
+        repo.name,
+        repo.root.display()
     );
     if tools == ToolAttachment::Attached {
         prompt.push_str(
@@ -264,29 +255,14 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
         }
         let mut calls = BTreeMap::<u64, (String, String, String)>::new();
         let mut answer = String::new();
-        let mut first_token: Option<StdInstant> = None;
-        if turn.harness != HarnessAdapter::Native {
-            return turn
-                .harness
-                .submit(&turn.endpoint, &turn.model, &messages, tx)
-                .await;
-        }
         runtime
             .stream_into(&request, cancel.child_token(), |event| {
                 let next = match event {
                     ChatStreamEvent::Content(text) => {
-                        if first_token.is_none() {
-                            first_token = Some(StdInstant::now());
-                        }
                         answer.push_str(&text);
                         Some(TokenDelta(text))
                     }
-                    ChatStreamEvent::Reasoning(text) => {
-                        if first_token.is_none() {
-                            first_token = Some(StdInstant::now());
-                        }
-                        Some(ThinkingDelta(text))
-                    }
+                    ChatStreamEvent::Reasoning(text) => Some(ThinkingDelta(text)),
                     ChatStreamEvent::ToolCall(v) => {
                         let entry = calls
                             .entry(v["index"].as_u64().unwrap_or_default())
@@ -312,16 +288,6 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
             })
             .await
             .map_err(|e| e.to_string())?;
-        if let Some(started) = first_token {
-            let tokens = helix_core::tokens::count_tokens(&answer);
-            let secs = started.elapsed().as_secs_f64().max(0.05);
-            if tokens > 0 {
-                let speed = f64::from(u32::try_from(tokens).unwrap_or(u32::MAX)) / secs;
-                if let Err(err) = tx.send(SpeedMeasured(speed)).await {
-                    tracing::debug!("Speed telemetry dropped: {err}");
-                }
-            }
-        }
         if calls.is_empty() {
             return Ok(());
         }
@@ -358,7 +324,7 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
                     .map_err(|e| e.to_string())?;
             let policy = PolicyContext {
                 permission_tier: PermissionTier::ReadOnly,
-                workspace_root: turn.workspace_root.clone(),
+                workspace_root: turn.repo.root.clone(),
                 ..Default::default()
             };
             let path = policy.workspace_root.display().to_string();

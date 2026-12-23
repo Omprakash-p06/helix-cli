@@ -7,7 +7,34 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use std::rc::Rc;
+use std::{path::PathBuf, time::Instant};
+
+/// One conversation thread, owned by the repository it was started in.
+#[derive(Debug)]
+pub struct ThreadSession {
+    pub workspace_root: PathBuf,
+    pub history: TranscriptStore,
+    pub updated_at: Instant,
+}
+
+impl ThreadSession {
+    pub fn new(workspace_root: PathBuf) -> Self {
+        Self {
+            workspace_root,
+            history: TranscriptStore::default(),
+            updated_at: Instant::now(),
+        }
+    }
+
+    pub fn age_label(&self) -> String {
+        match self.updated_at.elapsed().as_secs() {
+            0..60 => "now".into(),
+            s @ 60..3600 => format!("{}m", s / 60),
+            s @ 3600..86_400 => format!("{}h", s / 3600),
+            s => format!("{}d", s / 86_400),
+        }
+    }
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug)]
 pub struct TurnRecord {
@@ -18,7 +45,6 @@ pub struct TurnRecord {
 #[derive(Default, Debug)]
 pub struct TranscriptStore {
     pub turns: Vec<TurnRecord>,
-    pub sizes: Rc<Vec<Size<Pixels>>>,
     pub replies: Vec<Option<Entity<super::stream_entity::ActiveStreamEntity>>>,
 }
 
@@ -35,8 +61,8 @@ impl TranscriptStore {
             .iter()
             .find(|t| t.role == "user")
             .map(|t| {
-                let first_line = t.text.lines().next().unwrap_or(&t.text).trim();
-                let mut chars = first_line.chars();
+                let first = t.text.lines().next().unwrap_or(&t.text).trim();
+                let mut chars = first.chars();
                 let short: String = chars.by_ref().take(36).collect();
                 if chars.next().is_some() {
                     format!("{short}…")
@@ -51,17 +77,8 @@ impl TranscriptStore {
     pub fn row(&self, i: usize, cx: &App) -> Div {
         let t = cx.theme();
         let record = &self.turns[i];
-        let is_user = record.role == "user";
-        let container = div()
-            .w_full()
-            .max_w(rems(48.))
-            .mx_auto()
-            .px_4()
-            .py_2()
-            .flex()
-            .flex_col();
-
-        if is_user {
+        let container = div().w_full().flex().flex_col();
+        if record.role == "user" {
             return container.items_end().child(
                 div()
                     .max_w(relative(0.84))
@@ -75,7 +92,6 @@ impl TranscriptStore {
                     .child(record.text.clone()),
             );
         }
-
         match &self.replies[i] {
             Some(reply) => container.child(reply.clone()),
             None => container.child(
@@ -94,16 +110,6 @@ impl TranscriptStore {
         text: String,
         reply: Option<Entity<super::stream_entity::ActiveStreamEntity>>,
     ) {
-        let lines = text
-            .lines()
-            .map(|s| s.chars().count().div_ceil(72).max(1))
-            .sum::<usize>();
-        let extra_code = text.matches("```").count() * 16;
-        let base = if role == "user" { 48. } else { 72. };
-        let height = px(base
-            + f32::from(u16::try_from(lines).unwrap_or(u16::MAX)) * 22.
-            + f32::from(u16::try_from(extra_code).unwrap_or(u16::MAX)));
-        Rc::make_mut(&mut self.sizes).push(size(px(0.), height));
         self.turns.push(TurnRecord {
             role: role.into(),
             text,

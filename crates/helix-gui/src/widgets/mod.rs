@@ -29,7 +29,6 @@ pub(crate) fn icon_button(
         .ghost()
 }
 
-pub mod harness_pill;
 pub mod model_tray;
 pub mod research_banner;
 pub mod skeleton;

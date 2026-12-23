@@ -6,4 +6,3 @@ pub mod state;
 pub mod theme;
 pub mod widgets;
 pub mod workspace;
-pub(crate) mod workspace_chrome;
