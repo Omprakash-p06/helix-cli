@@ -1,10 +1,11 @@
 use gpui_kit::{
     ElementId, SharedString,
     component::{
-        Sizable,
+        IconName, Sizable,
         button::{Button, ButtonVariants},
     },
 };
+
 pub(crate) fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     let label = label.into();
     Button::new(id)
@@ -13,6 +14,21 @@ pub(crate) fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -
         .small()
         .ghost()
 }
+
+pub(crate) fn icon_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .icon(icon)
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .small()
+        .ghost()
+}
+
 pub mod harness_pill;
 pub mod model_tray;
 pub mod research_banner;

@@ -1,215 +1,300 @@
 use crate::{
-    panels::{chat::ChatPanel, inspector::InspectorPanel},
-    widgets::{button, skeleton::FileTreeSkeleton},
+    actions::{Models, NewThread, OpenWorkspace, Palette},
+    panels::chat::ChatPanel,
+    state::workspace_store::WorkspaceRepo,
+    widgets::{button, icon_button},
 };
 use gpui_kit::{
     component::{
-        ActiveTheme,
-        list::ListItem,
+        ActiveTheme, Icon, IconName, Sizable,
+        input::{Input, InputEvent, InputState},
         scroll::ScrollableElement,
-        tree::{Tree, TreeItem, TreeState},
     },
     prelude::FluentBuilder,
     *,
 };
-use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+pub enum SidebarEvent {
+    SelectRepo(PathBuf),
+    SelectThread { repo: PathBuf, index: usize },
+    NewThread(PathBuf),
+}
+
 #[derive(Debug)]
 pub struct SidebarPanel {
     focus: FocusHandle,
-    tree: Entity<TreeState>,
+    search: Entity<InputState>,
     chat: Entity<ChatPanel>,
-    loading: bool,
-    error: Option<String>,
-    sessions: usize,
-    current: usize,
+    pub repos: Vec<Arc<WorkspaceRepo>>,
+    pub active_root: PathBuf,
     pub renders: usize,
 }
-panel!(SidebarPanel, "helix-sidebar", "Repository");
-fn scan(dir: &Path, left: &mut usize) -> std::io::Result<Vec<(String, String)>> {
-    let mut rows = vec![];
-    let mut files = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
-    files.sort_by_key(|f| f.file_name());
-    for file in files {
-        if *left == 0 {
-            break;
-        }
-        let name = file.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "target") {
-            continue;
-        }
-        let kind = file.file_type()?;
-        if kind.is_symlink() {
-            continue;
-        }
-        *left -= 1;
-        if kind.is_dir() {
-            rows.extend(scan(&file.path(), left)?)
-        } else if kind.is_file() {
-            rows.push((file.path().display().to_string(), name))
-        }
-    }
-    Ok(rows)
-}
-fn insert(items: &mut Vec<TreeItem>, prefix: &str, rest: &str) {
-    if let Some((dir, tail)) = rest.split_once('/') {
-        let path = format!("{prefix}{dir}/");
-        if items.last().is_none_or(|item| item.id.as_ref() != path) {
-            items.push(TreeItem::new(path.clone(), dir.to_owned()).folder(true))
-        }
-        if let Some(parent) = items.last_mut() {
-            insert(&mut parent.children, &path, tail)
-        }
-    } else {
-        items.push(TreeItem::new(format!("{prefix}{rest}"), rest.to_owned()))
-    }
-}
+panel!(SidebarPanel, "helix-sidebar", "Workspaces");
+impl EventEmitter<SidebarEvent> for SidebarPanel {}
+
 impl SidebarPanel {
     pub fn new(
         chat: Entity<ChatPanel>,
-        inspector: WeakEntity<InspectorPanel>,
+        repos: Vec<Arc<WorkspaceRepo>>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let tree = cx.new(|cx| TreeState::new(cx));
-        let mut last = SharedString::default();
-        cx.observe_in(&tree, w, move |_, tree, w, cx| {
-            if let Some(item) = tree.read(cx).selected_item()
-                && !item.is_folder()
-                && last != item.id
-            {
-                last = item.id.clone();
-                if let Some(view) = inspector.upgrade() {
-                    view.update(cx, |s, cx| s.select(last.to_string(), w, cx));
-                }
-                w.dispatch_action(Box::new(crate::actions::RevealInspector), cx)
+        let search = cx.new(|cx| InputState::new(w, cx).placeholder("Search threads…"));
+        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
             }
         })
         .detach();
-        let job = cx.background_spawn(async { scan(Path::new("."), &mut 5000) });
-        cx.spawn(async move |this, cx| {
-            let result = job.await;
-            if let Err(e) = this.update(cx, |s, cx| {
-                s.loading = false;
-                match result {
-                    Ok(files) => {
-                        let mut items = vec![];
-                        for (file, _) in files {
-                            let normalized = file.replace('\\', "/");
-                            insert(&mut items, "", normalized.trim_start_matches("./"))
-                        }
-                        if items.is_empty() {
-                            s.error = Some("No workspace files".into())
-                        }
-                        s.tree.update(cx, |t, cx| t.set_items(items, cx))
-                    }
-                    Err(e) => s.error = Some(e.to_string()),
-                }
-                cx.notify()
-            }) {
-                tracing::debug!("{e}")
-            }
-        })
-        .detach();
+        let active_root = chat.read(cx).repo.root.to_path_buf();
         Self {
-            tree,
-            chat,
             focus: cx.focus_handle(),
-            loading: true,
-            error: None,
-            sessions: 1,
-            current: 0,
+            search,
+            chat,
+            repos,
+            active_root,
             renders: 0,
         }
     }
+
+    pub fn set_repos(
+        &mut self,
+        repos: Vec<Arc<WorkspaceRepo>>,
+        active_root: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.repos = repos;
+        self.active_root = active_root;
+        cx.notify();
+    }
 }
+
 impl Render for SidebarPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let t = cx.theme();
-        let tree = Tree::new(&self.tree, |_, entry, selected, _, _| {
-            let item = entry.item();
-            let icon = if entry.is_expanded() {
-                "▾"
-            } else if entry.is_folder() {
-                "▸"
-            } else {
-                "·"
-            };
-            ListItem::new(item.id.clone())
-                .selected(selected)
-                .accessibility_label(item.id.clone())
-                .h_6()
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .truncate()
-                        .text_sm()
-                        .child(format!(
-                            "{}{icon} {}",
-                            "  ".repeat(entry.depth()),
-                            item.label
-                        )),
-                )
-        });
+        let query = self.search.read(cx).value().trim().to_ascii_lowercase();
+        let chat_ref = self.chat.read(cx);
+
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .px_2()
+                    .h_7()
+                    .rounded_md()
+                    .bg(t.popover)
+                    .border_1()
+                    .border_color(t.border)
+                    .child(
+                        Icon::new(IconName::Search)
+                            .xsmall()
+                            .text_color(t.muted_foreground),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search)
+                                .appearance(false)
+                                .aria_label("Search threads"),
+                        ),
+                    ),
+            )
+            .child(
+                icon_button("open-repo-btn", IconName::FolderOpen, "Open repository").on_click(
+                    |_, w, cx| {
+                        w.dispatch_action(Box::new(OpenWorkspace), cx);
+                    },
+                ),
+            )
+            .child(
+                icon_button("new-thread-btn", IconName::Plus, "New thread").on_click(|_, w, cx| {
+                    w.dispatch_action(Box::new(NewThread), cx);
+                }),
+            );
+
         let mut list = div()
-            .id("sessions")
+            .id("workspaces-list")
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .gap_1()
-            .max_h(relative(0.3))
-            .min_h_0()
+            .gap_3()
             .overflow_y_scrollbar();
-        for i in 0..self.sessions {
-            list = list.child(
-                button(("session", i), format!("Session {}", i + 1))
-                    .aria_selected(self.current == i)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.chat.update(cx, |c, cx| c.select_session(i, cx)) {
-                            s.current = i;
-                            cx.notify()
-                        }
-                    })),
-            )
+
+        for (repo_idx, repo) in self.repos.iter().enumerate() {
+            let is_active_repo = repo.root == self.active_root;
+            let threads = chat_ref.thread_summaries_for(&repo.root);
+            let repo_matches = query.is_empty() || repo.name.to_ascii_lowercase().contains(&query);
+            let visible_threads: Vec<_> = threads
+                .into_iter()
+                .filter(|(_, title, _, _)| {
+                    query.is_empty() || repo_matches || title.to_ascii_lowercase().contains(&query)
+                })
+                .collect();
+            if !query.is_empty() && !repo_matches && visible_threads.is_empty() {
+                continue;
+            }
+            let repo_root_click = repo.root.to_path_buf();
+            let repo_root_new = repo.root.to_path_buf();
+
+            let mut group = div().flex().flex_col().gap_1().child(
+                div()
+                    .id(("repo-header", repo_idx))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .when(is_active_repo, |d| d.bg(t.muted))
+                    .hover(|s| s.bg(t.accent))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SidebarEvent::SelectRepo(repo_root_click.to_path_buf()));
+                    }))
+                    .child(
+                        div()
+                            .size_5()
+                            .rounded_sm()
+                            .bg(t.popover)
+                            .border_1()
+                            .border_color(t.border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_active_repo {
+                                t.foreground
+                            } else {
+                                t.muted_foreground
+                            })
+                            .child(repo.monogram.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_active_repo {
+                                t.foreground
+                            } else {
+                                t.muted_foreground
+                            })
+                            .truncate()
+                            .child(repo.name.to_owned()),
+                    )
+                    .when(!repo.branch.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .max_w_20()
+                                .text_xs()
+                                .font_family(t.mono_font_family.to_owned())
+                                .text_color(t.muted_foreground)
+                                .truncate()
+                                .child(repo.branch.to_owned()),
+                        )
+                    })
+                    .child(
+                        icon_button(("repo-new", repo_idx), IconName::Plus, "New thread in repo")
+                            .xsmall()
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(SidebarEvent::NewThread(repo_root_new.to_path_buf()));
+                            })),
+                    ),
+            );
+
+            for (session_idx, title, age, selected) in visible_threads {
+                let target_root = repo.root.to_path_buf();
+                group = group.child(
+                    div()
+                        .id(("thread", session_idx))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded_md()
+                        .when(selected && is_active_repo, |d| d.bg(t.accent))
+                        .hover(|s| s.bg(t.accent))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(SidebarEvent::SelectThread {
+                                repo: target_root.to_path_buf(),
+                                index: session_idx,
+                            });
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .text_color(if selected && is_active_repo {
+                                    t.foreground
+                                } else {
+                                    t.muted_foreground
+                                })
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(div().text_xs().text_color(t.muted_foreground).child(age)),
+                );
+            }
+            list = list.child(group);
         }
+
+        let footer = div()
+            .border_t_1()
+            .border_color(t.border)
+            .pt_2p5()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(Entity::clone(&chat_ref.telemetry))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        button("sidebar-models", "Models")
+                            .icon(IconName::Bot)
+                            .flex_1()
+                            .on_click(|_, w, cx| {
+                                w.dispatch_action(Box::new(Models), cx);
+                            }),
+                    )
+                    .child(
+                        icon_button("sidebar-palette", IconName::SquareTerminal, "Commands")
+                            .on_click(|_, w, cx| {
+                                w.dispatch_action(Box::new(Palette), cx);
+                            }),
+                    ),
+            );
+
         div()
             .flex()
             .flex_col()
             .size_full()
             .min_h_0()
+            .min_w_0()
             .bg(t.secondary)
+            .border_r_1()
+            .border_color(t.border)
             .p_3()
-            .gap_2()
-            .child(div().flex_1().min_h_0().when_else(
-                self.loading,
-                |v| v.child(FileTreeSkeleton::rows()),
-                |v| v.child(tree),
-            ))
-            .when_some(self.error.clone(), |v, e| v.child(e))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_color(t.muted_foreground)
-                    .child("Sessions")
-                    .child(button("new", "New").on_click(cx.listener(|s, _, _, cx| {
-                        if s.chat.update(cx, |c, cx| c.select_session(s.sessions, cx)) {
-                            s.current = s.sessions;
-                            s.sessions += 1;
-                            cx.notify()
-                        }
-                    }))),
-            )
+            .gap_3()
+            .child(header)
             .child(list)
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(t.border)
-                    .pt_2()
-                    .child(self.chat.read(cx).telemetry.clone()),
-            )
+            .child(footer)
     }
 }

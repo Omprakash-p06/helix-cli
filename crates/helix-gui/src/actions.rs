@@ -7,9 +7,12 @@ actions!(
         Models,
         Harness,
         Web,
+        Tools,
         Inspector,
         Sidebar,
         Wrap,
+        OpenWorkspace,
+        NewThread,
         Abort,
         Approve,
         Deny,
@@ -33,6 +36,24 @@ pub fn bind(cx: &mut App) {
         ),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
+                "cmd-o"
+            } else {
+                "ctrl-o"
+            },
+            OpenWorkspace,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-n"
+            } else {
+                "ctrl-n"
+            },
+            NewThread,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
                 "cmd-m"
             } else {
                 "ctrl-m"
@@ -50,6 +71,7 @@ pub fn bind(cx: &mut App) {
             None,
         ),
         KeyBinding::new("alt-w", Web, None),
+        KeyBinding::new("alt-t", Tools, None),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-b"

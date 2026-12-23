@@ -15,5 +15,5 @@ pub use probe::{ProbeReport, ToolCalling, verify_tool_calling};
 pub use sidecar::{
     LLAMA_SERVER_BIN, MAGNITUDE_BIN, RuntimeArch, RuntimeOs, current_platform,
     detect_existing_endpoint, discover_sidecar_model, find_runtime_binary, install_llama_server,
-    resolve_runtime_binary, select_llama_asset, sidecar_bin_dir,
+    resolve_runtime_binary, select_llama_asset, sidecar_bin_dir, update_llama_server,
 };

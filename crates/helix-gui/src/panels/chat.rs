@@ -1,11 +1,14 @@
 use crate::state::stream_entity::Delta;
 use crate::{
     actions::*,
-    bridge::{self, RuntimeUiEvent, Turn},
-    panels::inspector::InspectorPanel,
+    bridge::{self, RuntimeUiEvent, ToolsMode, Turn},
+    panels::{
+        chat_views::{self, ThreadSession},
+        inspector::InspectorPanel,
+    },
     state::{
         stream_entity::ActiveStreamEntity, telemetry_entity::TelemetryEntity,
-        transcript_store::TranscriptStore,
+        transcript_store::TranscriptStore, workspace_store::WorkspaceRepo,
     },
     widgets::{
         button,
@@ -19,8 +22,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::{
     base::{Presence, Transition},
     component::{
-        ActiveTheme, VirtualListScrollHandle,
-        button::ButtonVariants,
+        ActiveTheme, Icon, IconName, Sizable, VirtualListScrollHandle,
+        button::{Button, ButtonRounded, ButtonVariants},
         input::{Input, InputEvent, InputState},
         scroll::ScrollableElement,
         v_virtual_list,
@@ -29,16 +32,20 @@ use gpui_kit::{
     *,
 };
 use helix_core::runtime::{
-    LLAMA_SERVER_BIN, LlamaServer, find_runtime_binary, install_llama_server,
+    LLAMA_SERVER_BIN, LlamaServer, discover_sidecar_model, find_runtime_binary,
+    install_llama_server,
 };
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tray {
     Models,
     Harness,
 }
+
 pub struct ChatPanel {
     focus: FocusHandle,
     pub input: Entity<InputState>,
@@ -49,6 +56,8 @@ pub struct ChatPanel {
     pub tray: Option<Tray>,
     pub model: String,
     pub harness: HarnessAdapter,
+    pub tools: ToolsMode,
+    pub repo: Arc<WorkspaceRepo>,
     pub status: String,
     pub auto_scroll: bool,
     pub history: TranscriptStore,
@@ -57,18 +66,35 @@ pub struct ChatPanel {
     scroll: VirtualListScrollHandle,
     cancel: Option<CancellationToken>,
     server: Option<LlamaServer>,
-    sessions: Vec<TranscriptStore>,
-    session: usize,
+    pub sessions: Vec<ThreadSession>,
+    pub session: usize,
 }
 panel!(ChatPanel, "helix-chat", "Conversation");
+
+fn default_model_name() -> String {
+    if let Ok(name) = std::env::var("HELIX_MODEL_NAME")
+        && !name.trim().is_empty()
+    {
+        return name;
+    }
+    if let Some(path) = discover_sidecar_model()
+        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+    {
+        return stem.to_string();
+    }
+    "Select model".into()
+}
+
 impl ChatPanel {
     pub fn new(
         telemetry: Entity<TelemetryEntity>,
         inspector: Entity<InspectorPanel>,
+        repo: Arc<WorkspaceRepo>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder("Ask Helix or /command"));
+        let placeholder = format!("Ask about {} or /models…", repo.name);
+        let input = cx.new(|cx| InputState::new(w, cx).placeholder(placeholder));
         cx.subscribe_in(&input, w, |s, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 s.submit(w, cx)
@@ -76,6 +102,7 @@ impl ChatPanel {
         })
         .detach();
         let owner = cx.weak_entity();
+        let root = repo.root.to_path_buf();
         Self {
             focus: cx.focus_handle(),
             input,
@@ -84,25 +111,91 @@ impl ChatPanel {
             telemetry,
             models: cx.new(|cx| ModelTray::new(owner, w, cx)),
             tray: None,
-            model: std::env::var("HELIX_MODEL_NAME").unwrap_or_else(|_| "local".into()),
+            model: default_model_name(),
             harness: Default::default(),
+            tools: ToolsMode::Auto,
+            repo,
             status: String::new(),
             auto_scroll: true,
             history: Default::default(),
             cards: vec![],
-            web: WebMode::Auto,
+            web: WebMode::Off,
             scroll: VirtualListScrollHandle::new(),
             cancel: None,
             server: None,
-            sessions: vec![Default::default()],
+            sessions: vec![ThreadSession::new(root)],
             session: 0,
         }
     }
+
+    pub fn active_thread_title(&self) -> String {
+        self.history.title()
+    }
+
+    pub fn thread_summaries_for(&self, root: &Path) -> Vec<(usize, String, String, bool)> {
+        self.sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.workspace_root == root)
+            .map(|(i, s)| {
+                let title = if i == self.session {
+                    self.history.title()
+                } else {
+                    s.history.title()
+                };
+                (i, title, s.relative_age(), i == self.session)
+            })
+            .collect()
+    }
+
+    pub fn set_workspace(
+        &mut self,
+        repo: Arc<WorkspaceRepo>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repo.root == repo.root {
+            self.repo = repo;
+            cx.notify();
+            return;
+        }
+        let target_root = repo.root.to_path_buf();
+        self.repo = repo;
+        let placeholder = format!("Ask about {} or /models…", self.repo.name);
+        self.input
+            .update(cx, |s, cx| s.set_placeholder(placeholder, w, cx));
+        if let Some(existing) = self
+            .sessions
+            .iter()
+            .rposition(|s| s.workspace_root == target_root)
+        {
+            self.select_session(existing, cx);
+        } else {
+            self.new_session_in(target_root, cx);
+        }
+    }
+
+    pub fn new_session_in(&mut self, root: PathBuf, cx: &mut Context<Self>) -> bool {
+        if self.cancel.is_some() {
+            self.status = "Stop the current response before creating a new thread.".into();
+            cx.notify();
+            return false;
+        }
+        self.sessions[self.session].history = std::mem::take(&mut self.history);
+        self.sessions[self.session].updated_at = Instant::now();
+        self.sessions.push(ThreadSession::new(root));
+        self.session = self.sessions.len() - 1;
+        self.history = TranscriptStore::default();
+        self.cards.clear();
+        self.status.clear();
+        self.jump(cx);
+        true
+    }
+
     pub fn start_local_model(&mut self, model_path: PathBuf, cx: &mut Context<Self>) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        // Stop any previously managed local server before switching models.
         self.server = None;
         let model_name = self
             .model
@@ -112,9 +205,9 @@ impl ChatPanel {
             .to_owned();
         let needs_install = find_runtime_binary(LLAMA_SERVER_BIN).is_none();
         self.status = if needs_install {
-            format!("Installing llama-server and starting {model_name}…")
+            format!("Installing llama.cpp and starting {model_name}…")
         } else {
-            format!("Starting local runtime for {model_name}…")
+            format!("Starting local llama.cpp for {model_name}…")
         };
         cx.notify();
         let task = rt.spawn(async move {
@@ -149,23 +242,33 @@ impl ChatPanel {
         })
         .detach();
     }
+
     pub fn select_session(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         if self.cancel.is_some() {
-            self.status = "Stop the current response before switching sessions.".into();
+            self.status = "Stop the current response before switching threads.".into();
             cx.notify();
             return false;
         }
-        if index == self.sessions.len() {
-            self.sessions.push(Default::default())
+        if index == self.session && index < self.sessions.len() {
+            return true;
         }
-        self.sessions[self.session] = std::mem::take(&mut self.history);
-        self.history = std::mem::take(&mut self.sessions[index]);
+        if index == self.sessions.len() {
+            self.sessions
+                .push(ThreadSession::new(self.repo.root.to_path_buf()));
+        }
+        if index >= self.sessions.len() {
+            return false;
+        }
+        self.sessions[self.session].history = std::mem::take(&mut self.history);
+        self.sessions[self.session].updated_at = Instant::now();
+        self.history = std::mem::take(&mut self.sessions[index].history);
         self.session = index;
         self.cards.clear();
         self.status.clear();
         self.jump(cx);
         true
     }
+
     pub fn set_tray(&mut self, tray: Option<Tray>, w: &mut Window, cx: &mut Context<Self>) {
         self.tray = tray;
         if tray == Some(Tray::Models) {
@@ -178,24 +281,43 @@ impl ChatPanel {
         }
         cx.notify()
     }
+
     pub fn toggle(&mut self, tray: Tray, w: &mut Window, cx: &mut Context<Self>) {
         self.set_tray((self.tray != Some(tray)).then_some(tray), w, cx)
     }
+
     pub fn cycle(&mut self, cx: &mut Context<Self>) {
         self.web.cycle();
         cx.notify()
     }
+
+    pub fn cycle_tools(&mut self, cx: &mut Context<Self>) {
+        self.tools.cycle();
+        cx.notify()
+    }
+
     pub fn abort(&mut self) {
         if let Some(c) = &self.cancel {
             c.cancel()
         }
     }
+
     pub fn begin_turn(&mut self, prompt: String, cx: &mut Context<Self>) -> CancellationToken {
+        let model_label = self
+            .model
+            .split('/')
+            .next_back()
+            .unwrap_or(&self.model)
+            .to_owned();
         self.stream.update(cx, |s, cx| {
+            s.model_label = model_label;
             s.begin(&prompt);
             cx.notify()
         });
         self.history.append("user", prompt, None);
+        if let Some(slot) = self.sessions.get_mut(self.session) {
+            slot.updated_at = Instant::now();
+        }
         self.jump(cx);
         self.status.clear();
         let cancel = CancellationToken::new();
@@ -204,11 +326,17 @@ impl ChatPanel {
         self.cancel = Some(cancel);
         token
     }
-    fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+
+    pub(crate) fn send_prompt_text(
+        &mut self,
+        prompt: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.cancel.is_some() || self.tray.is_some() {
             return;
         }
-        let prompt = self.input.read(cx).value().trim().to_owned();
+        let prompt = prompt.trim().to_owned();
         if prompt.is_empty() {
             return;
         }
@@ -216,16 +344,32 @@ impl ChatPanel {
             match prompt.as_str() {
                 "/models" => self.toggle(Tray::Models, w, cx),
                 "/web" => self.cycle(cx),
+                "/tools" => self.cycle_tools(cx),
                 "/harness" => self.toggle(Tray::Harness, w, cx),
+                "/open" => w.dispatch_action(Box::new(OpenWorkspace), cx),
+                "/new" => w.dispatch_action(Box::new(NewThread), cx),
                 _ => w.dispatch_action(Box::new(Palette), cx),
             }
             self.input.update(cx, |s, cx| s.set_value("", w, cx));
             return;
         }
-        let Some(endpoint) = self.telemetry.read(cx).endpoint.clone() else {
-            self.status =
-                "No runtime connected. Open /models and click Use on a downloaded model to start llama-server automatically."
-                    .into();
+        let Some(endpoint) = self
+            .telemetry
+            .read(cx)
+            .endpoint
+            .as_deref()
+            .map(ToOwned::to_owned)
+        else {
+            if let Some(path) = discover_sidecar_model() {
+                self.start_local_model(path, cx);
+                self.status =
+                    "Starting your local model… send again once the runtime dot turns green."
+                        .into();
+            } else {
+                self.status =
+                    "No local model running. Click the model pill (Ctrl+M) to download or start one."
+                        .into();
+            }
             cx.notify();
             return;
         };
@@ -234,10 +378,14 @@ impl ChatPanel {
         let mut rx = bridge::start(
             Turn {
                 endpoint,
-                model: self.model.clone(),
-                messages: self.history.turns.clone(),
+                model: self.model.to_owned(),
+                messages: self.history.turns.to_vec(),
                 web: self.web,
+                tools: self.tools,
                 harness: self.harness,
+                workspace_root: self.repo.root.to_path_buf(),
+                workspace_name: self.repo.name.to_owned(),
+                workspace_branch: self.repo.branch.to_owned(),
             },
             cancel,
         );
@@ -267,10 +415,17 @@ impl ChatPanel {
         })
         .detach()
     }
+
+    fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self.input.read(cx).value().to_string();
+        self.send_prompt_text(prompt, w, cx);
+    }
+
     fn dispatch(&mut self, event: RuntimeUiEvent, w: &mut Window, cx: &mut Context<Self>) {
         match event {
             RuntimeUiEvent::ToolCallRequested(req) => {
-                let card = cx.new(|cx| ToolCard::new(req, self.inspector.clone(), cx));
+                let inspector = Entity::clone(&self.inspector);
+                let card = cx.new(|cx| ToolCard::new(req, inspector, cx));
                 self.cards.push(card);
             }
             RuntimeUiEvent::ToolResult(ok, out) => {
@@ -279,6 +434,13 @@ impl ChatPanel {
                         s.complete(if ok { Ok(out) } else { Err(out) }, cx)
                     })
                 }
+                return;
+            }
+            RuntimeUiEvent::SpeedMeasured(speed) => {
+                self.telemetry.update(cx, |t, cx| {
+                    t.speed = Some(speed);
+                    cx.notify();
+                });
                 return;
             }
             RuntimeUiEvent::TurnFinalized(result) => {
@@ -290,7 +452,7 @@ impl ChatPanel {
                             card.read(cx).state,
                             ToolState::PendingApproval | ToolState::Running
                         ) {
-                            card.update(cx, |s, cx| s.complete(Err(self.status.clone()), cx))
+                            card.update(cx, |s, cx| s.complete(Err(self.status.to_owned()), cx))
                         }
                     }
                 }
@@ -310,6 +472,7 @@ impl ChatPanel {
         }
         cx.notify()
     }
+
     pub fn jump(&mut self, cx: &mut Context<Self>) {
         self.auto_scroll = true;
         self.scroll.scroll_to_bottom();
@@ -319,6 +482,7 @@ impl ChatPanel {
         });
         cx.notify()
     }
+
     fn wheel(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let dy = e.delta.pixel_delta(px(20.)).y;
         if dy > px(0.) {
@@ -340,17 +504,22 @@ impl ChatPanel {
         }
     }
 }
+
 impl Drop for ChatPanel {
     fn drop(&mut self) {
         self.abort()
     }
 }
+
 impl Render for ChatPanel {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let jump = Presence::new("jump", !self.auto_scroll)
             .transition(Transition::new(Duration::from_millis(120)))
             .sample(w, cx);
-        let t = cx.theme();
+        let (bg, popover, border, warning) = {
+            let t = cx.theme();
+            (t.background, t.popover, t.border, t.warning)
+        };
         let list = v_virtual_list(
             cx.entity(),
             "transcript-list",
@@ -371,16 +540,8 @@ impl Render for ChatPanel {
             .flex_col()
             .relative()
             .on_scroll(cx.listener(Self::wheel));
-        if self.history.turns.is_empty() {
-            feed = feed.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(t.muted_foreground)
-                    .child("Ask about this repository or select a file to inspect."),
-            )
+        if self.history.turns.is_empty() && self.cancel.is_none() {
+            feed = feed.child(chat_views::empty_state(self, cx));
         } else {
             feed = feed.child(
                 div()
@@ -396,12 +557,17 @@ impl Render for ChatPanel {
             feed = feed.child(
                 div()
                     .id("active")
+                    .w_full()
+                    .max_w(rems(48.))
+                    .mx_auto()
+                    .px_4()
+                    .py_2()
                     .min_h_0()
                     .max_h(relative(0.65))
                     .overflow_y_scroll()
                     .track_scroll(scroll)
                     .vertical_scrollbar(scroll)
-                    .child(self.stream.clone()),
+                    .child(Entity::clone(&self.stream)),
             )
         }
         if jump.should_render() {
@@ -412,48 +578,82 @@ impl Render for ChatPanel {
                     .right_4()
                     .opacity(jump.progress)
                     .child(
-                        button("jump-live", "↓ Jump to live")
+                        Button::new("jump-live")
+                            .outline()
+                            .small()
+                            .icon(IconName::ArrowDown)
+                            .label("Jump to live")
                             .on_click(cx.listener(|s, _, _, cx| s.jump(cx))),
                     ),
             )
         }
         let busy = self.cancel.is_some();
         let composer = div()
-            .id("composer")
-            .key_context("Composer")
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .rounded_md()
-            .bg(t.secondary)
-            .border_1()
-            .border_color(t.border)
-            .on_action(cx.listener(|s, _: &SendPrompt, w, cx| s.submit(w, cx)))
-            .child(Input::new(&self.input).aria_label("Message Helix"))
+            .w_full()
+            .max_w(rems(48.))
+            .mx_auto()
+            .px_4()
+            .pb_3()
             .child(
                 div()
+                    .id("composer")
+                    .key_context("Composer")
                     .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .items_center()
-                    .child(model_tray::pill(self, cx))
-                    .child(harness_pill::pill(self, cx))
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_xl()
+                    .bg(popover)
+                    .border_1()
+                    .border_color(border)
+                    .on_action(cx.listener(|s, _: &SendPrompt, w, cx| s.submit(w, cx)))
                     .child(
-                        button("web", format!("Web · {:?}", self.web))
-                            .on_click(cx.listener(|s, _, _, cx| s.cycle(cx))),
+                        Input::new(&self.input)
+                            .appearance(false)
+                            .aria_label("Message Helix"),
                     )
-                    .child(div().flex_1())
                     .child(
-                        button("send", if busy { "Stop" } else { "Send ↵" })
-                            .primary()
-                            .on_click(cx.listener(|s, _, w, cx| {
-                                if s.cancel.is_some() {
-                                    s.abort()
-                                } else {
-                                    s.submit(w, cx)
-                                }
-                            })),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .items_center()
+                            .pt_1()
+                            .child(model_tray::pill(self, cx))
+                            .child(
+                                button("tools-mode", self.tools.label())
+                                    .on_click(cx.listener(|s, _, _, cx| s.cycle_tools(cx))),
+                            )
+                            .child(
+                                button("web", format!("Web · {:?}", self.web))
+                                    .icon(IconName::Globe)
+                                    .on_click(cx.listener(|s, _, _, cx| s.cycle(cx))),
+                            )
+                            .child(harness_pill::pill(self, cx))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("send")
+                                    .accessibility_label(if busy {
+                                        "Stop response"
+                                    } else {
+                                        "Send message"
+                                    })
+                                    .icon(if busy {
+                                        IconName::Square
+                                    } else {
+                                        IconName::ArrowUp
+                                    })
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .small()
+                                    .primary()
+                                    .on_click(cx.listener(|s, _, w, cx| {
+                                        if s.cancel.is_some() {
+                                            s.abort()
+                                        } else {
+                                            s.submit(w, cx)
+                                        }
+                                    })),
+                            ),
                     ),
             );
         div()
@@ -464,9 +664,9 @@ impl Render for ChatPanel {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
-            .text_size(px(13.5))
+            .gap_1()
+            .bg(bg)
+            .text_sm()
             .line_height(relative(1.55))
             .on_action(cx.listener(|s, _: &Abort, _, _| s.abort()))
             .child(feed)
@@ -474,22 +674,36 @@ impl Render for ChatPanel {
                 v.child(
                     div()
                         .id("tools")
-                        .max_h(relative(0.45))
+                        .w_full()
+                        .max_w(rems(48.))
+                        .mx_auto()
+                        .px_4()
+                        .max_h(relative(0.4))
                         .min_h_0()
                         .overflow_y_scrollbar()
-                        .children(self.cards.iter().cloned()),
+                        .children(self.cards.iter().map(Entity::clone)),
                 )
             })
             .when(!self.status.is_empty(), |v| {
                 v.child(
                     div()
-                        .text_color(cx.theme().warning)
-                        .child(self.status.clone()),
+                        .w_full()
+                        .max_w(rems(48.))
+                        .mx_auto()
+                        .px_4()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(warning)
+                        .child(Icon::new(IconName::Info).xsmall())
+                        .child(self.status.to_owned()),
                 )
             })
             .child(composer)
     }
 }
+
 impl std::fmt::Debug for ChatPanel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ChatPanel")

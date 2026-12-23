@@ -1,11 +1,17 @@
-use gpui_kit::{component::ActiveTheme, *};
+use crate::actions::Models;
+use gpui_kit::{
+    component::{ActiveTheme, Icon, IconName, Sizable},
+    *,
+};
 use helix_core::model_hub::HardwareProfile;
+
 #[derive(Default, Debug)]
 pub struct TelemetryEntity {
     pub profile: Option<HardwareProfile>,
     pub endpoint: Option<String>,
     pub speed: Option<f64>,
 }
+
 impl TelemetryEntity {
     pub fn power(&self) -> &'static str {
         match &self.profile {
@@ -15,52 +21,93 @@ impl TelemetryEntity {
         }
     }
 }
+
 impl Render for TelemetryEntity {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
+        let (line1, line2) = match &self.profile {
+            None => ("Detecting local hardware…".to_string(), String::new()),
+            Some(hw) => (
+                format!("{:.1} GB VRAM · {:.1} GB RAM", hw.vram_gb, hw.ram_gb),
+                format!("{} · {:.1} GB free", self.power(), hw.free_disk_gb),
+            ),
+        };
         div()
             .id("hardware")
+            .flex()
+            .flex_col()
+            .gap_0p5()
             .font_family(t.mono_font_family.clone())
-            .text_size(px(12.5))
-            .line_height(relative(1.45))
+            .text_xs()
             .text_color(t.muted_foreground)
             .role(Role::Status)
             .aria_label("Hardware telemetry")
-            .child(self.profile.as_ref().map_or_else(
-                || "Checking hardware".into(),
-                |hw| {
-                    format!(
-                        "{:.1} GB VRAM · {:.1} GB RAM\n{} · {:.1} GB free",
-                        hw.vram_gb,
-                        hw.ram_gb,
-                        self.power(),
-                        hw.free_disk_gb
-                    )
-                },
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(Icon::new(IconName::Cpu).xsmall())
+                    .child(div().truncate().child(line1)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(Icon::new(IconName::HardDrive).xsmall())
+                    .child(div().truncate().child(line2)),
+            )
     }
 }
+
 pub(crate) struct RuntimeBadge(pub Entity<TelemetryEntity>);
+
 impl Render for RuntimeBadge {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
         let data = self.0.read(cx);
+        let online = data.endpoint.is_some();
         let speed = data
             .speed
-            .map(|v| format!(" · {v:.1} t/s"))
+            .map(|v| format!(" · {v:.0} t/s"))
             .unwrap_or_default();
+        let label = data.endpoint.as_ref().map_or_else(
+            || "Local runtime offline".to_string(),
+            |s| format!("Local {}{speed}", s.trim_start_matches("http://127.0.0.1")),
+        );
         div()
             .id("runtime")
-            .text_sm()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .px_2p5()
+            .py_1()
+            .rounded_full()
+            .bg(t.popover)
+            .border_1()
+            .border_color(t.border)
+            .hover(|s| s.bg(t.accent))
+            .text_xs()
             .role(Role::Status)
             .aria_label("Runtime connection")
-            .text_color(if data.endpoint.is_some() {
-                cx.theme().success
-            } else {
-                cx.theme().muted_foreground
+            .on_click(|_, w, cx| {
+                w.dispatch_action(Box::new(Models), cx);
             })
-            .child(data.endpoint.as_ref().map_or_else(
-                || "Runtime offline".to_string(),
-                |s| format!("● {}{speed}", s.trim_start_matches("http://127.0.0.1")),
-            ))
+            .child(div().size_2().rounded_full().bg(if online {
+                t.success
+            } else {
+                t.muted_foreground
+            }))
+            .child(
+                div()
+                    .font_family(t.mono_font_family.clone())
+                    .text_color(if online {
+                        t.foreground
+                    } else {
+                        t.muted_foreground
+                    })
+                    .child(label),
+            )
     }
 }

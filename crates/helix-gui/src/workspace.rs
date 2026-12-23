@@ -3,16 +3,17 @@ use crate::{
     panels::{
         chat::{ChatPanel, Tray},
         inspector::InspectorPanel,
-        sidebar::SidebarPanel,
+        sidebar::{SidebarEvent, SidebarPanel},
     },
-    state::telemetry_entity::{RuntimeBadge, TelemetryEntity},
-    theme::HelixTheme,
-    widgets::button,
+    state::{
+        telemetry_entity::{RuntimeBadge, TelemetryEntity},
+        workspace_store::{WorkspaceRepo, load_recent_repos, save_recent_repos},
+    },
+    workspace_chrome,
 };
 use gpui_kit::{
     component::{
-        ActiveTheme, ThemeMode, WindowExt,
-        command::{Command, CommandItem, CommandState},
+        ActiveTheme,
         dock::{
             DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, register_panel,
         },
@@ -21,9 +22,12 @@ use gpui_kit::{
 };
 use helix_core::{
     model_hub::{catalog::data_dir, detect_hardware},
-    runtime::detect_existing_endpoint,
+    runtime::{
+        LLAMA_SERVER_BIN, detect_existing_endpoint, discover_sidecar_model, find_runtime_binary,
+    },
 };
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
 #[derive(Debug)]
 pub struct HelixWorkspace {
     pub dock: Entity<DockArea>,
@@ -32,13 +36,16 @@ pub struct HelixWorkspace {
     pub inspector: Entity<InspectorPanel>,
     pub telemetry: Entity<TelemetryEntity>,
     badge: Entity<RuntimeBadge>,
-    title: String,
+    repos: Vec<Arc<WorkspaceRepo>>,
+    active_repo: Arc<WorkspaceRepo>,
     save: Option<Task<()>>,
     poll: Option<Task<()>>,
 }
-fn layout_path() -> std::path::PathBuf {
+
+fn layout_path() -> PathBuf {
     data_dir().join("gui_layout.json")
 }
+
 fn save_layout(state: DockAreaState) -> std::io::Result<()> {
     let path = layout_path();
     std::fs::create_dir_all(data_dir())?;
@@ -46,22 +53,38 @@ fn save_layout(state: DockAreaState) -> std::io::Result<()> {
     std::fs::write(&tmp, serde_json::to_vec_pretty(&state)?)?;
     std::fs::rename(tmp, path)
 }
+
 fn load_layout() -> Option<DockAreaState> {
     let bytes = std::fs::read(layout_path()).ok()?;
     let layout = serde_json::from_slice::<DockAreaState>(&bytes).ok()?;
     (layout.version == Some(1) && layout.left_dock.is_some() && layout.right_dock.is_some())
         .then_some(layout)
 }
+
 impl HelixWorkspace {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let root = std::env::current_dir().unwrap_or_default();
+        let repos: Vec<Arc<WorkspaceRepo>> = load_recent_repos(&root)
+            .into_iter()
+            .map(|p| Arc::new(WorkspaceRepo::light(p)))
+            .collect();
+        let active_repo = Arc::new(WorkspaceRepo::light(root));
+
         let telemetry = cx.new(|_| TelemetryEntity::default());
         let badge = cx.new(|cx| {
             cx.observe(&telemetry, |_, _, cx| cx.notify()).detach();
-            RuntimeBadge(telemetry.clone())
+            RuntimeBadge(Entity::clone(&telemetry))
         });
-        let (chat, sidebar, inspector) = crate::panels::create(&telemetry, w, cx);
+        let (chat, sidebar, inspector) = crate::panels::create(
+            Entity::clone(&telemetry),
+            Arc::clone(&active_repo),
+            repos.iter().map(Arc::clone).collect(),
+            w,
+            cx,
+        );
         let (dock, skin) = DockSkin::dock_area("helix-main-dock", Some(1), w, cx);
         skin.set_close_button_visible(false, cx);
+        skin.set_toggle_button_visible(false, cx);
         let runtime = tokio::runtime::Handle::try_current().ok();
         let layout = runtime.as_ref().and_then(|_| load_layout());
         let [left, center, right] = crate::panels::handles(&chat, &sidebar, &inspector, cx);
@@ -87,6 +110,41 @@ impl HelixWorkspace {
                 d.set_dock_size(side, px(width), w, cx)
             }
         });
+
+        cx.subscribe_in(
+            &sidebar,
+            w,
+            |this, _, event: &SidebarEvent, w, cx| match event {
+                SidebarEvent::SelectRepo(path) => this.switch_workspace(path.to_path_buf(), w, cx),
+                SidebarEvent::SelectThread { repo, index } => {
+                    this.switch_workspace(repo.to_path_buf(), w, cx);
+                    this.chat.update(cx, |c, cx| {
+                        c.select_session(*index, cx);
+                    });
+                    this.sidebar.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                }
+                SidebarEvent::NewThread(path) => {
+                    this.switch_workspace(path.to_path_buf(), w, cx);
+                    this.chat.update(cx, |c, cx| {
+                        c.new_session_in(path.to_path_buf(), cx);
+                    });
+                    this.sidebar.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+
+        let sidebar_sync = sidebar.downgrade();
+        cx.observe(&chat, move |_, _, cx| {
+            if let Some(sb) = sidebar_sync.upgrade() {
+                sb.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
+        })
+        .detach();
+
         let mut poll = None;
         if let Some(rt) = runtime {
             cx.subscribe(&dock, |s, dock, event: &DockEvent, cx| {
@@ -102,6 +160,38 @@ impl HelixWorkspace {
                 }
             })
             .detach();
+
+            let initial_root = active_repo.root.to_path_buf();
+            let repo_job = cx
+                .background_spawn(async move { Arc::new(WorkspaceRepo::from_path(initial_root)) });
+            cx.spawn(async move |this, cx| {
+                let updated = repo_job.await;
+                if let Err(err) = this.update(cx, |s, cx| s.apply_repo_metadata(updated, cx)) {
+                    tracing::debug!("{err}");
+                }
+            })
+            .detach();
+
+            let chat_auto = chat.downgrade();
+            let rt_auto = rt.to_owned();
+            cx.spawn(async move |_, cx| {
+                let existing = rt_auto
+                    .spawn(detect_existing_endpoint())
+                    .await
+                    .ok()
+                    .flatten();
+                if existing.is_none()
+                    && find_runtime_binary(LLAMA_SERVER_BIN).is_some()
+                    && let Some(model_path) = discover_sidecar_model()
+                    && let Err(err) = chat_auto.update(cx, |c, cx| {
+                        c.start_local_model(model_path, cx);
+                    })
+                {
+                    tracing::debug!("Auto-start skipped: {err}");
+                }
+            })
+            .detach();
+
             let target = telemetry.downgrade();
             poll = Some(cx.spawn(async move |_, cx| {
                 loop {
@@ -128,19 +218,10 @@ impl HelixWorkspace {
                 }
             }));
         }
-        let root = std::env::current_dir().unwrap_or_default();
-        let branch = gix::discover(&root)
-            .ok()
-            .and_then(|r| {
-                r.head_name()
-                    .ok()
-                    .flatten()
-                    .map(|n| n.shorten().to_string())
-            })
-            .unwrap_or_default();
-        let title = format!("helix · {}  {branch}", root.display());
+
+        let title = format_window_title(&active_repo);
         w.set_window_title(&title);
-        let input = chat.read(cx).input.clone();
+        let input = Entity::clone(&chat.read(cx).input);
         input.update(cx, |s, cx| s.focus(w, cx));
         Self {
             dock,
@@ -149,64 +230,131 @@ impl HelixWorkspace {
             inspector,
             telemetry,
             badge,
-            title,
+            repos,
+            active_repo,
             save: None,
             poll,
         }
     }
-    fn toggle(&self, side: DockPlacement, w: &mut Window, cx: &mut App) {
+
+    fn apply_repo_metadata(&mut self, updated: Arc<WorkspaceRepo>, cx: &mut Context<Self>) {
+        if let Some(slot) = self.repos.iter_mut().find(|r| r.root == updated.root) {
+            *slot = Arc::clone(&updated);
+        }
+        if self.active_repo.root == updated.root {
+            self.active_repo = Arc::clone(&updated);
+            self.inspector
+                .update(cx, |i, cx| i.update_repo_status(Arc::clone(&updated), cx));
+            self.chat.update(cx, |c, cx| {
+                c.repo = updated;
+                cx.notify();
+            });
+        }
+        let repos = self.repos.iter().map(Arc::clone).collect();
+        let active_root = self.active_repo.root.to_path_buf();
+        self.sidebar
+            .update(cx, |s, cx| s.set_repos(repos, active_root, cx));
+        cx.notify();
+    }
+
+    pub fn switch_workspace(&mut self, root: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        if !root.is_dir() {
+            return;
+        }
+        let repo = self
+            .repos
+            .iter()
+            .find(|r| r.root == root)
+            .map(Arc::clone)
+            .unwrap_or_else(|| Arc::new(WorkspaceRepo::light(root.to_path_buf())));
+        if !self.repos.iter().any(|r| r.root == repo.root) {
+            self.repos.insert(0, Arc::clone(&repo));
+            self.repos.truncate(12);
+            let paths: Vec<PathBuf> = self.repos.iter().map(|r| r.root.to_path_buf()).collect();
+            cx.background_spawn(async move { save_recent_repos(&paths) })
+                .detach();
+        }
+        self.active_repo = Arc::clone(&repo);
+        w.set_window_title(&format_window_title(&self.active_repo));
+        self.chat
+            .update(cx, |c, cx| c.set_workspace(Arc::clone(&repo), w, cx));
+        self.inspector
+            .update(cx, |i, cx| i.set_workspace(Arc::clone(&repo), cx));
+        let repos = self.repos.iter().map(Arc::clone).collect();
+        let active_root = self.active_repo.root.to_path_buf();
+        self.sidebar
+            .update(cx, |s, cx| s.set_repos(repos, active_root, cx));
+        let bg_root = repo.root.to_path_buf();
+        let job = cx.background_spawn(async move { Arc::new(WorkspaceRepo::from_path(bg_root)) });
+        cx.spawn(async move |this, cx| {
+            let full = job.await;
+            if let Err(err) = this.update(cx, |s, cx| s.apply_repo_metadata(full, cx)) {
+                tracing::debug!("{err}");
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn open_workspace_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open Repository".into()),
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+                && let Err(err) = this.update_in(cx, |s, w, cx| s.switch_workspace(path, w, cx))
+            {
+                tracing::debug!("Workspace switch skipped: {err}");
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn toggle(&self, side: DockPlacement, w: &mut Window, cx: &mut App) {
         self.dock.update(cx, |d, cx| d.toggle_dock(side, w, cx))
     }
-    fn palette(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let state = cx.new(|cx| CommandState::new(w, cx));
-        w.open_dialog(cx, move |dialog, _, _| {
-            dialog.title("Workspace commands").child(
-                Command::new(&state)
-                    .aria_label("Workspace commands")
-                    .placeholder("Find a command")
-                    .items(
-                        [
-                            "Select model",
-                            "Select harness",
-                            "Cycle web research",
-                            "Toggle inspector",
-                            "Toggle repository",
-                            "Wrap lines",
-                        ]
-                        .map(|label| CommandItem::new().label(label)),
-                    )
-                    .on_confirm(|index, w, cx| {
-                        w.close_dialog(cx);
-                        let action: Box<dyn Action> = match index.row {
-                            0 => Box::new(Models),
-                            1 => Box::new(Harness),
-                            2 => Box::new(Web),
-                            3 => Box::new(crate::actions::Inspector),
-                            4 => Box::new(Sidebar),
-                            _ => Box::new(Wrap),
-                        };
-                        w.dispatch_action(action, cx);
-                    }),
-            )
-        });
+}
+
+fn format_window_title(repo: &WorkspaceRepo) -> String {
+    if repo.branch.is_empty() {
+        format!("Helix · {}", repo.name)
+    } else {
+        format!("Helix · {} ({})", repo.name, repo.branch)
     }
 }
+
 impl Drop for HelixWorkspace {
     fn drop(&mut self) {
         self.poll.take();
     }
 }
+
 impl Render for HelixWorkspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
+        let thread_title = self.chat.read(cx).active_thread_title();
+        let repo_name = self.active_repo.name.to_owned();
         div()
             .flex()
             .flex_col()
             .size_full()
             .bg(t.background)
             .text_color(t.foreground)
-            .font_family(t.font_family.clone())
-            .on_action(cx.listener(|s, _: &Palette, w, cx| s.palette(w, cx)))
+            .font_family(t.font_family.to_owned())
+            .on_action(cx.listener(|_, _: &Palette, w, cx| workspace_chrome::open_palette(w, cx)))
+            .on_action(cx.listener(|s, _: &OpenWorkspace, w, cx| s.open_workspace_dialog(w, cx)))
+            .on_action(cx.listener(|s, _: &NewThread, _, cx| {
+                let root = s.active_repo.root.to_path_buf();
+                s.chat.update(cx, |c, cx| {
+                    c.new_session_in(root, cx);
+                });
+                s.sidebar.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            }))
             .on_action(cx.listener(|s, _: &crate::actions::Inspector, w, cx| {
                 s.toggle(DockPlacement::Right, w, cx)
             }))
@@ -223,54 +371,18 @@ impl Render for HelixWorkspace {
                 s.chat.update(cx, |c, cx| c.toggle(Tray::Harness, w, cx))
             }))
             .on_action(cx.listener(|s, _: &Web, _, cx| s.chat.update(cx, |c, cx| c.cycle(cx))))
+            .on_action(
+                cx.listener(|s, _: &Tools, _, cx| s.chat.update(cx, |c, cx| c.cycle_tools(cx))),
+            )
             .on_action(cx.listener(|s, _: &Wrap, w, cx| {
                 s.inspector.update(cx, |i, cx| i.toggle_wrap(w, cx))
             }))
-            .child(
-                div()
-                    .h(px(34.))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(t.border)
-                    .child(
-                        button("sidebar", "Repository").on_click(
-                            cx.listener(|s, _, w, cx| s.toggle(DockPlacement::Left, w, cx)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .truncate()
-                            .child(self.title.clone()),
-                    )
-                    .child(self.badge.clone())
-                    .child(
-                        button("commands", "Commands")
-                            .on_click(cx.listener(|s, _, w, cx| s.palette(w, cx))),
-                    )
-                    .child(
-                        button("theme", if t.is_dark() { "Light" } else { "Dark" }).on_click(
-                            |_, _, cx| {
-                                HelixTheme::apply(
-                                    if cx.theme().is_dark() {
-                                        ThemeMode::Light
-                                    } else {
-                                        ThemeMode::Dark
-                                    },
-                                    cx,
-                                )
-                            },
-                        ),
-                    )
-                    .child(button("inspector", "Inspector").on_click(
-                        cx.listener(|s, _, w, cx| s.toggle(DockPlacement::Right, w, cx)),
-                    )),
-            )
-            .child(div().flex_1().min_h_0().child(self.dock.clone()))
+            .child(workspace_chrome::top_bar(
+                repo_name,
+                thread_title,
+                Entity::clone(&self.badge),
+                cx,
+            ))
+            .child(div().flex_1().min_h_0().child(Entity::clone(&self.dock)))
     }
 }

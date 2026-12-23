@@ -1,8 +1,9 @@
 #![recursion_limit = "512"]
 pub mod actions;
-mod bridge;
+pub mod bridge;
 pub mod panels;
 pub mod state;
 pub mod theme;
 pub mod widgets;
 pub mod workspace;
+pub(crate) mod workspace_chrome;

@@ -258,14 +258,30 @@ async fn download_and_verify(
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InstallMode {
+    ReuseExisting,
+    ForceOverwrite,
+}
+
 /// Download the official prebuilt `llama-server` release for this host,
 /// verify its SHA-256 digest, and install it into the sidecar directory.
 ///
 /// Returns the installed binary path without ever compiling `llama.cpp`.
 /// Idempotent: an already-installed sidecar binary is returned as-is.
 pub async fn install_llama_server() -> Result<PathBuf> {
+    install_llama_server_inner(InstallMode::ReuseExisting).await
+}
+
+/// Download and overwrite the sidecar `llama-server` with the latest upstream
+/// `ggml-org/llama.cpp` prebuilt release.
+pub async fn update_llama_server() -> Result<PathBuf> {
+    install_llama_server_inner(InstallMode::ForceOverwrite).await
+}
+
+async fn install_llama_server_inner(mode: InstallMode) -> Result<PathBuf> {
     let sidecar_bin = sidecar_bin_dir().join(executable_name(LLAMA_SERVER_BIN));
-    if sidecar_bin.is_file() {
+    if mode == InstallMode::ReuseExisting && sidecar_bin.is_file() {
         return Ok(sidecar_bin);
     }
     let client = reqwest::Client::builder()

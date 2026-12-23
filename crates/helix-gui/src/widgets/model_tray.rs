@@ -24,7 +24,7 @@ use helix_core::{
         download_model,
         ranker::{DISK_SAFETY_BUFFER_GB, estimate_tok_per_sec, rank_catalog},
     },
-    runtime::{install_llama_server, verify_tool_calling},
+    runtime::{install_llama_server, update_llama_server, verify_tool_calling},
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -297,6 +297,9 @@ impl ModelTray {
                 "Install Runtime" => {
                     install_llama_server().await.map_err(|e| e.to_string())?;
                 }
+                "Update llama.cpp" => {
+                    update_llama_server().await.map_err(|e| e.to_string())?;
+                }
                 "Probe" => {
                     let report = verify_tool_calling("http://127.0.0.1:10100", &model)
                         .await
@@ -542,7 +545,7 @@ impl Render for ModelTray {
             )
         }
         let mut footer = div().flex().items_center().gap_2();
-        for job in ["Sync Catalog", "Install Runtime", "Probe"] {
+        for job in ["Sync Catalog", "Update llama.cpp", "Probe"] {
             footer = footer.child(
                 button(job, job)
                     .disabled(self.busy)
@@ -607,14 +610,16 @@ impl Render for ModelTray {
 }
 pub(crate) fn pill(chat: &ChatPanel, cx: &mut Context<ChatPanel>) -> impl IntoElement {
     let tray = chat.models.clone();
+    let short_name = chat
+        .model
+        .split('/')
+        .next_back()
+        .unwrap_or(&chat.model)
+        .to_owned();
     Popover::new("model-menu")
-        .trigger(button(
-            "models",
-            format!(
-                "{} ▾",
-                chat.model.split('/').next_back().unwrap_or_default()
-            ),
-        ))
+        .trigger(
+            button("models", format!("{short_name} ▾")).icon(gpui_kit::component::IconName::Bot),
+        )
         .open(chat.tray == Some(Tray::Models))
         .on_open_change(
             cx.listener(|s, open: &bool, w, cx| s.set_tray(open.then_some(Tray::Models), w, cx)),

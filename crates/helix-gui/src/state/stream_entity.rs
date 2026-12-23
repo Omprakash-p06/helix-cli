@@ -2,17 +2,24 @@ use crate::{
     panels::inspector::InspectorPanel,
     state::transcript_store::markdown,
     widgets::{
+        button,
         research_banner::ResearchBanner,
         thinking_bar::{self, StreamPhase},
     },
 };
-use gpui_kit::{component::ActiveTheme, *};
+use gpui_kit::{
+    component::{ActiveTheme, IconName, Sizable},
+    prelude::FluentBuilder,
+    *,
+};
 use std::time::{Duration, Instant};
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Delta {
     Answer,
     Thought,
 }
+
 const THINK_OPEN: &str = "<think>";
 const THINK_CLOSE: &str = "</think>";
 
@@ -31,6 +38,9 @@ pub struct ActiveStreamEntity {
     pub expanded: bool,
     pub started: Instant,
     pub thought_time: Option<Duration>,
+    pub answer_time: Option<Duration>,
+    pub final_tok_per_sec: Option<f32>,
+    pub model_label: String,
     pub thought_scroll: ScrollHandle,
     pub research: ResearchBanner,
     pub inspector: Entity<InspectorPanel>,
@@ -42,6 +52,7 @@ pub struct ActiveStreamEntity {
     pub scroll: ScrollHandle,
     pub pinned: bool,
 }
+
 impl ActiveStreamEntity {
     pub fn new(inspector: &Entity<InspectorPanel>) -> Self {
         Self {
@@ -51,6 +62,9 @@ impl ActiveStreamEntity {
             expanded: false,
             started: Instant::now(),
             thought_time: None,
+            answer_time: None,
+            final_tok_per_sec: None,
+            model_label: String::new(),
             thought_scroll: ScrollHandle::new(),
             research: Default::default(),
             inspector: inspector.clone(),
@@ -63,16 +77,21 @@ impl ActiveStreamEntity {
             pinned: true,
         }
     }
+
     pub fn begin(&mut self, prompt: &str) {
         self.pending.clear();
         self.inside = Delta::Answer;
         self.opening = true;
         self.started = Instant::now();
+        self.thought_time = None;
+        self.answer_time = None;
+        self.final_tok_per_sec = None;
         self.phase = StreamPhase::Prefilling {
             prompt_tokens: helix_core::tokens::count_tokens(prompt),
             started_at: self.started,
         };
     }
+
     pub fn push(&mut self, text: &str, kind: Delta) {
         if kind == Delta::Thought {
             if !self.pending.is_empty() {
@@ -130,6 +149,7 @@ impl ActiveStreamEntity {
             }
         }
     }
+
     fn append(&mut self, part: &str, kind: Delta) {
         if part.is_empty() {
             return;
@@ -170,18 +190,31 @@ impl ActiveStreamEntity {
             self.scroll.scroll_to_bottom()
         }
     }
+
     pub fn finish(&mut self) {
         self.opening = false;
         let rest = std::mem::take(&mut self.pending);
         self.append(&rest, self.inside);
+        if !self.answer.is_empty() {
+            let elapsed = self.started.elapsed();
+            let tokens = helix_core::tokens::count_tokens(&self.answer);
+            self.answer_time = Some(elapsed);
+            if tokens > 0 {
+                self.final_tok_per_sec = Some(
+                    f32::from(u16::try_from(tokens).unwrap_or(u16::MAX))
+                        / elapsed.as_secs_f32().max(0.05),
+                );
+            }
+        }
         self.phase = StreamPhase::Idle;
         self.blink = None;
         self.expanded = false;
     }
 }
+
 impl Render for ActiveStreamEntity {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut view = div().flex().flex_col().min_w_0().gap_2().pl_3();
+        let mut view = div().w_full().flex().flex_col().min_w_0().gap_2();
         if matches!(self.phase, StreamPhase::Idle)
             && self.answer.is_empty()
             && self.thought.is_empty()
@@ -194,6 +227,7 @@ impl Render for ActiveStreamEntity {
         ) {
             let opacity = thinking_bar::pulse("shimmer", 1200, 0, 0.35, w, cx);
             view = view
+                .pl_3()
                 .border_l_2()
                 .border_color(cx.theme().primary.opacity(opacity))
         }
@@ -226,6 +260,45 @@ impl Render for ActiveStreamEntity {
                 }))
             }
         }
+        let finished = matches!(self.phase, StreamPhase::Idle) && !self.answer.is_empty();
+        let copy_answer = self.answer.clone();
+        let meta = match (self.answer_time, self.final_tok_per_sec) {
+            (Some(d), Some(tps)) => {
+                let model = if self.model_label.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", self.model_label)
+                };
+                format!("{:.1}s · {:.0} tok/s{model}", d.as_secs_f32(), tps)
+            }
+            _ => String::new(),
+        };
+        let muted = cx.theme().muted_foreground;
+        let mono = cx.theme().mono_font_family.clone();
         view.child(markdown("live", text, &self.inspector, &self.research))
+            .when(finished, |v| {
+                v.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .pt_1()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(
+                            button("copy-reply", "Copy")
+                                .xsmall()
+                                .icon(IconName::Copy)
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        copy_answer.clone(),
+                                    ));
+                                }),
+                        )
+                        .when(!meta.is_empty(), |row| {
+                            row.child(div().font_family(mono).child(meta))
+                        }),
+                )
+            })
     }
 }

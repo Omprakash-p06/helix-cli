@@ -1,6 +1,6 @@
 //! Detects host capabilities that decide which models can actually run locally.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -50,11 +50,16 @@ pub fn detect_hardware() -> HardwareProfile {
 /// full volume accept a download it cannot hold.
 pub fn free_disk_gb_for(path: &std::path::Path) -> f32 {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let normalized = canonical
+        .to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or(canonical);
     let disks = Disks::new_with_refreshed_list();
     let mut best: Option<(&std::path::Path, usize, u64)> = None;
     for disk in disks.iter() {
         let mount = disk.mount_point();
-        if !canonical.starts_with(mount) {
+        if !normalized.starts_with(mount) {
             continue;
         }
         let depth = mount.components().count();
@@ -133,23 +138,33 @@ fn detect_gpu_vram_gb(ram_gb: f32) -> f32 {
     rocm_smi_vram_gib().unwrap_or(0.0).max(0.0).min(ram_gb)
 }
 
+#[cfg(target_os = "windows")]
+fn detect_gpu_vram_gb(_ram_gb: f32) -> f32 {
+    nvidia_smi_vram_mib().map(|mib| mib / 1024.0).unwrap_or(0.0)
+}
+
 #[cfg(target_os = "macos")]
 fn detect_gpu_vram_gb(ram_gb: f32) -> f32 {
     // Apple Silicon uses unified memory; reserve a slice for the OS.
     ram_gb * 0.65
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn detect_gpu_vram_gb(_ram_gb: f32) -> f32 {
     0.0
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn nvidia_smi_vram_mib() -> Option<f32> {
-    let output = Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output()
-        .ok()?;
+    let mut cmd = Command::new("nvidia-smi");
+    cmd.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output().ok()?;
     if !output.status.success() {
         return None;
     }

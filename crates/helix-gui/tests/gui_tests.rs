@@ -317,3 +317,48 @@ fn test_matches_downloaded_gguf_across_any_quant() {
     assert!((matched.1 - 1.28).abs() < 0.01);
     assert_eq!(matched.2, 0);
 }
+
+#[test]
+fn test_document_load_in_opens_workspace_files_on_windows() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root");
+    let doc = helix_gui::panels::inspector::Document::load_in(
+        repo_root,
+        "crates/helix-core/Cargo.toml".into(),
+    )
+    .expect("must open workspace text files cleanly on Windows canonical paths");
+    assert_eq!(doc.name, "crates/helix-core/Cargo.toml");
+    assert!(doc.text.contains("name = \"helix-core\""));
+
+    let escaped = helix_gui::panels::inspector::Document::load_in(
+        repo_root,
+        "../../../Windows/win.ini".into(),
+    );
+    assert!(escaped.is_err());
+}
+
+#[test]
+fn test_smart_tool_gating_avoids_chat_hallucinations() {
+    use helix_gui::bridge::{ToolsMode, should_attach_tools};
+    assert!(!should_attach_tools(ToolsMode::Auto, "hey"));
+    assert!(!should_attach_tools(
+        ToolsMode::Auto,
+        "Write a binary search function in Rust"
+    ));
+    assert!(should_attach_tools(
+        ToolsMode::Auto,
+        "Read crates/helix-core/Cargo.toml"
+    ));
+    assert!(should_attach_tools(
+        ToolsMode::Auto,
+        "Explain this repository structure"
+    ));
+    assert!(!should_attach_tools(
+        ToolsMode::Off,
+        "Read crates/helix-core/Cargo.toml"
+    ));
+    assert!(should_attach_tools(ToolsMode::On, "hey"));
+}

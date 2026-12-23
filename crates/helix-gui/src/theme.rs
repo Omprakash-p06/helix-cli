@@ -17,7 +17,7 @@ struct Palette {
     border: Hsla,
     text: Hsla,
     muted_text: Hsla,
-    /// Subdued hover / inline-code surface. Foreground stays light on both modes.
+    /// Subdued hover / inline-code surface. Foreground stays crisp in both modes.
     accent: Hsla,
     accent_text: Hsla,
     primary: Hsla,
@@ -41,30 +41,33 @@ impl Palette {
     fn from_mode(mode: ThemeMode) -> Self {
         let c = |v: u32| Hsla::from(rgb(v));
         if mode == ThemeMode::Dark {
+            // T3 Code-inspired true-black AMOLED palette:
+            // #000000 canvas, #09090B sidebars, #111216 elevated cards/composer,
+            // #1E2028 crisp hairlines, #181A20 subdued inline-code pills.
             Self {
                 background: c(0x000000),
-                panel: c(0x07090C),
-                elevated: c(0x0C0F14),
-                border: c(0x1C212B),
-                text: c(0xF2F5F9),
-                muted_text: c(0x8B94A3),
-                accent: c(0x1C2330),
-                accent_text: c(0xF2F5F9),
-                primary: c(0x7CDCF5),
-                primary_hover: c(0x9BE7FA),
-                primary_active: c(0x5BC8E4),
-                primary_text: c(0x001016),
-                muted: c(0x0E1218),
-                skeleton: c(0x141A23),
-                selection: c(0x183341),
+                panel: c(0x09090B),
+                elevated: c(0x111216),
+                border: c(0x1E2028),
+                text: c(0xF4F4F5),
+                muted_text: c(0x8E929B),
+                accent: c(0x181A20),
+                accent_text: c(0xF4F4F5),
+                primary: c(0x3B82F6),
+                primary_hover: c(0x60A5FA),
+                primary_active: c(0x2563EB),
+                primary_text: c(0xFFFFFF),
+                muted: c(0x13151B),
+                skeleton: c(0x161820),
+                selection: c(0x172554),
                 success: c(0x34D399),
                 warning: c(0xFBBF24),
                 danger: c(0xF87171),
                 info: c(0x60A5FA),
-                link: c(0x7CDCF5),
-                caret: c(0x7CDCF5),
+                link: c(0x60A5FA),
+                caret: c(0x60A5FA),
                 scrollbar: c(0x00000000),
-                scrollbar_thumb: c(0x2A3240),
+                scrollbar_thumb: c(0x272A34),
             }
         } else {
             Self {
@@ -76,19 +79,19 @@ impl Palette {
                 muted_text: c(0x64748B),
                 accent: c(0xE8EDF4),
                 accent_text: c(0x0F172A),
-                primary: c(0x0284C7),
-                primary_hover: c(0x0B96DD),
-                primary_active: c(0x0369A1),
+                primary: c(0x2563EB),
+                primary_hover: c(0x3B82F6),
+                primary_active: c(0x1D4ED8),
                 primary_text: c(0xFFFFFF),
                 muted: c(0xF1F3F7),
                 skeleton: c(0xE8EBF1),
-                selection: c(0xCFE8F8),
+                selection: c(0xDBEAFE),
                 success: c(0x059669),
                 warning: c(0xB45309),
                 danger: c(0xDC2626),
                 info: c(0x2563EB),
-                link: c(0x0369A1),
-                caret: c(0x0284C7),
+                link: c(0x2563EB),
+                caret: c(0x2563EB),
                 scrollbar: c(0xF7F8FA00),
                 scrollbar_thumb: c(0xC2C9D4),
             }
@@ -111,7 +114,7 @@ impl HelixTheme {
             theme.font_size = px(14.0);
             theme.mono_font_family = "JetBrains Mono".into();
             theme.mono_font_size = px(13.0);
-            theme.radius = px(6.0);
+            theme.radius = px(8.0);
             let t = &mut theme.colors;
             t.background = if dark && std::env::var_os("WAYLAND_DISPLAY").is_some() {
                 p.background.opacity(0.94)
@@ -218,7 +221,7 @@ impl HelixTheme {
             t.status_bar = p.panel;
             t.status_bar_border = p.border;
             t.accordion = p.panel;
-            t.group_box = p.panel;
+            t.group_box = p.elevated;
             t.group_box_foreground = p.text;
             t.description_list_label = p.panel;
             t.description_list_label_foreground = p.muted_text;
@@ -259,7 +262,7 @@ mod tests {
     fn dark_mode_is_true_black_amoled() {
         let palette = Palette::from_mode(ThemeMode::Dark);
         assert_eq!(palette.background, Hsla::from(rgb(0x000000)));
-        assert_eq!(palette.panel, Hsla::from(rgb(0x07090C)));
+        assert_eq!(palette.panel, Hsla::from(rgb(0x09090B)));
         assert!(palette.background.l < 0.01);
     }
 
