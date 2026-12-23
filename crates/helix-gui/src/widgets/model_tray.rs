@@ -10,6 +10,7 @@ use gpui_kit::{
     base::Disableable,
     component::{
         ActiveTheme,
+        button::ButtonVariants,
         input::{Input, InputEvent, InputState},
         popover::Popover,
     },
@@ -18,12 +19,15 @@ use gpui_kit::{
 };
 use helix_core::{
     model_hub::{
-        HardwareProfile, ModelCatalog, ModelRecord,
+        DownloadProgress, DownloadRequest, HardwareProfile, ModelCatalog, ModelRecord,
         catalog::data_dir,
+        download_model,
         ranker::{DISK_SAFETY_BUFFER_GB, estimate_tok_per_sec, rank_catalog},
     },
     runtime::{install_llama_server, verify_tool_calling},
 };
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 #[derive(Clone, Debug)]
 pub struct ModelRow {
     pub name: String,
@@ -131,6 +135,8 @@ pub struct ModelTray {
     filter: &'static str,
     owner: WeakEntity<ChatPanel>,
     pub status: String,
+    pub progress: Option<DownloadProgress>,
+    cancel: Option<CancellationToken>,
     busy: bool,
 }
 impl ModelTray {
@@ -150,7 +156,16 @@ impl ModelTray {
             selected: 0,
             filter: "All",
             status: String::new(),
+            progress: None,
+            cancel: None,
             busy: false,
+        }
+    }
+    pub fn cancel_download(&mut self, cx: &mut Context<Self>) {
+        if let Some(token) = self.cancel.take() {
+            token.cancel();
+            self.status = "Cancelling download…".into();
+            cx.notify();
         }
     }
     fn filtered(&self, cx: &App) -> Vec<usize> {
@@ -176,16 +191,27 @@ impl ModelTray {
             return;
         };
         self.busy = true;
+        self.progress = None;
         self.status = format!("{job}…");
+        let cancel = if job == "Pull" {
+            let token = CancellationToken::new();
+            let child = token.child_token();
+            self.cancel = Some(token);
+            Some(child)
+        } else {
+            self.cancel = None;
+            None
+        };
         cx.notify();
         let model = if job == "Probe" {
             self.owner
                 .upgrade()
-                .map(|c| c.read(cx).model.clone())
+                .map(|c| c.read(cx).model.to_owned())
                 .unwrap_or_default()
         } else {
             String::new()
         };
+        let (progress_tx, mut progress_rx) = mpsc::channel::<DownloadProgress>(32);
         let task = rt.spawn(async move {
             match job {
                 "Install Runtime" => {
@@ -200,14 +226,34 @@ impl ModelTray {
                 }
                 "Pull" => {
                     if let Some(row) = row {
-                        let result = tokio::process::Command::new("helix-agent")
-                            .args(["models", "pull", &row.name, "--quant", &row.quant])
-                            .output()
-                            .await
-                            .map_err(|e| format!("Install helix-agent to pull models. {e}"))?;
-                        if !result.status.success() {
-                            return Err(String::from_utf8_lossy(&result.stderr).into_owned());
-                        }
+                        let request = tokio::task::spawn_blocking(move || {
+                            let db = ModelCatalog::open().map_err(|e| e.to_string())?;
+                            if db.list_models().map_err(|e| e.to_string())?.is_empty() {
+                                db.seed_bundled().map_err(|e| e.to_string())?;
+                            }
+                            if let Some(record) =
+                                db.get_model(&row.name).map_err(|e| e.to_string())?
+                            {
+                                DownloadRequest::from_record(&record, &row.quant)
+                                    .map_err(|e| e.to_string())
+                            } else {
+                                Ok(DownloadRequest::new(row.name, row.quant, row.size))
+                            }
+                        })
+                        .await
+                        .map_err(|e| e.to_string())??;
+                        let token = cancel.unwrap_or_default();
+                        download_model(
+                            request,
+                            move |update| {
+                                if let Err(err) = progress_tx.try_send(update) {
+                                    tracing::debug!("ModelTray progress skipped: {err}");
+                                }
+                            },
+                            token,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
                     }
                 }
                 _ => {
@@ -224,9 +270,22 @@ impl ModelTray {
                 .map_err(|e| e.to_string())?
         });
         cx.spawn(async move |this, cx| {
+            while let Some(update) = progress_rx.recv().await {
+                if this
+                    .update(cx, |s, cx| {
+                        s.progress = Some(update);
+                        cx.notify()
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
             let result = task.await.map_err(|e| e.to_string()).and_then(|r| r);
             if let Err(e) = this.update(cx, |s, cx| {
                 s.busy = false;
+                s.cancel = None;
+                s.progress = None;
                 match result {
                     Ok(rows) => {
                         s.rows = rows;
@@ -344,10 +403,13 @@ impl Render for ModelTray {
             .key_context("Tray")
             .w(px(560.))
             .max_h(px(460.))
-            .p_2()
+            .p_3()
             .gap_2()
             .flex()
             .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
             .bg(cx.theme().popover)
             .on_action(cx.listener(|s, _: &NextModel, _, cx| {
                 s.selected = (s.selected + 1).min(s.filtered(cx).len().saturating_sub(1));
@@ -396,7 +458,7 @@ impl Render for ModelTray {
                 .min_h_0(),
             )
         }
-        let mut footer = div().flex().gap_2();
+        let mut footer = div().flex().items_center().gap_2();
         for job in ["Sync Catalog", "Install Runtime", "Probe"] {
             footer = footer.child(
                 button(job, job)
@@ -404,7 +466,60 @@ impl Render for ModelTray {
                     .on_click(cx.listener(move |s, _, _, cx| s.run(job, None, cx))),
             )
         }
-        view.child(footer).child(self.status.clone())
+        if self.cancel.is_some() {
+            footer = footer.child(div().flex_1()).child(
+                button("cancel-pull", "Cancel Download")
+                    .danger()
+                    .on_click(cx.listener(|s, _, _, cx| s.cancel_download(cx))),
+            )
+        }
+        if let Some(p) = &self.progress {
+            let pct = (p.fraction() * 100.0).round();
+            let done_mb = p.downloaded_bytes / (1024 * 1024);
+            let total_mb = p.total_bytes / (1024 * 1024);
+            let label = if p.total_bytes > 0 {
+                format!(
+                    "Downloading {} · {done_mb} / {total_mb} MB ({pct:.0}%)",
+                    p.file
+                )
+            } else {
+                format!("Downloading {}…", p.repo_id)
+            };
+            view = view.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h_1()
+                            .rounded_full()
+                            .bg(cx.theme().muted)
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(p.fraction()))
+                                    .bg(cx.theme().primary),
+                            ),
+                    ),
+            );
+        }
+        view.child(footer).when(!self.status.is_empty(), |v| {
+            v.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.status.to_owned()),
+            )
+        })
     }
 }
 pub(crate) fn pill(chat: &ChatPanel, cx: &mut Context<ChatPanel>) -> impl IntoElement {

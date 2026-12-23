@@ -13,6 +13,16 @@ pub enum Delta {
     Answer,
     Thought,
 }
+const THINK_OPEN: &str = "<think>";
+const THINK_CLOSE: &str = "</think>";
+
+fn partial_suffix_len(pending: &str, tag: &str) -> usize {
+    (1..tag.len())
+        .rev()
+        .find(|&n| pending.ends_with(&tag[..n]))
+        .unwrap_or(0)
+}
+
 #[derive(Debug)]
 pub struct ActiveStreamEntity {
     pub phase: StreamPhase,
@@ -26,6 +36,7 @@ pub struct ActiveStreamEntity {
     pub inspector: Entity<InspectorPanel>,
     pending: String,
     inside: Delta,
+    opening: bool,
     last: Instant,
     blink: Option<Task<()>>,
     pub scroll: ScrollHandle,
@@ -45,6 +56,7 @@ impl ActiveStreamEntity {
             inspector: inspector.clone(),
             pending: String::new(),
             inside: Delta::Answer,
+            opening: true,
             last: Instant::now(),
             blink: None,
             scroll: ScrollHandle::new(),
@@ -52,6 +64,9 @@ impl ActiveStreamEntity {
         }
     }
     pub fn begin(&mut self, prompt: &str) {
+        self.pending.clear();
+        self.inside = Delta::Answer;
+        self.opening = true;
         self.started = Instant::now();
         self.phase = StreamPhase::Prefilling {
             prompt_tokens: helix_core::tokens::count_tokens(prompt),
@@ -60,35 +75,58 @@ impl ActiveStreamEntity {
     }
     pub fn push(&mut self, text: &str, kind: Delta) {
         if kind == Delta::Thought {
-            self.append(text, kind);
+            if !self.pending.is_empty() {
+                let rest = std::mem::take(&mut self.pending);
+                let target = if self.opening {
+                    Delta::Answer
+                } else {
+                    self.inside
+                };
+                self.append(&rest, target);
+            }
+            self.opening = false;
+            self.append(text, Delta::Thought);
             return;
         }
         self.pending.push_str(text);
         loop {
-            let tag = if self.inside == Delta::Thought {
-                "</think>"
-            } else {
-                "<think>"
-            };
-            if let Some(i) = self.pending.find(tag) {
-                let part = self.pending.drain(..i + tag.len()).collect::<String>();
-                self.append(&part[..i], self.inside);
-                self.inside = if self.inside == Delta::Thought {
-                    Delta::Answer
-                } else {
-                    Delta::Thought
-                };
-            } else {
-                let keep = (1..tag.len())
-                    .rev()
-                    .find(|&n| self.pending.ends_with(&tag[..n]))
-                    .unwrap_or(0);
-                let part = self
-                    .pending
-                    .drain(..self.pending.len() - keep)
-                    .collect::<String>();
-                self.append(&part, self.inside);
-                break;
+            match self.inside {
+                Delta::Thought => {
+                    if let Some(i) = self.pending.find(THINK_CLOSE) {
+                        let part = self.pending[..i].to_string();
+                        self.pending.drain(..i + THINK_CLOSE.len());
+                        self.append(&part, Delta::Thought);
+                        self.inside = Delta::Answer;
+                        self.opening = false;
+                    } else {
+                        let keep = partial_suffix_len(&self.pending, THINK_CLOSE);
+                        let flush_len = self.pending.len() - keep;
+                        let part = self.pending.drain(..flush_len).collect::<String>();
+                        self.append(&part, Delta::Thought);
+                        break;
+                    }
+                }
+                Delta::Answer => {
+                    if !self.opening {
+                        let part = std::mem::take(&mut self.pending);
+                        self.append(&part, Delta::Answer);
+                        break;
+                    }
+                    let trimmed = self.pending.trim_start();
+                    if trimmed.is_empty() {
+                        break;
+                    }
+                    let leading = self.pending.len() - trimmed.len();
+                    if trimmed.starts_with(THINK_OPEN) {
+                        self.pending.drain(..leading + THINK_OPEN.len());
+                        self.inside = Delta::Thought;
+                        self.opening = false;
+                    } else if THINK_OPEN.starts_with(trimmed) {
+                        break;
+                    } else {
+                        self.opening = false;
+                    }
+                }
             }
         }
     }
@@ -133,6 +171,7 @@ impl ActiveStreamEntity {
         }
     }
     pub fn finish(&mut self) {
+        self.opening = false;
         let rest = std::mem::take(&mut self.pending);
         self.append(&rest, self.inside);
         self.phase = StreamPhase::Idle;

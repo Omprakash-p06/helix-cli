@@ -105,6 +105,21 @@ async fn test_think_block_auto_collapse(cx: &mut TestAppContext) {
     .unwrap()
 }
 #[gpui_kit::test]
+async fn test_literal_think_tag_in_answer_stays_verbatim(cx: &mut TestAppContext) {
+    let (handle, root) = open(cx).await;
+    cx.update_window(handle, |_, _, cx| {
+        let stream = root.read(cx).chat.read(cx).stream.clone();
+        stream.update(cx, |s, _| {
+            s.push("<think>plan</think>", Delta::Answer);
+            s.push("Use `<think>` tags carefully.", Delta::Answer);
+            s.finish();
+            assert_eq!(s.thought, "plan");
+            assert_eq!(s.answer, "Use `<think>` tags carefully.");
+        })
+    })
+    .unwrap()
+}
+#[gpui_kit::test]
 async fn test_smart_scroll_lock_disengages_on_wheel_up(cx: &mut TestAppContext) {
     let (handle, root) = open(cx).await;
     cx.update_window(handle, |_, w, cx| {

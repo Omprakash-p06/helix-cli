@@ -94,7 +94,8 @@ impl SidebarPanel {
                     Ok(files) => {
                         let mut items = vec![];
                         for (file, _) in files {
-                            insert(&mut items, "", file.trim_start_matches("./"))
+                            let normalized = file.replace('\\', "/");
+                            insert(&mut items, "", normalized.trim_start_matches("./"))
                         }
                         if items.is_empty() {
                             s.error = Some("No workspace files".into())
@@ -137,12 +138,21 @@ impl Render for SidebarPanel {
             ListItem::new(item.id.clone())
                 .selected(selected)
                 .accessibility_label(item.id.clone())
-                .h(px(24.))
-                .child(format!(
-                    "{}{icon} {}",
-                    "  ".repeat(entry.depth()),
-                    item.label
-                ))
+                .h_6()
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .truncate()
+                        .text_sm()
+                        .child(format!(
+                            "{}{icon} {}",
+                            "  ".repeat(entry.depth()),
+                            item.label
+                        )),
+                )
         });
         let mut list = div()
             .id("sessions")

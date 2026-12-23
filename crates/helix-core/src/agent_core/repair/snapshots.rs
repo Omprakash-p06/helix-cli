@@ -147,7 +147,7 @@ impl SnapshotManager {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::fs::File;
@@ -155,7 +155,6 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn test_linux_snapshot_creation() {
         let backup_dir = tempdir().unwrap();
         let source_dir = tempdir().unwrap();

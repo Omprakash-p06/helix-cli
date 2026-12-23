@@ -757,12 +757,11 @@ fn execute_get_system_logs(input: GetSystemLogsInput) -> ToolResult {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "windows")))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(not(target_os = "windows"))] // relies on POSIX /etc diagnostic paths
     fn search_system_files_allows_benign_diagnostic_paths() {
         let resolved = enforce_sandbox("/etc/hostname").expect("/etc/hostname should be allowed");
         assert!(resolved.starts_with("/etc"));

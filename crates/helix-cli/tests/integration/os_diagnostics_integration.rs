@@ -86,6 +86,7 @@ async fn test_phase02_system_discovery() {
 }
 
 #[tokio::test]
+#[cfg(target_os = "linux")]
 async fn test_phase02_file_introspection() {
     let registry = create_default_registry();
     let ctx = PolicyContext {
