@@ -300,3 +300,20 @@ async fn test_power_state_matches_core_profiler(cx: &mut TestAppContext) {
     })
     .unwrap()
 }
+#[test]
+fn test_matches_downloaded_gguf_across_any_quant() {
+    let mut quants = std::collections::BTreeMap::new();
+    quants.insert("q4_k_m".into(), 1.0);
+    quants.insert("q5_k_m".into(), 1.1);
+    quants.insert("q8_0".into(), 1.6);
+    let local = vec![("qwen2.5-coder-1.5b-instruct-q5_k_m.gguf".to_string(), 1.28)];
+    let matched = helix_gui::widgets::model_tray::match_local_gguf(
+        "Qwen2.5-Coder-1.5B-Instruct",
+        &quants,
+        &local,
+    )
+    .expect("downloaded q5_k_m file must match regardless of ranker quant");
+    assert_eq!(matched.0, "q5_k_m");
+    assert!((matched.1 - 1.28).abs() < 0.01);
+    assert_eq!(matched.2, 0);
+}

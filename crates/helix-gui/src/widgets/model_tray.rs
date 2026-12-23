@@ -84,39 +84,80 @@ impl ModelRow {
         }
     }
 }
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "File sizes in GB are display values; f32 precision is sufficient"
+)]
+fn scan_local_ggufs(dir: &std::path::Path) -> Vec<(String, f32)> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.to_lowercase().ends_with(".gguf") {
+                return None;
+            }
+            let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let gb = bytes as f32 / 1_000_000_000.0;
+            Some((name, gb))
+        })
+        .collect()
+}
+
+pub fn match_local_gguf(
+    model_name: &str,
+    quants: &std::collections::BTreeMap<String, f32>,
+    local_files: &[(String, f32)],
+) -> Option<(String, f32, usize)> {
+    let needle = model_name.to_lowercase();
+    for (idx, (filename, file_gb)) in local_files.iter().enumerate() {
+        let lower = filename.to_lowercase();
+        if !lower.ends_with(".gguf") || !lower.contains(&needle) {
+            continue;
+        }
+        let matched_quant = quants
+            .keys()
+            .find(|q| lower.contains(&q.to_lowercase()))
+            .cloned()
+            .unwrap_or_else(|| "local".to_string());
+        let size = if *file_gb > 0.01 {
+            *file_gb
+        } else {
+            quants.get(&matched_quant).copied().unwrap_or(0.0)
+        };
+        return Some((matched_quant, size, idx));
+    }
+    None
+}
+
 fn load() -> Result<Vec<ModelRow>, String> {
     let catalog = ModelCatalog::open().map_err(|e| e.to_string())?;
     let hw = helix_core::model_hub::detect_hardware();
     let records = catalog.list_models().map_err(|e| e.to_string())?;
-    let files = std::fs::read_dir(data_dir().join("models"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_lowercase())
-        .collect::<Vec<_>>();
-    Ok(rank_catalog(&hw, &records)
+    let local_files = scan_local_ggufs(&data_dir().join("models"));
+    let mut matched_indices = std::collections::HashSet::new();
+    let mut rows: Vec<ModelRow> = rank_catalog(&hw, &records)
         .into_iter()
         .filter_map(|m| {
             let r = records.iter().find(|r| r.repo_id == m.repo_id)?;
-            let (quant, size) = if m.fits_disk {
-                (m.quant, m.size_gb)
+            let name = m.repo_id.split('/').next_back()?;
+            let (quant, size, cache) = if let Some((local_q, local_gb, idx)) =
+                match_local_gguf(name, &r.quant_sizes_gb, &local_files)
+            {
+                matched_indices.insert(idx);
+                (local_q, local_gb, Cache::Local)
+            } else if m.fits_disk {
+                (m.quant, m.size_gb, Cache::Remote)
             } else {
-                r.quant_sizes_gb
+                let (q, s) = r
+                    .quant_sizes_gb
                     .iter()
                     .min_by(|a, b| a.1.total_cmp(b.1))
-                    .map(|(q, s)| (q.clone(), *s))?
+                    .map(|(q, s)| (q.to_owned(), *s))?;
+                (q, s, Cache::Remote)
             };
-            let name = m.repo_id.split('/').next_back()?.to_lowercase();
-            let cached = files.iter().any(|f| {
-                f.ends_with(".gguf") && f.contains(&name) && f.contains(&quant.to_lowercase())
-            });
-            let mut row = ModelRow::from_record(
-                r,
-                &hw,
-                quant,
-                size,
-                if cached { Cache::Local } else { Cache::Remote },
-            );
+            let mut row = ModelRow::from_record(r, &hw, quant, size, cache);
             if let Ok(Some(probe)) = catalog.get_probe(&m.repo_id)
                 && let Some(speed) = probe["tok_per_sec"].as_f64()
             {
@@ -125,7 +166,36 @@ fn load() -> Result<Vec<ModelRow>, String> {
             }
             Some(row)
         })
-        .collect())
+        .collect();
+    // Also surface any local GGUF files not present in the bundled catalog.
+    for (idx, (filename, file_gb)) in local_files.iter().enumerate() {
+        if matched_indices.contains(&idx) {
+            continue;
+        }
+        let stem = filename
+            .strip_suffix(".gguf")
+            .or_else(|| filename.strip_suffix(".GGUF"))
+            .unwrap_or(filename);
+        let fit = if *file_gb <= hw.vram_gb {
+            "GPU"
+        } else {
+            "Hybrid"
+        };
+        rows.push(ModelRow {
+            name: stem.to_owned(),
+            quant: "local".to_owned(),
+            size: *file_gb,
+            fit,
+            speed: 0.0,
+            measured: false,
+            code: 0.0,
+            math: 0.0,
+            action: "Use",
+        });
+    }
+    // Pin downloaded ("Use") models to the top while preserving rank order.
+    rows.sort_by_key(|r| r.action != "Use");
+    Ok(rows)
 }
 #[derive(Debug)]
 pub struct ModelTray {
@@ -174,7 +244,11 @@ impl ModelTray {
             .rows
             .iter()
             .enumerate()
-            .filter_map(|(i, r)| r.name.to_lowercase().contains(&query).then_some(i))
+            .filter_map(|(i, r)| {
+                let matches_query = r.name.to_lowercase().contains(&query);
+                let matches_filter = self.filter != "Downloaded" || r.action == "Use";
+                (matches_query && matches_filter).then_some(i)
+            })
             .collect::<Vec<_>>();
         match self.filter {
             "Coding" => rows.sort_by(|&a, &b| self.rows[b].code.total_cmp(&self.rows[a].code)),
@@ -385,7 +459,7 @@ impl Render for ModelTray {
             .items_center()
             .gap_1()
             .child(Input::new(&self.search).aria_label("Search models"));
-        for label in ["All", "Coding", "Math"] {
+        for label in ["All", "Downloaded", "Coding", "Math"] {
             controls = controls.child(
                 button(label, label)
                     .aria_selected(self.filter == label)
