@@ -39,6 +39,7 @@ pub struct ModelRow {
     pub code: f32,
     pub math: f32,
     pub action: &'static str,
+    pub local_path: Option<std::path::PathBuf>,
 }
 #[derive(Debug, PartialEq)]
 pub enum Cache {
@@ -81,6 +82,7 @@ impl ModelRow {
             code: r.coding_score,
             math: r.math_score,
             action,
+            local_path: None,
         }
     }
 }
@@ -135,29 +137,32 @@ fn load() -> Result<Vec<ModelRow>, String> {
     let catalog = ModelCatalog::open().map_err(|e| e.to_string())?;
     let hw = helix_core::model_hub::detect_hardware();
     let records = catalog.list_models().map_err(|e| e.to_string())?;
-    let local_files = scan_local_ggufs(&data_dir().join("models"));
+    let models_dir = data_dir().join("models");
+    let local_files = scan_local_ggufs(&models_dir);
     let mut matched_indices = std::collections::HashSet::new();
     let mut rows: Vec<ModelRow> = rank_catalog(&hw, &records)
         .into_iter()
         .filter_map(|m| {
             let r = records.iter().find(|r| r.repo_id == m.repo_id)?;
             let name = m.repo_id.split('/').next_back()?;
-            let (quant, size, cache) = if let Some((local_q, local_gb, idx)) =
+            let (quant, size, cache, local_path) = if let Some((local_q, local_gb, idx)) =
                 match_local_gguf(name, &r.quant_sizes_gb, &local_files)
             {
                 matched_indices.insert(idx);
-                (local_q, local_gb, Cache::Local)
+                let path = models_dir.join(&local_files[idx].0);
+                (local_q, local_gb, Cache::Local, Some(path))
             } else if m.fits_disk {
-                (m.quant, m.size_gb, Cache::Remote)
+                (m.quant, m.size_gb, Cache::Remote, None)
             } else {
                 let (q, s) = r
                     .quant_sizes_gb
                     .iter()
                     .min_by(|a, b| a.1.total_cmp(b.1))
                     .map(|(q, s)| (q.to_owned(), *s))?;
-                (q, s, Cache::Remote)
+                (q, s, Cache::Remote, None)
             };
             let mut row = ModelRow::from_record(r, &hw, quant, size, cache);
+            row.local_path = local_path;
             if let Ok(Some(probe)) = catalog.get_probe(&m.repo_id)
                 && let Some(speed) = probe["tok_per_sec"].as_f64()
             {
@@ -191,6 +196,7 @@ fn load() -> Result<Vec<ModelRow>, String> {
             code: 0.0,
             math: 0.0,
             action: "Use",
+            local_path: Some(models_dir.join(filename)),
         });
     }
     // Pin downloaded ("Use") models to the top while preserving rank order.
@@ -445,7 +451,10 @@ impl ModelTray {
         {
             chat.update(cx, |s, cx| {
                 s.model = row.name;
-                s.set_tray(None, w, cx)
+                s.set_tray(None, w, cx);
+                if let Some(path) = row.local_path {
+                    s.start_local_model(path, cx);
+                }
             })
         }
     }

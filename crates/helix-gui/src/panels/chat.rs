@@ -28,6 +28,10 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
+use helix_core::runtime::{
+    LLAMA_SERVER_BIN, LlamaServer, find_runtime_binary, install_llama_server,
+};
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +56,7 @@ pub struct ChatPanel {
     web: WebMode,
     scroll: VirtualListScrollHandle,
     cancel: Option<CancellationToken>,
+    server: Option<LlamaServer>,
     sessions: Vec<TranscriptStore>,
     session: usize,
 }
@@ -88,9 +93,61 @@ impl ChatPanel {
             web: WebMode::Auto,
             scroll: VirtualListScrollHandle::new(),
             cancel: None,
+            server: None,
             sessions: vec![Default::default()],
             session: 0,
         }
+    }
+    pub fn start_local_model(&mut self, model_path: PathBuf, cx: &mut Context<Self>) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        // Stop any previously managed local server before switching models.
+        self.server = None;
+        let model_name = self
+            .model
+            .split('/')
+            .next_back()
+            .unwrap_or(&self.model)
+            .to_owned();
+        let needs_install = find_runtime_binary(LLAMA_SERVER_BIN).is_none();
+        self.status = if needs_install {
+            format!("Installing llama-server and starting {model_name}…")
+        } else {
+            format!("Starting local runtime for {model_name}…")
+        };
+        cx.notify();
+        let task = rt.spawn(async move {
+            if find_runtime_binary(LLAMA_SERVER_BIN).is_none() {
+                install_llama_server().await.map_err(|e| e.to_string())?;
+            }
+            let mut server = LlamaServer::with_model_path(model_path);
+            server.ensure_running().await.map_err(|e| e.to_string())?;
+            Ok::<LlamaServer, String>(server)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await.map_err(|e| e.to_string()).and_then(|r| r);
+            if let Err(e) = this.update(cx, |s, cx| {
+                match result {
+                    Ok(server) => {
+                        let endpoint = server.endpoint().to_string();
+                        s.server = Some(server);
+                        s.telemetry.update(cx, |t, cx| {
+                            t.endpoint = Some(endpoint);
+                            cx.notify();
+                        });
+                        s.status.clear();
+                    }
+                    Err(err) => {
+                        s.status = format!("Could not start local runtime: {err}");
+                    }
+                }
+                cx.notify();
+            }) {
+                tracing::debug!("{e}");
+            }
+        })
+        .detach();
     }
     pub fn select_session(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         if self.cancel.is_some() {
@@ -166,7 +223,9 @@ impl ChatPanel {
             return;
         }
         let Some(endpoint) = self.telemetry.read(cx).endpoint.clone() else {
-            self.status = "No runtime connected. Start a local server and send again.".into();
+            self.status =
+                "No runtime connected. Open /models and click Use on a downloaded model to start llama-server automatically."
+                    .into();
             cx.notify();
             return;
         };
