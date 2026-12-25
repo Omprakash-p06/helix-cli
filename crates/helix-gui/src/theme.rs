@@ -2,7 +2,7 @@ use rune::{Color, TextStyle};
 pub const BODY: TextStyle = TextStyle::new(14., 400.);
 pub const SMALL: TextStyle = TextStyle::new(12., 500.);
 pub const BOLD: TextStyle = TextStyle::new(13., 650.);
-pub const MONO: TextStyle = TextStyle::new(12., 450.).mono();
+pub const MONO: TextStyle = TextStyle::new(12., 450.).mono().features("'tnum' 1");
 #[derive(Clone, Copy, Debug)]
 pub struct Pal {
     pub base: Color,

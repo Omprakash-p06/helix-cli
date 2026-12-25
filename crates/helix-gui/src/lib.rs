@@ -17,7 +17,7 @@ use crate::{
     },
     state::*,
 };
-use rune::{AppSpec, Cx, El, KeyEvent, Tracked, Tx};
+use rune::{AppSpec, KeyEvent, Tracked, Tx};
 use std::sync::Arc;
 pub struct App {
     panes: Tracked<Panes>,
@@ -81,6 +81,7 @@ impl App {
             return;
         }
         *self.panes = persist::read();
+        self.filters.draft = rune::TextEdit::new(self.panes.draft.to_owned());
         self.save.version = Tracked::version(&self.panes);
         let root = std::env::args_os()
             .nth(1)
@@ -96,15 +97,8 @@ impl App {
         }
     }
 }
-fn view(_: &App, _: &mut Cx<App>) -> El {
-    let p = theme::palette();
-    rune::col()
-        .w_full()
-        .h_full()
-        .fill(p.base)
-        .center()
-        .child(rune::text("Helix").font(theme::BODY).color(p.text))
-}
+mod views;
+use views::view;
 fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
     CommandRegistry::key(key).is_some_and(|a| s.command(a, tx))
 }

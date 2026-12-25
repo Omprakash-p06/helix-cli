@@ -112,9 +112,10 @@ pub struct Inspector {
 }
 #[derive(Debug, Default)]
 pub struct Filters {
-    pub threads: String,
-    pub models: String,
-    pub commands: String,
+    pub draft: rune::TextEdit,
+    pub threads: rune::TextEdit,
+    pub models: rune::TextEdit,
+    pub commands: rune::TextEdit,
     pub folded: bool,
     pub changed_only: bool,
 }

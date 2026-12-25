@@ -18,6 +18,17 @@ pub fn poll(app: &mut App, now: f64, tx: &mut Tx) -> bool {
             dirty |= (stage.run)(app, tx)
         }
     }
+    if app.session.cancel.is_some()
+        && app
+            .session
+            .current()
+            .turns
+            .last()
+            .is_some_and(|t| t.text.is_empty() && t.thought.is_empty() && t.cards.is_empty())
+    {
+        tx.wake_after(std::time::Duration::from_millis(120));
+        return true;
+    }
     dirty
 }
 fn ingest(s: &mut App, tx: &mut Tx) -> bool {
@@ -227,6 +238,9 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
 }
 fn persist(s: &mut App, tx: &mut Tx) -> bool {
     let Some(j) = &s.jobs else { return false };
+    if s.panes.draft != s.filters.draft.text {
+        s.panes.draft.clone_from(&s.filters.draft.text);
+    }
     let version = Tracked::version(&s.panes);
     if version != s.save.version {
         s.save.version = version;

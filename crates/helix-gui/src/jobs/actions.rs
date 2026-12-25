@@ -19,7 +19,7 @@ impl App {
         }
     }
     pub fn submit(&mut self, tx: &mut rune::Tx) {
-        let prompt = self.panes.draft.trim().to_owned();
+        let prompt = self.filters.draft.text.trim().to_owned();
         if prompt.is_empty() || self.session.cancel.is_some() {
             return;
         }
@@ -27,6 +27,7 @@ impl App {
             .iter()
             .find(|(_, n, _)| prompt.strip_prefix('/') == Some(n))
         {
+            self.filters.draft.clear();
             self.panes.draft.clear();
             self.command(*a, tx);
             return;
@@ -36,6 +37,7 @@ impl App {
             self.command(crate::kernel::commands::Action::Models, tx);
             return;
         }
+        self.filters.draft.clear();
         self.panes.draft.clear();
         let s = &mut *self.session;
         s.error.clear();
