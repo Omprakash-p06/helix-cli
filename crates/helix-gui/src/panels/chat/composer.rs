@@ -41,28 +41,47 @@ impl Render for ChatPanel {
                     .child(format!("Ask anything about {repo_name}…")),
             );
         } else {
-            let mut column = div()
-                .w_full()
-                .max_w(crate::theme::spacing(192))
-                .mx_auto()
-                .px_4()
-                .py_4()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .children((0..history.turns.len()).map(|i| history.row(i, cx)));
-            if busy {
-                column = column.child(self.stream.clone());
+            let count = history.turns.len() + usize::from(busy);
+            let old = self.scroll.item_count();
+            if count != old {
+                self.scroll
+                    .splice(old.min(count)..old, count.saturating_sub(old));
+                if self.auto_scroll {
+                    self.scroll.set_follow_mode(FollowMode::Tail);
+                }
             }
+            let owner = cx.weak_entity();
+            let rows = list(self.scroll.clone(), move |index, _, cx| {
+                let Some(chat) = owner.upgrade() else {
+                    return div().into_any_element();
+                };
+                let panel = chat.read(cx);
+                let history = panel.history();
+                let row = div()
+                    .w_full()
+                    .max_w(crate::theme::spacing(192))
+                    .mx_auto()
+                    .px_4()
+                    .py_2()
+                    .min_w_0();
+                if index < history.turns.len() {
+                    row.child(history.row(index, cx)).into_any_element()
+                } else {
+                    row.child(panel.stream.clone()).into_any_element()
+                }
+            })
+            .flex_1()
+            .min_h_0()
+            .w_full();
             feed = feed.child(
                 div()
                     .id("messages-scroll")
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .vertical_scrollbar(&self.scroll)
-                    .child(column),
+                    .child(rows)
+                    .vertical_scrollbar(&self.scroll),
             );
         }
         if jump.should_render() {
@@ -102,7 +121,7 @@ impl Render for ChatPanel {
                     .border_color(border)
                     .on_action(cx.listener(|s, _: &SendPrompt, w, cx| s.submit(w, cx)))
                     .child(
-                        Input::new(&self.input)
+                        Textarea::new(&self.input)
                             .appearance(false)
                             .aria_label("Message Helix"),
                     )

@@ -23,7 +23,7 @@ use gpui_kit::{
     component::{
         ActiveTheme, Icon, IconName, Sizable,
         button::{Button, ButtonRounded, ButtonVariants},
-        input::{Input, InputEvent, InputState},
+        input::{InputEvent, Textarea, TextareaState},
         scroll::ScrollableElement,
     },
     prelude::FluentBuilder,
@@ -52,7 +52,7 @@ pub struct ThreadRow {
 
 pub struct ChatPanel {
     focus: FocusHandle,
-    pub input: Entity<InputState>,
+    pub input: Entity<TextareaState>,
     pub stream: Entity<ActiveStreamEntity>,
     pub telemetry: Entity<TelemetryEntity>,
     pub inspector: Entity<InspectorPanel>,
@@ -65,7 +65,7 @@ pub struct ChatPanel {
     pub auto_scroll: bool,
     pub cards: Vec<Entity<ToolCard>>,
     web: WebMode,
-    scroll: ScrollHandle,
+    pub scroll: ListState,
     cancel: Option<CancellationToken>,
     server: Option<LlamaServer>,
     sessions: Vec<ThreadSession>,
@@ -103,7 +103,12 @@ impl ChatPanel {
             let repo = workspace.read(cx).active();
             (repo.root.to_path_buf(), placeholder_for(&repo.name))
         };
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder(placeholder));
+        let input = cx.new(|cx| {
+            TextareaState::new(w, cx)
+                .auto_grow(1, 6)
+                .submit_on_enter(true)
+                .placeholder(placeholder)
+        });
         cx.subscribe_in(&input, w, |s, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 s.submit(w, cx)
@@ -135,7 +140,7 @@ impl ChatPanel {
             auto_scroll: true,
             cards: Vec::new(),
             web: WebMode::Off,
-            scroll: ScrollHandle::new(),
+            scroll: ListState::new(0, ListAlignment::Top, px(256.)),
             cancel: None,
             server: None,
             sessions: vec![ThreadSession::new(root)],
@@ -218,6 +223,7 @@ impl ChatPanel {
         }
         if index != self.session {
             self.session = index;
+            self.scroll.reset(0);
             self.cards.clear();
             self.status.clear();
             self.jump(cx);
@@ -278,11 +284,8 @@ impl ChatPanel {
 
     pub fn jump(&mut self, cx: &mut Context<Self>) {
         self.auto_scroll = true;
-        self.scroll.scroll_to_bottom();
-        self.stream.update(cx, |s, _| {
-            s.pinned = true;
-            s.scroll.scroll_to_bottom()
-        });
+        self.scroll.set_follow_mode(FollowMode::Tail);
+        self.scroll.scroll_to_end();
         cx.notify()
     }
 
@@ -290,10 +293,9 @@ impl ChatPanel {
         let dy = e.delta.pixel_delta(px(20.)).y;
         if dy > px(0.) {
             self.auto_scroll = false;
-            self.stream.update(cx, |s, _| s.pinned = false);
+            self.scroll.pause_following_tail();
             cx.notify()
-        } else if dy < px(0.) && self.scroll.max_offset().y + self.scroll.offset().y + dy <= px(24.)
-        {
+        } else if dy < px(0.) && self.scroll.is_scrolled_to_end() == Some(true) {
             self.jump(cx)
         }
     }

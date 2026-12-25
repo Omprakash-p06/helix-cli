@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use gpui_kit::{
-    component::{ActiveTheme, IconName, Sizable},
+    component::{ActiveTheme, IconName, Sizable, text::TextViewState},
     prelude::FluentBuilder,
     *,
 };
@@ -48,9 +48,10 @@ pub struct ActiveStreamEntity {
     inside: Delta,
     opening: bool,
     last: Instant,
-    blink: Option<Task<()>>,
-    pub scroll: ScrollHandle,
-    pub pinned: bool,
+    pub thought_tokens: usize,
+    markdown: Option<Entity<TextViewState>>,
+    rendered: usize,
+    finalized: bool,
 }
 
 impl ActiveStreamEntity {
@@ -72,14 +73,22 @@ impl ActiveStreamEntity {
             inside: Delta::Answer,
             opening: true,
             last: Instant::now(),
-            blink: None,
-            scroll: ScrollHandle::new(),
-            pinned: true,
+            thought_tokens: 0,
+            markdown: None,
+            rendered: 0,
+            finalized: false,
         }
     }
 
     pub fn begin(&mut self, prompt: &str) {
         self.pending.clear();
+        self.thought.clear();
+        self.answer.clear();
+        self.markdown = None;
+        self.rendered = 0;
+        self.finalized = false;
+        self.thought_tokens = 0;
+        self.expanded = false;
         self.inside = Delta::Answer;
         self.opening = true;
         self.started = Instant::now();
@@ -162,32 +171,19 @@ impl ActiveStreamEntity {
             }
             self.thought.push_str(part);
             self.thought_scroll.scroll_to_bottom();
-            self.phase = StreamPhase::Reasoning {
-                started_at: self.started,
-                token_count: helix_core::tokens::count_tokens(&self.thought),
-                raw_think: self.thought.clone().into(),
-                expanded: self.expanded,
-            };
+            self.thought_tokens += helix_core::tokens::count_tokens(part);
+            self.phase = StreamPhase::Reasoning;
         } else {
             if self.answer.is_empty() {
                 if !self.thought.is_empty() {
                     self.thought_time = Some(self.started.elapsed());
+                    self.thought_tokens = helix_core::tokens::count_tokens(&self.thought);
                     self.expanded = false
                 }
                 self.started = self.last
             }
             self.answer.push_str(part);
-            let token_count = helix_core::tokens::count_tokens(&self.answer);
-            let tok_per_sec = f32::from(u16::try_from(token_count).unwrap_or(u16::MAX))
-                / self.started.elapsed().as_secs_f32().max(0.1);
-            self.phase = StreamPhase::Generating {
-                started_at: self.started,
-                token_count,
-                tok_per_sec,
-            };
-        }
-        if self.pinned {
-            self.scroll.scroll_to_bottom()
+            self.phase = StreamPhase::Generating;
         }
     }
 
@@ -207,7 +203,7 @@ impl ActiveStreamEntity {
             }
         }
         self.phase = StreamPhase::Idle;
-        self.blink = None;
+
         self.expanded = false;
     }
 }
@@ -223,7 +219,7 @@ impl Render for ActiveStreamEntity {
         }
         if matches!(
             self.phase,
-            StreamPhase::Reasoning { .. } | StreamPhase::Prefilling { .. }
+            StreamPhase::Reasoning | StreamPhase::Prefilling { .. }
         ) {
             let opacity = thinking_bar::pulse("shimmer", 1200, 0, 0.35, w, cx);
             view = view
@@ -234,34 +230,27 @@ impl Render for ActiveStreamEntity {
         view = view
             .child(self.research.render(w, cx))
             .child(thinking_bar::bar(self, w, cx));
-        let mut text = self.answer.clone();
-        if matches!(self.phase, StreamPhase::Generating { .. }) {
-            let elapsed = self.last.elapsed().as_millis();
-            if elapsed < 250 || ((elapsed - 250) / 530).is_multiple_of(2) || cx.reduce_motion() {
-                text.push('▊')
-            }
-            if !cx.reduce_motion() && self.blink.is_none() {
-                self.blink = Some(cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(530))
-                            .await;
-                        if this
-                            .update(cx, |s, cx| {
-                                if s.last.elapsed() > Duration::from_millis(250) {
-                                    cx.notify()
-                                }
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }))
-            }
+        let markdown_state = self
+            .markdown
+            .get_or_insert_with(|| cx.new(|cx| TextViewState::markdown("", cx)));
+        if self.rendered < self.answer.len() {
+            let tail = &self.answer[self.rendered..];
+            markdown_state.update(cx, |text, cx| text.push_str(tail, cx));
+            self.rendered = self.answer.len();
         }
         let finished = matches!(self.phase, StreamPhase::Idle) && !self.answer.is_empty();
-        let copy_answer = self.answer.clone();
+        if finished && !self.finalized {
+            let linked = self.research.linkify(self.answer.clone());
+            if linked != self.answer {
+                markdown_state.update(cx, |text, cx| text.set_text(&linked, cx));
+            }
+            self.finalized = true;
+        }
+        let copy_answer = if finished {
+            self.answer.clone()
+        } else {
+            String::new()
+        };
         let meta = match (self.answer_time, self.final_tok_per_sec) {
             (Some(d), Some(tps)) => {
                 let model = if self.model_label.is_empty() {
@@ -275,7 +264,10 @@ impl Render for ActiveStreamEntity {
         };
         let muted = cx.theme().muted_foreground;
         let mono = cx.theme().mono_font_family.clone();
-        view.child(markdown("live", text, &self.inspector, &self.research))
+        view.child(markdown(markdown_state, &self.inspector))
+            .when(matches!(self.phase, StreamPhase::Generating), |v| {
+                v.child(div().text_color(cx.theme().primary).child("\u{258a}"))
+            })
             .when(finished, |v| {
                 v.child(
                     div()

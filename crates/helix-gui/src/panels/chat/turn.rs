@@ -92,6 +92,7 @@ impl ChatPanel {
         );
 
         let stream = self.stream.downgrade();
+        let scroll = self.scroll.clone();
         cx.spawn_in(w, async move |this, cx| {
             while let Some(event) = rx.recv().await {
                 use RuntimeUiEvent::*;
@@ -103,6 +104,10 @@ impl ChatPanel {
                                 ThinkingDelta(t) => s.push(&t, Delta::Thought),
                                 ResearchProgress(b) => s.research = b,
                                 _ => return,
+                            }
+                            let end = scroll.item_count();
+                            if end > 0 {
+                                scroll.remeasure_items(end - 1..end);
                             }
                             cx.notify()
                         })
@@ -152,7 +157,7 @@ impl ChatPanel {
                 let finished = std::mem::replace(&mut self.stream, next);
                 self.sessions[self.session].history.commit(finished, cx);
                 if self.auto_scroll {
-                    self.scroll.scroll_to_bottom()
+                    self.scroll.scroll_to_end()
                 }
                 self.input.update(cx, |s, cx| s.focus(w, cx));
             }

@@ -1,9 +1,12 @@
 use crate::{
     panels::inspector::{Document, InspectorPanel},
-    widgets::{button, research_banner::ResearchBanner},
+    widgets::button,
 };
 use gpui_kit::{
-    component::{ActiveTheme, IconName, Sizable, text::TextView},
+    component::{
+        ActiveTheme, IconName, Sizable,
+        text::{TextView, TextViewState},
+    },
     prelude::FluentBuilder,
     *,
 };
@@ -119,15 +122,13 @@ impl TranscriptStore {
 }
 
 pub fn markdown(
-    id: &'static str,
-    text: String,
+    state: &Entity<TextViewState>,
     inspector: &Entity<InspectorPanel>,
-    research: &ResearchBanner,
 ) -> impl IntoElement {
     let inspector = inspector.downgrade();
-    let text = research.linkify(text);
     div().w_full().min_w_0().child(
-        TextView::markdown(id, text)
+        TextView::new(state)
+            .scrollable(false)
             .on_link_click(|url, _, _, cx| {
                 if url.starts_with("https://") || url.starts_with("http://") {
                     cx.open_url(url)

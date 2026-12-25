@@ -4,7 +4,7 @@ use crate::{
     panels::chat::{ChatPanel, Tray},
     widgets::{
         button,
-        skeleton::{COLUMNS, ModelTraySkeleton},
+        skeleton::{COLUMNS, MODEL_ROW, ModelTraySkeleton},
     },
 };
 use gpui_kit::{
@@ -116,7 +116,7 @@ impl ModelTray {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(36.))
+            .h(px(MODEL_ROW))
             .text_xs()
             .when(position == self.selected, |v| v.bg(cx.theme().secondary))
             .child(
@@ -240,8 +240,10 @@ impl Render for ModelTray {
                         range.map(|i| s.row(rows[i], i, cx)).collect()
                     }),
                 )
-                .h(px(36. * f32::from(u16::try_from(len.min(8)).unwrap_or(8))))
-                .max_h(px(280.))
+                .h(px(
+                    MODEL_ROW * f32::from(u16::try_from(len.min(8)).unwrap_or(8))
+                ))
+                .max_h(px(MODEL_ROW * 8.))
                 .min_h_0(),
             )
         }

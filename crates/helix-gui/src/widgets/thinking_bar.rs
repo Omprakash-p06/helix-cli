@@ -16,17 +16,8 @@ pub enum StreamPhase {
         prompt_tokens: usize,
         started_at: Instant,
     },
-    Reasoning {
-        started_at: Instant,
-        token_count: usize,
-        raw_think: SharedString,
-        expanded: bool,
-    },
-    Generating {
-        started_at: Instant,
-        token_count: usize,
-        tok_per_sec: f32,
-    },
+    Reasoning,
+    Generating,
 }
 pub fn pulse(id: &'static str, ms: u64, delay: u64, min: f32, w: &mut Window, cx: &mut App) -> f32 {
     let Ok(track) = Keyframes::try_new([
@@ -79,13 +70,13 @@ pub fn bar(s: &ActiveStreamEntity, w: &mut Window, cx: &mut Context<ActiveStream
     if s.thought.is_empty() {
         return row;
     }
-    let label = if matches!(s.phase, StreamPhase::Reasoning { .. }) {
+    let label = if matches!(s.phase, StreamPhase::Reasoning) {
         "Thinking"
     } else {
         "Thought"
     };
     let duration = s.thought_time.unwrap_or_else(|| s.started.elapsed());
-    let count = helix_core::tokens::count_tokens(&s.thought);
+    let count = s.thought_tokens;
     let sample = Presence::new("thought-reveal", s.expanded)
         .transition(Transition::new(Duration::from_millis(180)).ease(|t| 1. - (1. - t).powi(3)))
         .sample(w, cx);
@@ -93,7 +84,7 @@ pub fn bar(s: &ActiveStreamEntity, w: &mut Window, cx: &mut Context<ActiveStream
         button(
             "reason",
             format!(
-                "{} {label} for {:.1}s ({count} tokens)",
+                "{} {label} for {:.1}s ({count} tok)",
                 if s.expanded { "▾" } else { "▸" },
                 duration.as_secs_f32()
             ),
@@ -108,8 +99,8 @@ pub fn bar(s: &ActiveStreamEntity, w: &mut Window, cx: &mut Context<ActiveStream
         let text = div()
             .id("thought-text")
             .max_h(px(140.))
-            .min_h_0()
             .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&s.thought_scroll)
             .vertical_scrollbar(&s.thought_scroll)
