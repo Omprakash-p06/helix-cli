@@ -79,7 +79,15 @@ pub fn view(s: &App, p: Pal, i: usize, t: &TurnRecord) -> El {
     }
     if t.research.total > 0 {
         let mut info = col().w_full().gap(6.).child(label(
-            format!("Research   ·   {} sources", t.research.sources.len()),
+            format!(
+                "Research   ·   {} {}",
+                t.research.sources.len(),
+                if t.research.sources.len() == 1 {
+                    "source"
+                } else {
+                    "sources"
+                }
+            ),
             p.secondary,
         ));
         for q in &t.research.queries {

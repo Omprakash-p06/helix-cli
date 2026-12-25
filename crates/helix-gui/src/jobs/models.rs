@@ -4,6 +4,10 @@ impl App {
         if let Some(j) = &self.jobs
             && self.models().is_some_and(|m| m.busy.is_none())
         {
+            if let Some(m) = self.slots.get_mut(&self.catalog) {
+                m.busy = Some("Reading model catalog".into());
+                m.error.clear()
+            }
             let bus = j.bus.clone();
             j.rt.spawn(async move {
                 let list = tokio::task::spawn_blocking(catalog)

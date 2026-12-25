@@ -97,10 +97,28 @@ impl App {
         }
     }
 }
+mod scenes;
 mod views;
 use views::view;
 fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
-    CommandRegistry::key(key).is_some_and(|a| s.command(a, tx))
+    let Some(a) = CommandRegistry::key(key) else {
+        return false;
+    };
+    use kernel::commands::Action;
+    if s.overlays.top().is_some()
+        && !matches!(
+            a,
+            Action::Escape
+                | Action::Palette
+                | Action::Models
+                | Action::Hardware
+                | Action::Help
+                | Action::Abort
+        )
+    {
+        return false;
+    }
+    s.command(a, tx)
 }
 static PIPE: std::sync::OnceLock<LifecycleScheduler<App>> = std::sync::OnceLock::new();
 pub fn run_native() -> Result<(), String> {
@@ -113,7 +131,7 @@ pub fn run_native() -> Result<(), String> {
     let spec = AppSpec {
         fonts: &[],
         families: ("Inter", "IBM Plex Mono"),
-        scenes: &[],
+        scenes: scenes::SCENES,
         setup: Some(App::setup),
         poll: Some(tick::poll),
         on_key: Some(on_key),

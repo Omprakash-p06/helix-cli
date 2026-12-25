@@ -1,0 +1,184 @@
+//! Only invoked by Rune's named scene loader. No network or disk access.
+use super::*;
+use bridge::research::{ResearchBanner, Source};
+use helix_core::{
+    context::workspace::ChangedFile,
+    model_hub::{
+        HardwareProfile, ModelRecord,
+        inventory::{Cache, ModelRow},
+    },
+};
+type Scene = (&'static str, fn(&mut App));
+pub const SCENES: &[Scene] = &[
+    ("empty", empty),
+    ("streaming_table", stream),
+    ("approval_card", approval),
+    ("diff_heavy", diff),
+    ("model_tray", models),
+];
+fn empty(s: &mut App) {
+    *s.repo = Arc::new(WorkspaceRepo {
+        name: "helix-cli".into(),
+        branch: "main".into(),
+        ..Default::default()
+    });
+}
+fn turn(role: &str, body: &str) -> TurnRecord {
+    TurnRecord {
+        role: role.into(),
+        text: body.into(),
+        ..Default::default()
+    }
+}
+fn conversation(s: &mut App, title: &str, reply: TurnRecord) {
+    empty(s);
+    *s.model = "Qwen2.5-Coder-1.5B-Q5_K_M.gguf".into();
+    *s.status = RuntimeStatus::Ready(32.5);
+    s.endpoint = "http://127.0.0.1:8080".into();
+    let repo = Arc::make_mut(&mut s.repo);
+    repo.branch = "feat/rune-desktop-ui".into();
+    s.session.threads[0].turns = vec![turn("user", title), reply];
+    for name in [
+        "Profile token latency",
+        "Review workspace changes",
+        "Check offline routing",
+    ] {
+        s.session.threads.push(Thread {
+            settled: true,
+            turns: vec![turn("user", name)],
+            ..Default::default()
+        })
+    }
+}
+fn stream(s: &mut App) {
+    let mut t = turn(
+        "assistant",
+        "Here’s how the scheduler processes a frame.\n\n| Phase | Input | Output |\n|---|---|---|\n| Ingest | Runtime events | Batch |\n| Derive | Token deltas | Text |\n| React | Changes | Dirty cells |\n| Persist | Draft | Local state |\n\nThe phase order is resolved once at startup.\n`crates/helix-gui/src/kernel/scheduler.rs`",
+    );
+    t.thought = "Review the stage dependencies and identify where changes are published.".into();
+    conversation(s, "Explain the frame scheduler", t);
+    s.session.cancel = Some(Default::default());
+}
+fn approval(s: &mut App) {
+    let mut t = turn(
+        "assistant",
+        "I’ll check the local dependency declaration against the Rune documentation [1].",
+    );
+    t.research = ResearchBanner {
+        queries: vec!["Rune desktop shell features".into()],
+        sources: Source::new(
+            "https://github.com/anomalyco/rune".into(),
+            "Rune".into(),
+            String::new(),
+        )
+        .into_iter()
+        .collect(),
+        total: 1,
+        ..Default::default()
+    };
+    t.cards.push(Card {
+        name: "read_file".into(),
+        target: "crates/helix-gui/Cargo.toml".into(),
+        state: "Pending approval",
+        output: String::new(),
+    });
+    conversation(s, "Check the Rune dependency", t);
+    let (response, _rx) = tokio::sync::oneshot::channel();
+    s.session.pending = Some(bridge::Request {
+        name: "read_file".into(),
+        args: serde_json::json!({}),
+        response,
+        cancel: Default::default(),
+    });
+}
+fn diff(s: &mut App) {
+    conversation(
+        s,
+        "Review the desktop migration",
+        turn(
+            "assistant",
+            "The workspace now uses a shared scheduler. Select a changed file to inspect its patch.\n`crates/helix-gui/src/views/chat.rs`",
+        ),
+    );
+    let repo = Arc::make_mut(&mut s.repo);
+    for (i, file) in [
+        "views/chat",
+        "views/composer",
+        "views/header",
+        "views/sidebar",
+        "views/inspector",
+        "views/turn",
+        "views/overlays",
+        "state",
+        "tick",
+        "jobs",
+        "persist",
+        "bridge",
+        "kernel/slots",
+        "kernel/commands",
+        "kernel/scheduler",
+        "kernel/overlays",
+        "jobs/actions",
+        "jobs/models",
+        "main",
+        "lib",
+        "theme",
+        "scenes",
+        "bridge/research",
+        "bridge/coalescer",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let added = i * 2 + 4;
+        let removed = i + 1;
+        repo.added += added;
+        repo.removed += removed;
+        repo.changes.push(ChangedFile {
+            path: format!("crates/helix-gui/src/{file}.rs"),
+            status: if i % 4 == 1 { "A" } else { "M" }.into(),
+            added,
+            removed,
+        });
+    }
+    s.inspector.selected = repo.changes[0].path.to_owned();
+    s.inspector.content=(1..=16).map(|i|format!("@@ -{i},2 +{i},2 @@\n- let item = records[{i}].clone();\n+ let item = records.get({i}).and_then(|row| row.visible_content()).map(render_message);\n  queue.push(item);\n")).collect();
+}
+fn models(s: &mut App) {
+    empty(s);
+    *s.status = RuntimeStatus::Ready(0.);
+    s.endpoint = "http://127.0.0.1:8080".into();
+    s.overlays
+        .0
+        .push((kernel::overlays::Overlay::ModelTray, "composer".into()));
+    if let Some(m) = s.slots.get_mut(&s.catalog) {
+        m.endpoints = vec!["http://127.0.0.1:8080".into()];
+        let hw = HardwareProfile {
+            free_disk_gb: 11.,
+            ram_gb: 2.,
+            vram_gb: 1.,
+            on_battery: true,
+            cpu_cores: 4,
+        };
+        if let Ok(records) = serde_json::from_str::<Vec<ModelRecord>>(include_str!(
+            "../../helix-core/data/model_catalog.json"
+        )) {
+            for (index, record) in records
+                .iter()
+                .filter(|r| !r.is_moe())
+                .take(3)
+                .chain(records.iter().filter(|r| r.is_moe()).take(1))
+                .enumerate()
+            {
+                let size = [23.1, 5.4, 10.5, 21.2][index];
+                m.rows.push(ModelRow::from_record(
+                    record,
+                    &hw,
+                    "Q5_K_M".into(),
+                    size,
+                    Cache::Remote,
+                ));
+            }
+        }
+    }
+}

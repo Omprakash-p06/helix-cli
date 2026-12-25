@@ -43,6 +43,8 @@ pub fn view(s: &App, p: Pal) -> El {
                 .px(22.)
                 .py(20.)
                 .gap(22.)
+                .growth(rune::GrowthSpec::default())
+                .key("messages")
                 .virtualize(100.)
                 .children(
                     thread

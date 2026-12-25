@@ -84,8 +84,8 @@ pub fn view(s: &App, p: Pal) -> El {
             if settled {
                 item = item
                     .h(26.)
-                    .center_y()
-                    .child(label(title, p.secondary).truncate_fade())
+                    .py(5.)
+                    .child(label(title, p.secondary).w_full().truncate_fade())
             } else {
                 let age = t
                     .updated

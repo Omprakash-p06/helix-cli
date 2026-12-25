@@ -20,6 +20,9 @@ impl App {
     }
     pub fn submit(&mut self, tx: &mut rune::Tx) {
         let prompt = self.filters.draft.text.trim().to_owned();
+        if self.overlays.top().is_some() {
+            return;
+        }
         if prompt.is_empty() || self.session.cancel.is_some() {
             return;
         }
@@ -53,7 +56,15 @@ impl App {
         let turn = Turn {
             endpoint: self.endpoint.clone(),
             model: self.model.to_string(),
-            messages: thread.turns.clone(),
+            messages: thread
+                .turns
+                .iter()
+                .map(|t| TurnRecord {
+                    role: t.role.to_owned(),
+                    text: t.text.to_owned(),
+                    ..Default::default()
+                })
+                .collect(),
             web: *self.web,
             tools: ToolsMode::Auto,
             repo: Arc::clone(&self.repo),

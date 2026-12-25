@@ -49,7 +49,7 @@ pub fn view(s: &App, p: Pal, w: f32) -> El {
     } else {
         repo.changes.iter().map(|f| (&f.path, Some(f))).collect()
     };
-    if paths.is_empty() {
+    if paths.is_empty() && i.selected.is_empty() {
         return pane.child(
             label(
                 if i.files {
@@ -62,16 +62,19 @@ pub fn view(s: &App, p: Pal, w: f32) -> El {
             .padding(16.),
         );
     }
+    let file_height = f32::from(u16::try_from(paths.len().min(9)).unwrap_or(9)) * 24.;
     let mut files = col().key("files").w_full().scroll(ScrollSpec {
         stick_bottom: false,
     });
     files = if i.selected.is_empty() {
         files.grow(1.).shrink()
     } else {
-        files.h(216.).shrink()
+        files.h(file_height).shrink()
     };
     let rows = col()
         .w_full()
+        .growth(rune::GrowthSpec::default())
+        .key("file-rows")
         .virtualize(24.)
         .children(paths.into_iter().enumerate().map(|(idx, (path, info))| {
             let selected = *path == i.selected;
@@ -164,7 +167,10 @@ pub fn view(s: &App, p: Pal, w: f32) -> El {
     if !s.panes.wrap {
         code = code.scroll_xy()
     }
-    let mut lines = col().key("lines").virtualize(20.);
+    let mut lines = col()
+        .key("lines")
+        .growth(rune::GrowthSpec::default())
+        .virtualize(20.);
     if s.panes.wrap {
         lines = lines.w_full()
     }

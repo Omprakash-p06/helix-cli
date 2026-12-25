@@ -1,0 +1,121 @@
+//! Real Rune renderer. Run with cargo test -p helix-gui --test rune_scenes.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+fn capture(dir: &Path, name: &str, script: Option<Value>) -> Result<Value> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_helix-gui"));
+    cmd.args(["--scene", name, "--scale", "1"]);
+    let tree = if let Some(events) = script {
+        let input = dir.join(format!("{name}.input.json"));
+        fs::write(&input, serde_json::to_vec(&events)?)?;
+        cmd.arg("--script").arg(input).args(["--at", "0.8"]);
+        dir.join(format!("{name}.after.json"))
+    } else {
+        cmd.arg("--snap")
+            .arg(dir.join(format!("{name}.png")))
+            .arg("--settle");
+        dir.join(format!("{name}.json"))
+    };
+    let result = cmd.arg("--tree").arg(&tree).output()?;
+    assert!(
+        result.status.success(),
+        "{name}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(serde_json::from_slice(&fs::read(tree)?)?)
+}
+fn rect(tree: &Value, id: &str) -> Value {
+    tree["elements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|el| el["path"].as_str().and_then(|p| p.rsplit('/').next()) == Some(id))
+        .map_or(Value::Null, |el| el["rect"].clone())
+}
+#[test]
+fn workstation_geometry_and_interactions() -> Result<()> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/rune-snaps");
+    fs::create_dir_all(&dir)?;
+    for (name, events) in [
+        (
+            "empty",
+            json!([{"t":0.1,"type":"key","name":"m","cmd":true},{"t":0.25,"type":"key","name":"k","cmd":true},{"t":0.45,"type":"key","name":"Escape"}]),
+        ),
+        (
+            "streaming_table",
+            json!([{"t":0.1,"type":"tap","key":"thought-1"}]),
+        ),
+        (
+            "approval_card",
+            json!([{"t":0.1,"type":"key","name":"Escape"}]),
+        ),
+        (
+            "diff_heavy",
+            json!([{"t":0.1,"type":"wheel","x":1050,"y":430,"dx":-120,"dy":0}]),
+        ),
+        (
+            "model_tray",
+            json!([{"t":0.1,"type":"tap","key":"filter"},{"t":0.25,"type":"type","text":"DeepSeek","every":0.02}]),
+        ),
+    ] {
+        let first = capture(&dir, name, None)?;
+        let after = capture(&dir, name, Some(events))?;
+        for (key, expected) in [
+            ("header", [0., 0., 1280., 36.]),
+            ("header-left", [0., 0., 240., 36.]),
+            ("header-center", [241., 0., 658., 36.]),
+            ("header-right", [900., 0., 380., 36.]),
+            ("sidebar", [0., 37., 240., 763.]),
+            ("chat", [241., 37., 658., 763.]),
+            ("inspector", [900., 37., 380., 763.]),
+            ("inspector-head", [900., 37., 380., 32.]),
+        ] {
+            assert_eq!(rect(&first, key), json!(expected), "{name}: {key}")
+        }
+        let active = rect(&first, "thread-0");
+        assert_eq!(
+            rect(&first, "settled")[1].as_f64().ok_or("no history")?
+                - active[1].as_f64().ok_or("no active row")?
+                - active[3].as_f64().ok_or("no row height")?,
+            3.
+        );
+        let content = first.to_string();
+        assert!(!content.contains("Local runtime offline"));
+        match name {
+            "empty" => {
+                assert!(!rect(&after, "filter").is_null());
+                assert!(rect(&after, "commands").is_null());
+            }
+            "streaming_table" => {
+                assert!(content.contains("Qwen2.5 Coder 1.5B · Q5_K_M"));
+                assert!(after.to_string().contains("Review the stage dependencies"));
+            }
+            "approval_card" => {
+                assert!(!rect(&first, "approve").is_null());
+                assert!(after.to_string().contains("Denied"))
+            }
+            "diff_heavy" => {
+                for n in 0..9 {
+                    assert_eq!(
+                        rect(&first, &format!("file-{n}")),
+                        json!([900., 70. + 24. * f64::from(n), 380., 24.])
+                    )
+                }
+                assert_eq!(rect(&first, "code"), json!([900., 320., 380., 480.]));
+                assert_eq!(rect(&after, "line-2")[0], 780.);
+                assert_eq!(rect(&first, "line-2")[0], 900.);
+            }
+            "model_tray" => {
+                assert!(content.contains("Low Disk") && content.contains("SSD MoE"));
+                assert!(rect(&after, "model-0").is_null());
+                assert!(!rect(&after, "model-2").is_null())
+            }
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
+}

@@ -116,6 +116,7 @@ pub struct Filters {
     pub threads: rune::TextEdit,
     pub models: rune::TextEdit,
     pub commands: rune::TextEdit,
+    pub composer_focused: bool,
     pub folded: bool,
     pub changed_only: bool,
 }

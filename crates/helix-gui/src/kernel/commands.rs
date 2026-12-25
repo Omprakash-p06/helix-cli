@@ -74,7 +74,12 @@ impl App {
             Hardware => self.overlays.toggle(TelemetryPopover, tx),
             Help => self.overlays.toggle(ShortcutsSheet, tx),
             Sidebar => self.panes.hide_left = !self.panes.hide_left,
-            Diff => self.panes.hide_right = !self.panes.hide_right,
+            Diff => {
+                self.panes.hide_right = !self.panes.hide_right;
+                if self.panes.hide_right {
+                    self.inspector.expanded = false
+                }
+            }
             Wrap => self.panes.wrap = !self.panes.wrap,
             Web => self.web.cycle(),
             Approve => {

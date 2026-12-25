@@ -80,21 +80,53 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .unwrap_or([1280., 800.]);
     let left = !s.panes.hide_left && width >= 820. && !s.inspector.expanded;
     let right = !s.panes.hide_right && width >= 700.;
-    let rw = if s.inspector.expanded {
+    let rw: f32 = if s.inspector.expanded {
         (width - 340.).max(380.)
     } else {
         380.
     };
     let mut body = row().w_full().grow(1.).shrink();
     if left {
-        body = body.child(sidebar::view(s, p)).child(divider(p))
+        let threads = s
+            .session
+            .threads
+            .iter()
+            .map(|t| {
+                (
+                    t.title(),
+                    t.settled,
+                    t.updated.map(|v| v.elapsed().as_secs() / 60),
+                )
+            })
+            .collect::<Vec<_>>();
+        let revision = (
+            threads,
+            s.session.index,
+            rune::Tracked::version(&s.repo),
+            rune::Tracked::version(&s.status),
+            rune::Tracked::version(&s.filters),
+        );
+        body = body
+            .child(rune::memo("sidebar", revision, || sidebar::view(s, p)))
+            .child(divider(p))
     }
     body = body.child(chat::view(s, p));
     if right {
-        body = body.child(divider(p)).child(inspector::view(s, p, rw))
+        let revision = (
+            rune::Tracked::version(&s.inspector),
+            rune::Tracked::version(&s.repo),
+            s.panes.wrap,
+            rw.to_bits(),
+        );
+        body = body
+            .child(divider(p))
+            .child(rune::memo("inspector", revision, || {
+                inspector::view(s, p, rw)
+            }))
     }
     let mut root = col()
         .key("root")
+        .on_key_preview(crate::on_key)
         .w_full()
         .h_full()
         .fill(p.base)

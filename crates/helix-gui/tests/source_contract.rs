@@ -33,7 +33,11 @@ fn enforce_presentation_contract() -> std::io::Result<()> {
             }
             if !path.ends_with("theme.rs") {
                 assert!(
-                    !src.contains("rgb(0x"),
+                    !src.contains("0x")
+                        && !src
+                            .as_bytes()
+                            .windows(7)
+                            .any(|w| w[0] == b'#' && w[1..].iter().all(u8::is_ascii_hexdigit)),
                     "inline color in {}",
                     path.display()
                 );
@@ -42,4 +46,15 @@ fn enforce_presentation_contract() -> std::io::Result<()> {
         Ok(())
     }
     visit(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
+}
+
+#[test]
+fn app_field_budget() {
+    let app = include_str!("../src/lib.rs")
+        .split_once("pub struct App {")
+        .and_then(|(_, s)| s.split_once('}'))
+        .map(|(body, _)| body)
+        .unwrap_or_default();
+    let fields = app.lines().filter(|l| l.contains(':')).count();
+    assert!((1..=20).contains(&fields), "Root has {fields} fields");
 }

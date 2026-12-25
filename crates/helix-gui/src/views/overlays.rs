@@ -18,9 +18,16 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
     let mut pos = ((w - width) / 2., 65.);
     match o {
         Overlay::ModelTray => {
-            let y = (h - 490.).max(10.);
+            let rows = s.models().map_or(0, |m| m.rows.len().min(6));
+            let extra = s.models().map_or(0, |m| {
+                m.endpoints.len() + usize::from(m.busy.is_some()) + usize::from(!m.error.is_empty())
+            });
+            let height = 96.
+                + 48. * f32::from(u16::try_from(rows.max(1)).unwrap_or(6))
+                + 24. * f32::from(u16::try_from(extra).unwrap_or(1));
+            let y = (h - height - 125.).max(10.);
             pos = ((w - rw - width - 20.).max(12.), y);
-            panel = panel.h((h - y - 78.).max(130.)).child(
+            panel = panel.h((h - y - 125.).max(130.)).child(
                 text_input(&s.filters.models, BODY)
                     .key("filter")
                     .label("Filter models")
@@ -52,7 +59,11 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
                     panel = panel.child(label(m.error.to_owned(), p.red).wrap())
                 }
                 let query = s.filters.models.text.to_lowercase();
-                let mut list = col().w_full().virtualize(48.);
+                let mut list = col()
+                    .w_full()
+                    .growth(rune::GrowthSpec::default())
+                    .key("model-rows")
+                    .virtualize(48.);
                 let mut count = 0;
                 for (i, r) in m.rows.iter().enumerate().filter(|(_, r)| {
                     format!("{} {}", r.name, r.quant)
@@ -110,11 +121,17 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
         }
         Overlay::TelemetryPopover => {
             pos = (10., (h - 232.).max(8.));
-            panel = panel.child(text("Hardware").font(BOLD).color(p.text));
+            panel = panel
+                .key("telemetry")
+                .focusable(true)
+                .child(text("Hardware").font(BOLD).color(p.text));
             if let Some(hw) = s.models().and_then(|m| m.hardware.as_ref()) {
                 let d = &hw.hardware;
                 for t in [
-                    format!("VRAM    {:.1} GB", d.vram_gb),
+                    hw.available_vram_gb.map_or_else(
+                        || format!("VRAM    {:.1} GB", d.vram_gb),
+                        |free| format!("VRAM    {free:.1} GB free / {:.1} GB", d.vram_gb),
+                    ),
                     format!(
                         "RAM     {:.1} GB free / {:.1} GB",
                         hw.available_ram_gb, d.ram_gb
@@ -151,7 +168,10 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
                 );
                 s.filters.commands.text.to_lowercase()
             } else {
-                panel = panel.child(text("Keyboard shortcuts").font(BOLD).color(p.text));
+                panel = panel
+                    .key("shortcuts")
+                    .focusable(true)
+                    .child(text("Keyboard shortcuts").font(BOLD).color(p.text));
                 String::new()
             };
             for &(a, name, key) in COMMANDS {

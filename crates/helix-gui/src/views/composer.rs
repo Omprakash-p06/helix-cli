@@ -32,6 +32,7 @@ pub fn view(s: &App, p: Pal) -> El {
         .h(42.)
         .color(p.text)
         .placeholder("Ask anything. @ files, $ skills, / commands", p.muted)
+        .on_focus_change(|s: &mut App, focused, _| s.filters.composer_focused = focused)
         .on_edit(|s: &mut App| &mut s.filters.draft)
         .on_submit(|s: &mut App, tx| s.submit(tx));
     let tools = row()
@@ -60,9 +61,18 @@ pub fn view(s: &App, p: Pal) -> El {
                 .shrink()
                 .child(status(s, p))
                 .child(
-                    label(readable(&s.model), p.secondary)
-                        .shrink()
-                        .truncate_fade(),
+                    label(
+                        match &*s.status {
+                            RuntimeStatus::Starting(n) => format!("Starting {}", readable(n)),
+                            RuntimeStatus::Ready(_) if *s.model == "local" => {
+                                "Local runtime".into()
+                            }
+                            _ => readable(&s.model),
+                        },
+                        p.secondary,
+                    )
+                    .shrink()
+                    .truncate_fade(),
                 )
                 .child(label("⌄", p.muted))
                 .on_press(move |s: &mut App, tx: &mut Tx| {
@@ -108,7 +118,14 @@ pub fn view(s: &App, p: Pal) -> El {
             .py(10.)
             .radius(14.)
             .fill(p.surface)
-            .border(1., p.border)
+            .border(
+                1.,
+                if s.filters.composer_focused {
+                    p.focus
+                } else {
+                    p.border
+                },
+            )
             .child(field)
             .child(tools),
     )
