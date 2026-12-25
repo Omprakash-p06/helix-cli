@@ -4,30 +4,15 @@ version.workspace = true
 edition.workspace = true
 repository = "https://github.com/Omprakash-p06/helix-cli"
 
-# Phase 3 (v2.2.0): GPUI desktop shell. Excluded from `default-members` in the
-# root Cargo.toml so CLI/core builds never pull in Wayland/X11/Vulkan crates.
-
 [dependencies]
 helix-core = { path = "../helix-core" }
-gpui-kit = { version = "1.1", features = ["tree-sitter-rust","tree-sitter-diff"] }
-async-trait.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tracing.workspace = true
-url.workspace = true
+rune = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec", default-features = false, features = ["desktop-shell","embedded-fonts","partial-damage","retained-paint","cpu-boot","text-full","text-edit","virtual-list","json","png","tooling","accessibility","wgsl-compiler"] }
 
-[features]
-driver = ["gpui-kit/driver"]
-
-[dev-dependencies]
-gpui-kit = { version = "1.1", features = ["test-support"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec", default-features = false, features = ["x11","gles"] }
 
 [lints]
 workspace = true
 
-# Excluded from cargo-dist releases: helix-gui ships as a separate optional
-# download so release runners never need GPUI system libraries.
 [package.metadata.dist]
 dist = false
