@@ -5,6 +5,12 @@ edition.workspace = true
 repository = "https://github.com/Omprakash-p06/helix-cli"
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+async-trait.workspace = true
 helix-core = { path = "../helix-core" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec", default-features = false, features = ["desktop-shell","embedded-fonts","partial-damage","retained-paint","cpu-boot","text-full","text-edit","virtual-list","json","png","tooling","accessibility","wgsl-compiler"] }
 

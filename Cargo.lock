@@ -2223,8 +2223,14 @@ dependencies = [
 name = "helix-gui"
 version = "2.2.0"
 dependencies = [
+ "async-trait",
  "helix-core",
  "rune",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "url",
 ]
 
 [[package]]

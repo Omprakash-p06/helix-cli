@@ -1,4 +1,4 @@
 #![forbid(unsafe_code)]
-fn main() {
+fn main() -> Result<(), String> {
     helix_gui::run_native()
 }
