@@ -43,6 +43,7 @@ pub fn view(s: &App, p: Pal) -> El {
             button("attach", "Attach a workspace file", "+", p).on_press(|s: &mut App| {
                 s.panes.hide_right = false;
                 s.inspector.files = true;
+                s.inspector.collapsed = false;
                 s.inspector.selected.clear()
             }),
         )
@@ -74,18 +75,21 @@ pub fn view(s: &App, p: Pal) -> El {
                     .shrink()
                     .truncate_fade(),
                 )
-                .child(label("⌄", p.muted))
+                .child(icon("⌄", p.muted))
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     s.command(Action::Models, tx);
                 }),
         )
         .child(
-            el().key("web")
+            row()
+                .gap(4.)
+                .key("web")
                 .role("button")
                 .label("Web research")
                 .center()
                 .h(26.)
-                .child(label(format!("◎ {:?}", *s.web), p.secondary))
+                .child(icon("◎", p.secondary))
+                .child(label(format!("{:?}", *s.web), p.secondary))
                 .on_press(|s: &mut App| s.web.cycle()),
         )
         .child(
@@ -96,11 +100,11 @@ pub fn view(s: &App, p: Pal) -> El {
                 .radius(13.)
                 .center()
                 .fill(if ready || busy { p.text } else { p.border })
-                .child(
-                    text(if busy { "■" } else { "↑" })
-                        .font(rune::TextStyle::new(17., 600.))
-                        .color(if ready || busy { p.base } else { p.secondary }),
-                )
+                .child(if busy {
+                    el().size(9., 9.).radius(1.).fill(p.base)
+                } else {
+                    icon("↑", if ready { p.base } else { p.secondary })
+                })
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     if busy {
                         s.command(Action::Abort, tx);

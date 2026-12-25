@@ -79,15 +79,25 @@ pub fn view(s: &App, p: Pal, i: usize, t: &TurnRecord) -> El {
     }
     if t.research.total > 0 {
         let mut info = col().w_full().gap(6.).child(label(
-            format!(
-                "Research   ·   {} {}",
-                t.research.sources.len(),
-                if t.research.sources.len() == 1 {
-                    "source"
+            if t.research.sources.is_empty() {
+                if t.research.unavailable {
+                    "Web unavailable · answering locally".into()
+                } else if t.research.elapsed.is_some() {
+                    "No usable web results · answering locally".into()
                 } else {
-                    "sources"
+                    "Searching the web…".into()
                 }
-            ),
+            } else {
+                format!(
+                    "Research   ·   {} {}",
+                    t.research.sources.len(),
+                    if t.research.sources.len() == 1 {
+                        "source"
+                    } else {
+                        "sources"
+                    }
+                )
+            },
             p.secondary,
         ));
         for q in &t.research.queries {
@@ -96,14 +106,19 @@ pub fn view(s: &App, p: Pal, i: usize, t: &TurnRecord) -> El {
         for (j, src) in t.research.sources.iter().enumerate() {
             let url = src.url.to_owned();
             info = info.child(
-                label(format!("[{}]  {}", j + 1, src.domain), p.link)
-                    .key(format!("cite-{i}-{j}"))
-                    .role("link")
-                    .on_press(move |s: &mut App, tx: &mut Tx| {
-                        if let Err(e) = tx.open_url(&url) {
-                            s.session.error = format!("{e:?}")
-                        }
-                    }),
+                label(
+                    format!("[{}]  {}  ·  {}", j + 1, src.domain, src.title),
+                    p.link,
+                )
+                .w_full()
+                .truncate_fade()
+                .key(format!("cite-{i}-{j}"))
+                .role("link")
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    if let Err(e) = tx.open_url(&url) {
+                        s.session.error = format!("{e:?}")
+                    }
+                }),
             )
         }
         v = v.child(info)

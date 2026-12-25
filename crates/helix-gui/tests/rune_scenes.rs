@@ -108,6 +108,36 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                 assert_eq!(rect(&first, "code"), json!([900., 320., 380., 480.]));
                 assert_eq!(rect(&after, "line-2")[0], 780.);
                 assert_eq!(rect(&first, "line-2")[0], 900.);
+                for id in ["search-icon", "thread-search", "filter-threads", "new"] {
+                    let bounds = rect(&first, id);
+                    assert_eq!(
+                        bounds[1].as_f64().ok_or("missing y")?
+                            + bounds[3].as_f64().ok_or("missing height")? / 2.,
+                        57.,
+                        "{id}"
+                    );
+                }
+                let collapsed = capture(
+                    &dir,
+                    name,
+                    Some(json!([
+                        {"t":0.1,"type":"tap","key":"collapse"},
+                        {"t":0.3,"type":"tap","key":"filter-threads"}
+                    ])),
+                )?;
+                assert!(rect(&collapsed, "files").is_null());
+                assert!(rect(&collapsed, "settled").is_null());
+                assert_eq!(rect(&collapsed, "code"), json!([900., 104., 380., 696.]));
+                let browse = capture(
+                    &dir,
+                    name,
+                    Some(json!([
+                        {"t":0.1,"type":"tap","key":"collapse"},
+                        {"t":0.3,"type":"tap","key":"browse"}
+                    ])),
+                )?;
+                assert!(browse.to_string().contains("Workspace"));
+                assert!(rect(&browse, "code").is_null());
             }
             "model_tray" => {
                 assert!(content.contains("Low Disk") && content.contains("SSD MoE"));

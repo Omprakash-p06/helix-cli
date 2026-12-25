@@ -84,15 +84,35 @@ pub fn view(s: &App, p: Pal, [left, right]: [bool; 2], rw: f32) -> El {
                 .child(
                     button("browse", "Browse files", "+", p).on_press(|s: &mut App| {
                         s.inspector.files = true;
+                        s.inspector.collapsed = false;
                         s.inspector.selected.clear()
                     }),
                 )
                 .child(spacer())
                 .child(
-                    button("expand", "Expand diff", "↗", p)
-                        .on_press(|s: &mut App| s.inspector.expanded = !s.inspector.expanded),
+                    button(
+                        "expand",
+                        if s.inspector.expanded {
+                            "Restore diff"
+                        } else {
+                            "Expand diff"
+                        },
+                        if s.inspector.expanded {
+                            "restore"
+                        } else {
+                            "↗"
+                        },
+                        p,
+                    )
+                    .on_press(|s: &mut App| s.inspector.expanded = !s.inspector.expanded),
                 )
-                .child(action("wrap", "Wrap lines", "↵", p, Action::Wrap))
+                .child(
+                    action("wrap", "Wrap lines", "↵", p, Action::Wrap).fill(if s.panes.wrap {
+                        p.border
+                    } else {
+                        p.base
+                    }),
+                )
                 .child(action("close", "Close pane", "×", p, Action::Diff)),
         )
     }

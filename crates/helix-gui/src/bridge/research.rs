@@ -1,10 +1,7 @@
 use super::RuntimeUiEvent;
-use helix_core::agent_core::web_research::{EvidenceStore, WebResearchPipeline};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
-use tokio::sync::{Mutex, mpsc};
+use helix_core::agent_core::web_research::{EvidenceStore, FreshnessClassifier, search};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub enum WebMode {
     #[default]
@@ -48,58 +45,132 @@ pub struct ResearchBanner {
     pub queries: Vec<String>,
     pub total: usize,
     pub elapsed: Option<Duration>,
-    pub expanded: bool,
+    pub unavailable: bool,
 }
 pub(crate) async fn research(
     mode: WebMode,
     prompt: &str,
     tx: &mpsc::Sender<RuntimeUiEvent>,
 ) -> Result<String, String> {
-    if mode == WebMode::Off {
+    if !should_search(mode, prompt)? {
         return Ok(String::new());
     }
-    let pipeline = WebResearchPipeline::new();
-    let store = EvidenceStore::in_memory().map_err(|e| e.to_string())?;
-    if mode == WebMode::Auto && !pipeline.classifier.needs_live_search(prompt, &store) {
-        return Ok(String::new());
-    }
-    let store = Arc::new(Mutex::new(store));
-    let tasks = pipeline.planner.plan(prompt);
     let started = Instant::now();
     let mut banner = ResearchBanner {
-        total: tasks.len(),
+        total: 1,
+        queries: vec![prompt.into()],
         ..Default::default()
     };
-    for task in tasks {
-        if !banner.queries.contains(&task.query_hint) {
-            banner.queries.push(task.query_hint.clone())
+    tx.send(RuntimeUiEvent::ResearchProgress(banner.clone()))
+        .await
+        .map_err(|e| e.to_string())?;
+    match search::snippets(prompt).await {
+        Ok(hits) => {
+            banner.sources = hits
+                .into_iter()
+                .filter_map(|hit| Source::new(hit.url, hit.title, hit.snippet))
+                .collect()
         }
-        tx.send(RuntimeUiEvent::ResearchProgress(banner.clone()))
-            .await
-            .map_err(|e| e.to_string())?;
-        pipeline
-            .pool
-            .run(vec![task], Arc::clone(&store))
-            .await
-            .map_err(|e| e.to_string())?;
-        banner.sources = store
-            .lock()
-            .await
-            .sources()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter_map(|(url, title, text)| Source::new(url, title, text))
-            .collect();
+        Err(_) => banner.unavailable = true,
     }
     banner.elapsed = Some(started.elapsed());
-    let evidence = banner
+    let evidence: String = banner
         .sources
         .iter()
         .enumerate()
-        .map(|(i, s)| format!("[{}] {}\n{}\n", i + 1, s.domain, s.snippet))
+        .map(|(i, s)| {
+            format!(
+                "[{}] {} {}\n",
+                i + 1,
+                s.domain,
+                serde_json::json!([s.title, s.snippet])
+            )
+        })
         .collect();
     tx.send(RuntimeUiEvent::ResearchProgress(banner))
         .await
         .map_err(|e| e.to_string())?;
+    if evidence.is_empty() {
+        return Ok(
+            "No web results were available. Do not invent citations or claim live verification."
+                .into(),
+        );
+    }
     Ok(evidence)
+}
+
+pub(super) fn has_file_reference(prompt: &str) -> bool {
+    prompt
+        .split_whitespace()
+        .any(|part| part.starts_with('@') && part.len() > 1)
+}
+
+fn should_search(mode: WebMode, prompt: &str) -> Result<bool, String> {
+    let lower = prompt.trim().to_lowercase();
+    let words = lower.trim_matches(|c: char| !c.is_alphanumeric());
+    if mode == WebMode::Off
+        || has_file_reference(prompt)
+        || matches!(
+            words,
+            "" | "hi"
+                | "hey"
+                | "hello"
+                | "hey there"
+                | "hi there"
+                | "hello there"
+                | "thanks"
+                | "thank you"
+                | "ok"
+                | "okay"
+                | "bye"
+                | "good morning"
+                | "good evening"
+        )
+    {
+        return Ok(false);
+    }
+    if mode == WebMode::On
+        || [
+            "search the web",
+            "web search",
+            "search online",
+            "look up ",
+            "search for ",
+        ]
+        .iter()
+        .any(|term| lower.starts_with(term))
+    {
+        return Ok(true);
+    }
+    let store = EvidenceStore::in_memory().map_err(|e| e.to_string())?;
+    Ok(FreshnessClassifier::new().needs_live_search(prompt, &store))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn greetings_stay_local_even_with_web_on() {
+        for prompt in [
+            "Check @Dockerfile",
+            "hey",
+            "  Hey! ",
+            "Hello there.",
+            "thanks!",
+        ] {
+            assert_eq!(should_search(WebMode::On, prompt), Ok(false));
+        }
+        assert_eq!(
+            should_search(WebMode::Off, "search online for C++"),
+            Ok(false)
+        );
+        assert_eq!(
+            should_search(WebMode::Auto, "search online for C++"),
+            Ok(true)
+        );
+        assert_eq!(
+            should_search(WebMode::On, "hey, what's new in Rust?"),
+            Ok(true)
+        );
+    }
 }

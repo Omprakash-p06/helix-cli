@@ -104,6 +104,7 @@ pub enum RuntimeStatus {
 }
 #[derive(Debug, Default)]
 pub struct Inspector {
+    pub collapsed: bool,
     pub files: bool,
     pub selected: String,
     pub content: String,

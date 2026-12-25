@@ -14,16 +14,13 @@ pub fn view(s: &App, p: Pal, w: f32) -> El {
                 .key("changes-files")
                 .role("button")
                 .label("Switch files and changes")
-                .child(label(
-                    if i.files {
-                        "Files  ⌄"
-                    } else {
-                        "Changes  ⌄"
-                    },
-                    p.text,
-                ))
+                .center_y()
+                .gap(3.)
+                .child(label(if i.files { "Files" } else { "Changes" }, p.text))
+                .child(icon("⌄", p.secondary))
                 .on_press(|s: &mut App| {
                     s.inspector.files = !s.inspector.files;
+                    s.inspector.collapsed = false;
                     s.inspector.selected.clear()
                 }),
         )
@@ -33,10 +30,18 @@ pub fn view(s: &App, p: Pal, w: f32) -> El {
         ))
         .child(spacer())
         .child(stats(repo, p))
-        .child(action("line-wrap", "Toggle wrapping", "↵", p, Action::Wrap))
         .child(
-            button("collapse", "Collapse file", "⌃", p)
-                .on_press(|s: &mut App| s.inspector.selected.clear()),
+            button(
+                "collapse",
+                if i.collapsed {
+                    "Show file list"
+                } else {
+                    "Hide file list"
+                },
+                if i.collapsed { "⌄" } else { "⌃" },
+                p,
+            )
+            .on_press(|s: &mut App| s.inspector.collapsed = !s.inspector.collapsed),
         );
     let mut pane = col()
         .key("inspector")
@@ -49,6 +54,9 @@ pub fn view(s: &App, p: Pal, w: f32) -> El {
     } else {
         repo.changes.iter().map(|f| (&f.path, Some(f))).collect()
     };
+    if i.collapsed && i.selected.is_empty() {
+        return pane;
+    }
     if paths.is_empty() && i.selected.is_empty() {
         return pane.child(
             label(
@@ -123,7 +131,9 @@ pub fn view(s: &App, p: Pal, w: f32) -> El {
             }
             r
         }));
-    pane = pane.child(files.child(rows));
+    if !i.collapsed {
+        pane = pane.child(files.child(rows));
+    }
     if i.selected.is_empty() {
         return pane;
     }

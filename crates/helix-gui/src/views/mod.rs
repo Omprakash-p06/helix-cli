@@ -12,7 +12,9 @@ use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, row, text, text_input, tok::m
 mod chat;
 mod composer;
 mod header;
+mod icons;
 mod inspector;
+use icons::icon;
 mod overlays;
 mod sidebar;
 mod turn;
@@ -38,11 +40,7 @@ fn button(key: &str, name: &str, glyph: &str, p: Pal) -> El {
         .radius(6.)
         .hover(p.hover)
         .motion(motion::SNAPPY)
-        .child(
-            text(glyph.to_owned())
-                .color(p.secondary)
-                .font(rune::TextStyle::new(16., 500.)),
-        )
+        .child(icon(glyph, p.secondary))
 }
 fn action(key: &str, name: &str, glyph: &str, p: Pal, a: Action) -> El {
     button(key, name, glyph, p).on_press(move |s: &mut App, tx: &mut Tx| {

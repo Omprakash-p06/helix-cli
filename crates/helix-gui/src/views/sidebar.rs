@@ -7,7 +7,7 @@ pub fn view(s: &App, p: Pal) -> El {
         .px(10.)
         .gap(6.)
         .center_y()
-        .child(label("⌕", p.secondary))
+        .child(icon("search", p.secondary).key("search-icon"))
         .child(
             text_input(&f.threads, BODY)
                 .key("thread-search")
@@ -16,12 +16,22 @@ pub fn view(s: &App, p: Pal) -> El {
                 .color(p.text)
                 .grow(1.)
                 .shrink()
-                .h(28.)
+                .h(18.)
                 .on_edit(|s: &mut App| &mut s.filters.threads),
         )
         .child(
-            button("filter-threads", "Show only active threads", "≡", p)
-                .on_press(|s: &mut App| s.filters.changed_only = !s.filters.changed_only),
+            button(
+                "filter-threads",
+                if f.changed_only {
+                    "Show settled threads"
+                } else {
+                    "Show only active threads"
+                },
+                "≡",
+                p,
+            )
+            .fill(if f.changed_only { p.border } else { p.base })
+            .on_press(|s: &mut App| s.filters.changed_only = !s.filters.changed_only),
         )
         .child(action("new", "New thread", "+", p, Action::New));
     let mut list = col().w_full().px(8.).gap(3.);
@@ -40,14 +50,9 @@ pub fn view(s: &App, p: Pal) -> El {
                     .px(6.)
                     .center_y()
                     .hover(p.hover)
-                    .child(label(
-                        if f.folded {
-                            "›   Settled"
-                        } else {
-                            "⌄   Settled"
-                        },
-                        p.secondary,
-                    ))
+                    .gap(4.)
+                    .child(icon(if f.folded { "›" } else { "⌄" }, p.secondary))
+                    .child(label("Settled", p.secondary))
                     .on_press(|s: &mut App| s.filters.folded = !s.filters.folded),
             );
             if f.folded {
