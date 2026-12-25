@@ -6,8 +6,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use helix_core::model_hub::ranker::rank_catalog;
 use helix_core::model_hub::{
-    DownloadRequest, ModelCatalog, detect_hardware, download_model, fetch_orchestration_spec,
-    hf_token, models_dir,
+    DownloadRequest, ModelCatalog, download_model, fetch_orchestration_spec,
+    governor::HardwareGovernor, hf_token, models_dir,
 };
 use serde_json::{Value, json};
 
@@ -56,7 +56,7 @@ fn load_catalog() -> Result<ModelCatalog> {
 fn list(output: Output) -> Result<()> {
     let catalog = load_catalog()?;
     let records = catalog.list_models()?;
-    let hardware = detect_hardware();
+    let hardware = HardwareGovernor::probe().headroom();
     let ranked = rank_catalog(&hardware, &records);
 
     if output.is_json() {
@@ -157,6 +157,7 @@ async fn pull(repo_id: &str, quant: &str, output: Output) -> Result<()> {
         .get_model(repo_id)?
         .with_context(|| format!("{repo_id} is not in the catalog; run `helix models sync`"))?;
     let request = DownloadRequest::from_record(&record, quant)?;
+    drop(catalog);
     let outcome = download_model(request, |_| {}, Default::default()).await?;
 
     if output.is_json() {

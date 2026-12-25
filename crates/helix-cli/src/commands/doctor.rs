@@ -1,7 +1,7 @@
 //! `helix doctor`: environment, catalog, and runtime health checks.
 
 use anyhow::Result;
-use helix_core::model_hub::{ModelCatalog, detect_hardware};
+use helix_core::model_hub::{ModelCatalog, governor::HardwareGovernor};
 use helix_core::runtime::{
     LLAMA_SERVER_BIN, MagnitudeRuntime, ProbeReport, ToolCalling, detect_existing_endpoint,
     find_runtime_binary, install_llama_server, verify_tool_calling,
@@ -47,7 +47,17 @@ impl Check {
 pub async fn run(args: DoctorArgs) -> Result<i32> {
     let mut checks = Vec::new();
 
-    let hardware = detect_hardware();
+    let governor = HardwareGovernor::probe();
+    let hardware = &governor.hardware;
+    let plan = governor.plan();
+    checks.push(Check::new(
+        "execution",
+        Status::Ok,
+        format!(
+            "{} threads, {:.1} GB available RAM, throttled={}",
+            plan.threads, governor.available_ram_gb, plan.throttled
+        ),
+    ));
     checks.push(Check::new(
         "hardware",
         Status::Ok,
@@ -83,12 +93,9 @@ pub async fn run(args: DoctorArgs) -> Result<i32> {
     }
 
     let runtime = MagnitudeRuntime::new();
-    let mut endpoint = runtime.endpoint().to_string();
-    let mut healthy = runtime.is_healthy().await;
-    if !healthy && let Some(existing) = detect_existing_endpoint().await {
-        endpoint = existing;
-        healthy = true;
-    }
+    let discovered = detect_existing_endpoint().await;
+    let healthy = discovered.is_some();
+    let endpoint = discovered.unwrap_or_else(|| runtime.endpoint().to_owned());
 
     if args.install_runtime {
         if healthy {

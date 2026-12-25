@@ -13,8 +13,7 @@ use serde_json::{Value, json};
 use crate::cli::{self, Cli};
 use crate::commands;
 use helix_core::runtime::client::{
-    ExecutionMode, SessionMode, detect_server_flavor, should_enable_tool_grammar,
-    system_prompt_for_mode,
+    ExecutionMode, SessionMode, detect_server_flavor, system_prompt_for_mode,
 };
 
 /// Long-lived services shared by every command handler.
@@ -57,6 +56,10 @@ impl App {
         let mut app_config = config::AppConfig::load().map_err(anyhow::Error::msg)?;
         let client = Client::builder().user_agent("HelixAgent/0.1.0").build()?;
 
+        let runtime = helix_core::runtime::magnitude::RuntimeLease::configured_oktin().await;
+        if let Some(runtime) = &runtime {
+            app_config.base_url = format!("{}/v1", runtime.endpoint());
+        }
         let probed_caps = config::probe_backend_capabilities(&app_config, &client).await;
         app_config.backend_capabilities = probed_caps;
         println!(
@@ -66,14 +69,14 @@ impl App {
             app_config.backend_capabilities.context_window,
         );
 
-        let mut system = sysinfo::System::new_all();
-        system.refresh_cpu_usage();
-        let cpu_cores = system.cpus().len();
-        let is_cpu_only = std::env::var("HELIX_GPU_LAYERS")
-            .ok()
-            .and_then(|v| v.parse::<i32>().ok())
-            .map(|v| v == 0)
-            .unwrap_or(false);
+        let governor = helix_core::model_hub::governor::HardwareGovernor::probe();
+        let cpu_cores = governor.hardware.cpu_cores;
+        let is_cpu_only = !governor.plan().gpu
+            || std::env::var("HELIX_GPU_LAYERS")
+                .ok()
+                .and_then(|v| v.parse::<i32>().ok())
+                .map(|v| v == 0)
+                .unwrap_or(false);
 
         let acceleration = if is_cpu_only {
             runtime_profile::Acceleration::CpuOnly
@@ -87,7 +90,8 @@ impl App {
             cpu_cores
         );
 
-        let watchdog = watchdog::Watchdog::new(3, 300);
+        let mut watchdog = watchdog::Watchdog::new(3, 300);
+        watchdog.runtime = runtime;
 
         let registry = Arc::new(tools::create_default_registry());
 
@@ -125,13 +129,18 @@ impl App {
 
         let token_counter = Arc::new(tokens::TokenCounter::new(&app_config.base_url));
         let routing_classifier = Arc::new(RoutingClassifier::new());
-        let hardware_capabilities = HardwareCapabilities::from_runtime_profile(
+        let mut hardware_capabilities = HardwareCapabilities::from_runtime_profile(
             &runtime_profile,
-            if is_cpu_only { 0.0 } else { 8.0 },
+            if is_cpu_only {
+                0.0
+            } else {
+                governor.headroom().vram_gb
+            },
             acceleration,
             cpu_cores,
         );
 
+        hardware_capabilities.ram_gb = governor.available_ram_gb;
         let workspace_root = tools::get_allowed_dir();
         let helix_dir = workspace_root.join(".helix");
         let context_db_path = helix_dir.join("helix_context.db");
@@ -188,7 +197,7 @@ impl App {
         );
         let server_flavor = detect_server_flavor(&client, &app_config.base_url).await;
         let strict_tools = server_flavor != ServerFlavor::KoboldCpp;
-        let tools_payload = if is_chat_mode {
+        let mut tools_payload = if is_chat_mode {
             json!([])
         } else {
             registry.build_tools_payload(
@@ -200,6 +209,8 @@ impl App {
                 },
             )
         };
+        let spec = helix_core::context::prompt::cached_profile(&app_config.model_name);
+        helix_core::context::prompt::constrain_tools(&mut tools_payload, spec.as_ref());
         if server_flavor == ServerFlavor::KoboldCpp {
             println!(
                 "[Runtime] Detected KoboldCPP endpoint. Stripping 'strict' tags for schema compatibility, but enforcing native GBNF grammar for 100% accuracy."
@@ -211,20 +222,22 @@ impl App {
         } else {
             ExecutionMode::Agentic
         };
-        let generated_grammar = if should_enable_tool_grammar(exec_mode_kind, server_flavor) {
-            println!("[Runtime] Compiling JSON schemata to GBNF Grammar...");
-            tools::generate_tool_grammar(&tools_payload)
-        } else {
-            String::new()
-        };
+        let generated_grammar = helix_core::context::prompt::tool_grammar(
+            exec_mode_kind,
+            server_flavor,
+            &tools_payload,
+            spec.as_ref(),
+        );
         if !is_chat_mode && generated_grammar.is_empty() {
             println!(
                 "[Runtime] Tool grammar disabled for this backend; using native tool-calling."
             );
         }
 
-        let mut system_prompt = system_prompt_for_mode(&exec_mode, &persona, &app_config);
-        system_prompt.push_str(&format!("\n\n{}", repo_skeleton));
+        let system_prompt = helix_core::context::prompt::system(
+            &system_prompt_for_mode(&exec_mode, &persona, &app_config),
+            &repo_skeleton,
+        );
 
         Ok(Self {
             client,

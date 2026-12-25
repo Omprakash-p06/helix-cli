@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::tui::TuiEvent;
 use crate::tui::api::ConnectionState;
 use helix_core::runtime::client::{
-    ExecutionMode, should_enable_tool_grammar, sync_system_prompt_message, system_prompt_for_mode,
+    ExecutionMode, sync_system_prompt_message, system_prompt_for_mode,
 };
 
 /// Bundles everything one model turn needs so the streaming loops stay readable.
@@ -41,6 +41,17 @@ pub(crate) struct TurnContext<'a> {
 }
 
 impl<'a> TurnContext<'a> {
+    fn request(&self, messages: &[helix_core::ChatMessage], temperature: f64) -> Value {
+        helix_core::context::prompt::Completion {
+            model: &self.app_config.model_name,
+            tools: self.tools_payload,
+            grammar: self.generated_grammar,
+            mode: self.exec_mode,
+            context: self.app_config.context_size,
+        }
+        .request(messages, temperature)
+    }
+
     /// Borrow the live application state for one model turn.
     pub(crate) fn new(app: &'a mut App) -> Self {
         let exec_mode = app.execution_mode();
@@ -354,14 +365,16 @@ async fn handle_mode_command(
         )
     };
     app.tools_payload = tools_payload;
+    let spec = helix_core::context::prompt::cached_profile(&app.app_config.model_name);
+    helix_core::context::prompt::constrain_tools(&mut app.tools_payload, spec.as_ref());
 
-    let grammar_enabled = should_enable_tool_grammar(app.execution_mode(), app.server_flavor);
-    app.generated_grammar = if grammar_enabled {
-        tools::generate_tool_grammar(&app.tools_payload)
-    } else {
-        String::new()
-    };
-    if !app.is_chat_mode && !grammar_enabled {
+    app.generated_grammar = helix_core::context::prompt::tool_grammar(
+        app.execution_mode(),
+        app.server_flavor,
+        &app.tools_payload,
+        spec.as_ref(),
+    );
+    if !app.is_chat_mode && app.generated_grammar.is_empty() {
         send_event(
             event_tx,
             TuiEvent::SystemMessage(
@@ -370,7 +383,10 @@ async fn handle_mode_command(
         ).await;
     }
 
-    app.system_prompt = system_prompt_for_mode(&app.exec_mode, &app.persona, &app.app_config);
+    app.system_prompt = helix_core::context::prompt::system(
+        &system_prompt_for_mode(&app.exec_mode, &app.persona, &app.app_config),
+        &app.ctx_engine.build_repo_skeleton(5000),
+    );
     sync_system_prompt_message(messages, &app.system_prompt);
     let current_tokens = app.token_counter.count_message_tokens(messages).await;
     send_event(

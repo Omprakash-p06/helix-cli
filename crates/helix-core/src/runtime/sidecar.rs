@@ -39,7 +39,7 @@ const LLAMA_CPP_RELEASES: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5";
 
 /// OpenAI-compatible endpoints helix reuses when they are already serving:
-/// Magnitude, llama-server, then Ollama or a hand-started `llama-server`.
+/// Magnitude, llama-server or LM Studio, then Ollama.
 pub const KNOWN_ENDPOINTS: &[&str] = &[
     "http://127.0.0.1:10100",
     "http://127.0.0.1:8080",
@@ -68,6 +68,8 @@ fn env_override(name: &str) -> Option<PathBuf> {
     let var = match name {
         LLAMA_SERVER_BIN => LLAMA_SERVER_BIN_ENV,
         MAGNITUDE_BIN => MAGNITUDE_BIN_ENV,
+        "oktin" => "HELIX_OKTIN_BIN",
+        "oktin-edge" => "HELIX_OKTIN_EDGE_BIN",
         _ => return None,
     };
     std::env::var(var)
@@ -130,6 +132,9 @@ pub async fn first_ready(endpoints: &[&str]) -> Option<String> {
 }
 
 pub async fn detect_existing_endpoint() -> Option<String> {
+    if let Some(url) = super::oktin::existing().await {
+        return Some(url);
+    }
     let custom = std::env::var("HELIX_RUNTIME_URL").ok();
     let endpoints = custom
         .as_deref()

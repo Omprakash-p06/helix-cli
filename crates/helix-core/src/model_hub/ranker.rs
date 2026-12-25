@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::catalog::ModelRecord;
+use super::governor::HardwareGovernor;
 use super::profiler::HardwareProfile;
 
 /// Hard free-space floor kept on disk after a model download.
@@ -39,12 +40,12 @@ pub struct RankedModel {
 pub fn rank_models(hw: &HardwareProfile, models: &[ModelCandidate]) -> Vec<(String, f32)> {
     let mut scored: Vec<(String, f32)> = models
         .iter()
-        .filter(|model| model.size_gb + DISK_SAFETY_BUFFER_GB <= hw.free_disk_gb)
+        .filter(|model| HardwareGovernor::fits_disk(model.size_gb, hw.free_disk_gb))
         .filter(|model| model.size_gb <= hw.vram_gb + hw.ram_gb || model.requires_ssd_offload)
         .map(|model| {
             let speed_norm = (model.est_tok_per_sec / 100.0).min(1.0) * 100.0;
             let mut score = 0.40 * speed_norm + 0.35 * model.coding_score + 0.25 * model.math_score;
-            if hw.on_battery && model.requires_ssd_offload {
+            if HardwareGovernor::battery_warning(hw, model) {
                 score *= BATTERY_SSD_PENALTY;
             }
             (model.repo_id.clone(), score)
@@ -61,7 +62,7 @@ pub fn select_quant(record: &ModelRecord, budget_gb: f32) -> Option<(String, f32
     record
         .quant_sizes_gb
         .iter()
-        .filter(|(_, size_gb)| **size_gb + DISK_SAFETY_BUFFER_GB <= budget_gb)
+        .filter(|(_, size_gb)| HardwareGovernor::fits_disk(**size_gb, budget_gb))
         .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(quant, size_gb)| (quant.clone(), *size_gb))
 }
@@ -85,7 +86,7 @@ pub fn candidate_from_record(
     hw: &HardwareProfile,
 ) -> Option<(ModelCandidate, String)> {
     let (quant, size_gb) = select_quant(record, hw.free_disk_gb)?;
-    let requires_ssd_offload = size_gb > hw.vram_gb + hw.ram_gb;
+    let requires_ssd_offload = record.is_moe() && size_gb > hw.vram_gb + hw.ram_gb;
     let candidate = ModelCandidate {
         repo_id: record.repo_id.clone(),
         size_gb,
@@ -124,7 +125,7 @@ pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<Ranked
             size_gb: candidate.size_gb,
             min_vram_gb: record.min_vram_gb,
             requires_ssd_offload: candidate.requires_ssd_offload,
-            fits_disk: candidate.size_gb + DISK_SAFETY_BUFFER_GB <= hw.free_disk_gb,
+            fits_disk: HardwareGovernor::fits_disk(candidate.size_gb, hw.free_disk_gb),
         });
         eligible.push(candidate);
     }

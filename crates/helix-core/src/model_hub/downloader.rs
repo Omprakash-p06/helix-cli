@@ -201,8 +201,13 @@ where
     let dest_dir = models_dir();
     ensure_disk_headroom(&dest_dir, request.size_gb)?;
 
-    let base_url = hf_base_url();
     let token = hf_token();
+    let spec = tokio::select! {
+        _=cancel.cancelled()=>bail!("Download cancelled"),
+        result=super::spec_reader::fetch_orchestration_spec(&request.repo_id,token.as_deref())=>result?,
+    };
+    super::ModelCatalog::open()?.store_spec(&spec)?;
+    let base_url = hf_base_url();
     let client = reqwest::Client::new();
     let mut errors = Vec::new();
     let mut found: Option<(String, Vec<RemoteFile>)> = None;
@@ -405,7 +410,7 @@ async fn remove_file_best_effort(path: &Path) {
 
 fn ensure_disk_headroom(dest_dir: &Path, size_gb: f32) -> Result<()> {
     let free_gb = free_disk_gb_for(dest_dir);
-    if size_gb + DISK_SAFETY_BUFFER_GB > free_gb {
+    if !super::governor::HardwareGovernor::fits_disk(size_gb, free_gb) {
         bail!(
             "refusing to download {size_gb:.1} GB: it would leave less than \
              {DISK_SAFETY_BUFFER_GB:.0} GB free ({free_gb:.1} GB available)"

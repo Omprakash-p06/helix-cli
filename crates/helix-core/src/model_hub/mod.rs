@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod downloader;
+pub mod governor;
 pub mod profiler;
 pub mod ranker;
 pub mod spec_reader;

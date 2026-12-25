@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use helix_core::stream::{SseEvent, SseParser};
 use helix_core::{ChatMessage, ServerFlavor, critic_message};
 use rustyline::error::ReadlineError;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::format::{
     StreamStatus, compose_assistant_turn, finalize_tool_calls, merge_tool_call_delta,
@@ -21,9 +21,8 @@ use crate::tui::api::ConnectionState;
 use crate::tui::{self, TuiEvent};
 use crate::{input, tui as tui_module};
 use helix_core::runtime::client::{
-    ExecutionMode, LogoAnimation, SessionMode, chat_max_tokens, print_helix_logo,
-    read_gpu_layer_hint, send_with_recovery, should_retry_non_stream_after_stream_error,
-    sync_system_prompt_message,
+    ExecutionMode, LogoAnimation, SessionMode, print_helix_logo, read_gpu_layer_hint,
+    send_with_recovery, should_retry_non_stream_after_stream_error, sync_system_prompt_message,
 };
 
 /// Run the ratatui TUI until the user quits.
@@ -260,30 +259,7 @@ async fn run_terminal_turn(
             *messages = compacted;
         }
 
-        let mut request_body = json!({
-            "model": ctx.app_config.model_name,
-            "messages": &messages,
-            "tools": ctx.tools_payload,
-            "temperature": temperature_override,
-            "max_tokens": if ctx.exec_mode.is_chat() { chat_max_tokens() } else { std::cmp::min(ctx.app_config.context_size, 8192) },
-            "stream": true
-        });
-
-        if ctx.exec_mode.is_chat()
-            && let Some(obj) = request_body.as_object_mut()
-        {
-            obj.insert(
-                "chat_template_kwargs".to_string(),
-                json!({ "enable_thinking": false }),
-            );
-        }
-
-        if !ctx.exec_mode.is_chat()
-            && !ctx.generated_grammar.is_empty()
-            && let Some(obj) = request_body.as_object_mut()
-        {
-            obj.insert("grammar".to_string(), json!(ctx.generated_grammar));
-        }
+        let request_body = ctx.request(messages, temperature_override);
 
         let res = match send_with_recovery(
             ctx.client,

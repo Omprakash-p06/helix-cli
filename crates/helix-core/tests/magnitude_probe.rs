@@ -12,3 +12,24 @@ async fn malformed_tool_arguments_degrade() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn oktin_requires_identified_loopback_gateway() -> anyhow::Result<()> {
+    use helix_core::runtime::oktin::healthy;
+    let mut tasks = tokio::task::JoinSet::new();
+    for (body, expected) in [
+        (r#"{"service":"oktin-edge","status":"ok"}"#, true),
+        (r#"{"status":"ok"}"#, false),
+    ] {
+        let url = support::serve(&mut tasks, b"GET /health", body).await?;
+        assert_eq!(
+            healthy(url.trim_start_matches("http://").parse()?).await,
+            expected
+        );
+    }
+    assert!(!healthy("192.0.2.1:80".parse()?).await);
+    while let Some(result) = tasks.join_next().await {
+        result??;
+    }
+    Ok(())
+}

@@ -9,7 +9,7 @@ use helix_core::agent_core::tool_runtime::{ToolRequest, ToolResult, ToolRuntime}
 use helix_core::security::policy::{PolicyContext, TrustLevel};
 use helix_core::stream::{SseEvent, SseParser};
 use helix_core::{ChatMessage, ServerFlavor, critic_message, tools};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::mpsc::{Receiver, Sender};
 
 use super::format::{
@@ -20,8 +20,8 @@ use super::{TurnContext, send_event};
 use crate::app::App;
 use crate::tui::{self, ToolResultInfo, TuiEvent};
 use helix_core::runtime::client::{
-    GenerationSignal, TUI_HTTP_CONNECT_FAILS, chat_max_tokens, is_model_server_reachable,
-    latest_oom_excerpt, read_gpu_layer_hint, send_with_recovery, should_replay_final_content,
+    GenerationSignal, TUI_HTTP_CONNECT_FAILS, is_model_server_reachable, latest_oom_excerpt,
+    read_gpu_layer_hint, send_with_recovery, should_replay_final_content,
     should_retry_non_stream_after_stream_error,
 };
 
@@ -37,7 +37,20 @@ pub(crate) enum RouteOutcome {
 
 /// Classify an input and, when deterministic, execute its tool immediately.
 pub(crate) async fn route_input(app: &mut App, input: &str) -> RouteOutcome {
-    let is_online = is_model_server_reachable(&app.client, &app.app_config.base_url).await;
+    let mut is_online = is_model_server_reachable(&app.client, &app.app_config.base_url).await;
+    if !is_online && let Some(endpoint) = helix_core::runtime::detect_existing_endpoint().await {
+        app.app_config.base_url = format!("{endpoint}/v1");
+        app.url = format!("{endpoint}/v1/chat/completions");
+        if app
+            .watchdog
+            .runtime
+            .as_ref()
+            .is_some_and(|lease| lease.endpoint() != endpoint)
+        {
+            app.watchdog.runtime = None;
+        }
+        is_online = true;
+    }
     let model_capabilities = ModelCapabilities::from_backend(
         &app.app_config.backend_capabilities,
         if is_online {
@@ -236,30 +249,7 @@ pub(crate) async fn run_tui_turn(
             *messages = compacted;
         }
 
-        let mut request_body = json!({
-            "model": ctx.app_config.model_name,
-            "messages": &messages,
-            "tools": ctx.tools_payload,
-            "temperature": temperature_override,
-            "max_tokens": if ctx.exec_mode.is_chat() { chat_max_tokens() } else { std::cmp::min(ctx.app_config.context_size, 8192) },
-            "stream": true
-        });
-
-        if ctx.exec_mode.is_chat()
-            && let Some(obj) = request_body.as_object_mut()
-        {
-            obj.insert(
-                "chat_template_kwargs".to_string(),
-                json!({ "enable_thinking": false }),
-            );
-        }
-
-        if !ctx.exec_mode.is_chat()
-            && !ctx.generated_grammar.is_empty()
-            && let Some(obj) = request_body.as_object_mut()
-        {
-            obj.insert("grammar".to_string(), json!(ctx.generated_grammar));
-        }
+        let request_body = ctx.request(messages, temperature_override);
 
         send_event(event_tx, TuiEvent::Status("Generating...".to_string())).await;
 

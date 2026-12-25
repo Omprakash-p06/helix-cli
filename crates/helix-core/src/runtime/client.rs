@@ -335,17 +335,12 @@ pub fn is_transient_http_error(err: &reqwest::Error) -> bool {
         || msg.contains("incomplete message")
 }
 
-pub async fn is_model_server_reachable(client: &Client, base_url: &str) -> bool {
-    let models_url = format!("{}/models", base_url.trim_end_matches('/'));
-    match tokio::time::timeout(
-        Duration::from_secs(2),
-        client.get(&models_url).send_checked(),
-    )
-    .await
-    {
-        Ok(Ok(resp)) => resp.status().is_success(),
-        _ => false,
+pub async fn is_model_server_reachable(_client: &Client, base_url: &str) -> bool {
+    let root = base_url.trim_end_matches('/').trim_end_matches("/v1");
+    if super::oktin::matches_endpoint(root) {
+        return super::oktin::existing().await.is_some();
     }
+    super::sidecar::first_ready(&[root]).await.is_some()
 }
 
 pub async fn probe_model_chat_ready(client: &Client, app_config: &config::AppConfig) -> bool {
@@ -393,40 +388,22 @@ pub async fn maybe_boot_model_server(
     let (state, msg) = watchdog.on_failure();
     println!("[Watchdog] {} - Status: {:?}", msg, state);
 
-    let orchestration =
-        crate::runtime::magnitude::default_profile(&app_config.model_name, app_config.context_size);
-    if crate::runtime::magnitude::ensure_magnitude_running(&app_config.model_name, &orchestration)
-        .await
-        .is_err()
-    {
+    let orchestration = crate::context::prompt::cached_profile(&app_config.model_name)
+        .unwrap_or_else(|| {
+            crate::runtime::magnitude::default_profile(
+                &app_config.model_name,
+                app_config.context_size,
+            )
+        });
+    watchdog.runtime = None;
+    let Ok(runtime) =
+        crate::runtime::magnitude::ensure_magnitude_running(&app_config.model_name, &orchestration)
+            .await
+    else {
         return false;
-    }
-
-    let backoff = watchdog.next_backoff();
-    if backoff > Duration::from_secs(0) {
-        println!("[Watchdog] Recovery backoff: {:?}...", backoff);
-        tokio::time::sleep(backoff).await;
-    }
-
-    let startup_timeout_s = std::env::var("HELIX_SERVER_STARTUP_TIMEOUT_S")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(180);
-
-    let polls = std::cmp::max(1, startup_timeout_s);
-    for _ in 0..polls {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-
-        if !is_model_server_reachable(client, &app_config.base_url).await {
-            continue;
-        }
-
-        if probe_model_chat_ready(client, app_config).await {
-            return true;
-        }
-    }
-
-    false
+    };
+    watchdog.runtime = Some(runtime);
+    true
 }
 
 pub async fn send_with_forced_retry(
@@ -446,7 +423,11 @@ pub async fn send_with_recovery(
     watchdog: &mut watchdog::Watchdog,
     profile: &runtime_profile::RuntimeProfile,
 ) -> anyhow::Result<reqwest::Response> {
-    match send_with_retry(client, url, request_body, 3).await {
+    let active = watchdog
+        .runtime
+        .as_ref()
+        .map(|r| format!("{}/v1/chat/completions", r.endpoint()));
+    match send_with_retry(client, active.as_deref().unwrap_or(url), request_body, 3).await {
         Ok(response) => {
             watchdog.on_success();
             Ok(response)
@@ -461,7 +442,17 @@ pub async fn send_with_recovery(
                     .ok()
                     .and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or(45);
-                return send_with_forced_retry(client, url, request_body, recovery_attempts).await;
+                let recovered = watchdog
+                    .runtime
+                    .as_ref()
+                    .map(|r| format!("{}/v1/chat/completions", r.endpoint()));
+                return send_with_forced_retry(
+                    client,
+                    recovered.as_deref().unwrap_or(url),
+                    request_body,
+                    recovery_attempts,
+                )
+                .await;
             }
             Err(err)
         }

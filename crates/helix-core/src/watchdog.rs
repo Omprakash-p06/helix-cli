@@ -21,6 +21,7 @@ pub enum WatchdogState {
 
 #[derive(Debug)]
 pub struct Watchdog {
+    pub runtime: Option<crate::runtime::magnitude::RuntimeLease>,
     state: WatchdogState,
     max_restarts: u32,
     restart_count: u32,
@@ -32,6 +33,7 @@ pub struct Watchdog {
 impl Watchdog {
     pub fn new(max_restarts: u32, cooldown_secs: u64) -> Self {
         Self {
+            runtime: None,
             state: WatchdogState::Healthy,
             max_restarts,
             restart_count: 0,

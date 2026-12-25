@@ -4837,7 +4837,6 @@ dependencies = [
  "rustyline",
  "serde",
  "serde_json",
- "sysinfo 0.38.4",
  "tempfile",
  "tokio",
  "tui-input",

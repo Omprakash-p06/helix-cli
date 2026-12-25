@@ -1,6 +1,5 @@
 //! Fallback `llama-server` manager for families Magnitude does not support.
 
-use crate::network::CheckedRequest;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -53,23 +52,11 @@ impl LlamaServer {
         &self.endpoint
     }
 
-    /// True when the server answers on `/v1/models` or `/health`.
+    /// Reject proxies or other services answering with HTML on the model port.
     pub async fn is_healthy(&self) -> bool {
-        let client = reqwest::Client::new();
-        for path in ["/v1/models", "/health"] {
-            let url = format!("{}{path}", self.endpoint);
-            let healthy =
-                match tokio::time::timeout(Duration::from_secs(2), client.get(url).send_checked())
-                    .await
-                {
-                    Ok(Ok(response)) => response.status().is_success(),
-                    _ => false,
-                };
-            if healthy {
-                return true;
-            }
-        }
-        false
+        super::sidecar::first_ready(&[&self.endpoint])
+            .await
+            .is_some()
     }
 
     /// Spawn `llama-server` for the configured model if not already running.
@@ -90,6 +77,10 @@ impl LlamaServer {
             .filter(|v| v.parse::<u32>().is_ok_and(|n| n >= 512))
             .unwrap_or_else(|| DEFAULT_CTX_SIZE.to_string());
 
+        let plan = tokio::task::spawn_blocking(|| {
+            crate::model_hub::governor::HardwareGovernor::probe().plan()
+        })
+        .await?;
         let mut cmd = Command::new(resolve_runtime_binary(LLAMA_SERVER_BIN));
         cmd.args([
             "--model",
@@ -101,8 +92,10 @@ impl LlamaServer {
             "--jinja",
             "--ctx-size",
             ctx_size.as_str(),
+            "--threads",
+            &plan.threads.to_string(),
             "--n-gpu-layers",
-            "auto",
+            if plan.gpu { "auto" } else { "0" },
             "--flash-attn",
             "auto",
             "--parallel",

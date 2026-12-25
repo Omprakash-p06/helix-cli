@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::llamacpp::LlamaServer;
-use super::probe::{ToolCalling, verify_tool_calling};
+use super::oktin::Oktin;
 use super::sidecar::{
     MAGNITUDE_BIN, detect_existing_endpoint, discover_sidecar_model, resolve_runtime_binary,
 };
@@ -77,7 +77,9 @@ impl MagnitudeRuntime {
 
     /// True when `/v1/models` answers successfully.
     pub async fn is_healthy(&self) -> bool {
-        health_check(&self.client, &self.endpoint).await
+        super::sidecar::first_ready(&[&self.endpoint])
+            .await
+            .is_some()
     }
 
     /// Spawn `magnitude serve --model <model>` when nothing is listening.
@@ -102,6 +104,11 @@ impl MagnitudeRuntime {
             .unwrap_or(180);
         for _ in 0..timeout_s.max(1) {
             tokio::time::sleep(Duration::from_secs(1)).await;
+            if let Some(child) = self.child.as_mut()
+                && let Some(status) = child.try_wait()?
+            {
+                anyhow::bail!("Magnitude exited: {status}")
+            }
             if self.is_healthy().await {
                 return Ok(());
             }
@@ -217,70 +224,87 @@ fn parse_stream_event(data: &str, events: &mut Vec<ChatStreamEvent>) {
     }
 }
 
-async fn health_check(client: &reqwest::Client, endpoint: &str) -> bool {
-    let url = format!("{endpoint}/v1/models");
-    match tokio::time::timeout(Duration::from_secs(2), client.get(url).send_checked()).await {
-        Ok(Ok(response)) => response.status().is_success(),
-        _ => false,
-    }
-}
-
 /// Fallback `llama-server`: the env-configured model, or the first GGUF
 /// previously downloaded into the sidecar models directory.
 fn llama_fallback() -> Option<LlamaServer> {
     LlamaServer::from_env().or_else(|| discover_sidecar_model().map(LlamaServer::with_model_path))
 }
 
-/// Ensure a runtime is reachable for `model`, spawning Magnitude or falling
-/// back to a managed `llama-server` when the model needs it.
+impl Drop for MagnitudeRuntime {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Own managed processes for as long as callers use their endpoint.
+#[derive(Debug)]
+pub enum RuntimeLease {
+    External(String),
+    Oktin(Oktin),
+    Magnitude(MagnitudeRuntime),
+    Llama(LlamaServer),
+}
+
+impl RuntimeLease {
+    pub fn endpoint(&self) -> &str {
+        match self {
+            Self::External(url) => url,
+            Self::Oktin(runtime) => runtime.endpoint(),
+            Self::Magnitude(runtime) => runtime.endpoint(),
+            Self::Llama(runtime) => runtime.endpoint(),
+        }
+    }
+
+    pub async fn configured_oktin() -> Option<Self> {
+        let model = std::env::var("HELIX_OKTIN_MODEL").ok()?;
+        if let Some(url) = super::oktin::existing().await {
+            return Some(Self::External(url));
+        }
+        match Oktin::start(&model).await {
+            Ok(runtime) => Some(Self::Oktin(runtime)),
+            Err(error) => {
+                eprintln!("Oktin unavailable: {error}");
+                None
+            }
+        }
+    }
+}
+
 pub async fn ensure_magnitude_running(
     model: &str,
     profile: &OrchestrationProfile,
-) -> Result<String> {
+) -> Result<RuntimeLease> {
     anyhow::ensure!(!crate::network::offline(), "Offline tool-only mode");
-    // Reuse anything already serving locally (Magnitude, Ollama, LM Studio,
-    // or a hand-started llama-server) instead of spawning a second runtime.
+    if let Some(runtime) = RuntimeLease::configured_oktin().await {
+        return Ok(runtime);
+    }
     if let Some(endpoint) = detect_existing_endpoint().await {
-        return Ok(endpoint);
+        return Ok(RuntimeLease::External(endpoint));
     }
-
     let mut runtime = MagnitudeRuntime::new();
-    if runtime.is_healthy().await {
-        return Ok(runtime.endpoint().to_string());
-    }
-
     match runtime.ensure_running(model).await {
         Ok(()) => {
-            let endpoint = runtime.endpoint().to_string();
-            runtime.stop();
-            match verify_tool_calling(&endpoint, model).await {
-                Ok(report) if report.tool_calling == ToolCalling::Degraded => {
-                    eprintln!(
-                        "[Runtime] Tool-calling probe degraded for {model}: {}",
-                        report.detail.unwrap_or_default()
-                    );
-                    if let Some(fallback) = llama_fallback() {
-                        let mut fallback = fallback;
-                        if fallback.ensure_running().await.is_ok() {
-                            return Ok(fallback.endpoint().to_string());
-                        }
-                    }
-                }
-                Ok(_) => {}
-                Err(err) => eprintln!("[Runtime] Probe failed: {err}"),
-            }
-            let _ = profile;
-            Ok(endpoint)
-        }
-        Err(err) => {
-            if let Some(mut fallback) = llama_fallback() {
-                fallback
-                    .ensure_running()
+            if profile.tool_format != ToolCallFormat::None
+                && super::probe::verify_tool_calling(runtime.endpoint(), model)
                     .await
-                    .context("Magnitude failed and llama-server fallback did not start")?;
-                return Ok(fallback.endpoint().to_string());
+                    .is_ok_and(|report| report.tool_calling == super::probe::ToolCalling::Degraded)
+                && let Some(mut fallback) = llama_fallback()
+                && fallback.ensure_running().await.is_ok()
+            {
+                return Ok(RuntimeLease::Llama(fallback));
             }
-            Err(err)
+            Ok(RuntimeLease::Magnitude(runtime))
+        }
+        Err(error) => {
+            runtime.stop();
+            let Some(mut fallback) = llama_fallback() else {
+                return Err(error);
+            };
+            fallback
+                .ensure_running()
+                .await
+                .with_context(|| format!("No runtime for {}", profile.repo_id))?;
+            Ok(RuntimeLease::Llama(fallback))
         }
     }
 }
