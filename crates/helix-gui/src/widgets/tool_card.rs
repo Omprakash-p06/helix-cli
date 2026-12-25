@@ -51,7 +51,8 @@ impl ToolCard {
     pub fn new(req: Request, inspector: Entity<InspectorPanel>, cx: &mut Context<Self>) -> Self {
         let target = req.args["absolutePath"]
             .as_str()
-            .or(req.args["command"].as_str())
+            .or(req.args["path"].as_str())
+            .or(req.args["filename"].as_str())
             .unwrap_or_default()
             .to_owned();
         Self {
@@ -154,7 +155,7 @@ impl Render for ToolCard {
                     .gap_2()
                     .child(div().text_color(color).child("✓"))
                     .child(format!("{} · {} ms", self.name, self.elapsed.as_millis()))
-                    .when(!target.is_empty(), |v| {
+                    .when(self.name == "read_file" && !target.is_empty(), |v| {
                         v.child(button("diff", "View Diff").on_click(cx.listener(
                             move |s, _, w, cx| {
                                 s.inspector
@@ -228,6 +229,9 @@ impl Render for ToolCard {
                             .lines()
                             .rev()
                             .take(3)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
                             .collect::<Vec<_>>()
                             .join("\n"),
                     )

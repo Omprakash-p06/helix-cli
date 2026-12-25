@@ -79,7 +79,7 @@ impl ResearchBanner {
                 button(
                     "sources",
                     format!(
-                        "{} Used {n} verified web sources ({:.1}s)",
+                        "{} Used {n} web sources ({:.1}s)",
                         if self.expanded { "▾" } else { "▸" },
                         elapsed.as_secs_f32()
                     ),
@@ -122,7 +122,7 @@ impl ResearchBanner {
                         button(
                             ("cite", i),
                             if self.expanded || self.elapsed.is_none() {
-                                format!("✓ [{}] {}", i + 1, s.domain)
+                                format!("🛡 [{}] {}", i + 1, s.domain)
                             } else {
                                 format!("[{}]", i + 1)
                             },

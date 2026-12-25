@@ -1,3 +1,4 @@
+mod approval;
 use crate::{
     state::{transcript_store::TurnRecord, workspace_store::WorkspaceRepo},
     widgets::{
@@ -12,7 +13,7 @@ use helix_core::{
     runtime::{ChatStreamEvent, MagnitudeRuntime},
     security::policy::{PermissionTier, PolicyContext},
     tools::create_default_registry,
-    types::PermissionResponse,
+    types::{PermissionRequest, PermissionRequester, PermissionResponse},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -267,17 +268,19 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
                 return Err(format!("Tool {name} is unavailable in read-only mode"));
             }
             let args: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-            let (response, rx) = oneshot::channel();
-            tx.send(ToolCallRequested(Request {
-                name: name.clone(),
-                args: args.clone(),
-                response,
+            let requester = Arc::new(approval::GuiPermission {
+                tx: tx.clone(),
                 cancel: cancel.clone(),
-                snapshot: None,
-            }))
-            .await
-            .map_err(|e| e.to_string())?;
-            if rx.await != Ok(PermissionResponse::Allow) {
+            });
+            if requester
+                .request_permission(PermissionRequest {
+                    tool_name: name.clone(),
+                    arguments: args.clone(),
+                    reason: "Workspace read requested by model".into(),
+                })
+                .await
+                != PermissionResponse::Allow
+            {
                 return Err("Tool request denied".into());
             }
             let audit =
@@ -292,12 +295,12 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
             };
             let path = policy.workspace_root.display().to_string();
             let req = ToolRequest {
-                call_id: id.clone(),
+                call_id: id,
                 name,
                 arguments: args,
                 confidence: 1.,
             };
-            let (_, result, _) = ToolRuntime::new(None, None)
+            let (id, result, _) = ToolRuntime::new(Some(requester), None)
                 .execute(
                     req,
                     vec![],

@@ -4895,6 +4895,7 @@ dependencies = [
 name = "helix-gui"
 version = "2.2.0"
 dependencies = [
+ "async-trait",
  "gpui-kit",
  "helix-core",
  "serde",

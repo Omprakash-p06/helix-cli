@@ -27,27 +27,16 @@ impl InspectorPanel {
                 .into_any_element();
         }
         body = body.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .font_family(mono)
-                        .text_color(muted)
-                        .truncate()
-                        .child(self.filename.to_owned()),
-                )
-                .child(
-                    button("back-files", "Files").on_click(cx.listener(|s, _, _, cx| {
-                        s.tab = InspectorTab::Files;
-                        cx.notify();
-                    })),
-                ),
+            div().flex().items_center().justify_between().gap_2().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .font_family(mono)
+                    .text_color(muted)
+                    .truncate()
+                    .child(self.filename.to_owned()),
+            ),
         );
         if self.loading {
             return body.child(DiffSkeleton::rows()).into_any_element();
@@ -111,6 +100,10 @@ impl InspectorPanel {
                     |v| {
                         v.child(
                             Diff::new(&self.diff)
+                                .line_number(true)
+                                .horizontal_scrollbar_mode(
+                                    gpui_kit::component::scroll::ScrollbarMode::Hover,
+                                )
                                 .header_visible(false)
                                 .syntax_highlight(true)
                                 .soft_wrap(self.wrap),

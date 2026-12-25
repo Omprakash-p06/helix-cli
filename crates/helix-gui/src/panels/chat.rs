@@ -63,7 +63,6 @@ pub struct ChatPanel {
     pub tools: ToolsMode,
     pub status: String,
     pub auto_scroll: bool,
-    pub cards: Vec<Entity<ToolCard>>,
     web: WebMode,
     pub scroll: ListState,
     cancel: Option<CancellationToken>,
@@ -138,7 +137,6 @@ impl ChatPanel {
             tools: ToolsMode::Auto,
             status: String::new(),
             auto_scroll: true,
-            cards: Vec::new(),
             web: WebMode::Off,
             scroll: ListState::new(0, ListAlignment::Top, px(256.)),
             cancel: None,
@@ -206,7 +204,6 @@ impl ChatPanel {
         }
         self.sessions.push(ThreadSession::new(root.to_path_buf()));
         self.session = self.sessions.len() - 1;
-        self.cards.clear();
         self.status.clear();
         self.jump(cx);
         true
@@ -224,7 +221,6 @@ impl ChatPanel {
         if index != self.session {
             self.session = index;
             self.scroll.reset(0);
-            self.cards.clear();
             self.status.clear();
             self.jump(cx);
         }

@@ -86,18 +86,21 @@ pub fn candidate_from_record(
     hw: &HardwareProfile,
 ) -> Option<(ModelCandidate, String)> {
     let (quant, size_gb) = select_quant(record, hw.free_disk_gb)?;
-    let requires_ssd_offload = record.is_moe() && size_gb > hw.vram_gb + hw.ram_gb;
-    let candidate = ModelCandidate {
-        repo_id: record.repo_id.clone(),
-        size_gb,
-        est_tok_per_sec: estimate_tok_per_sec(record, hw),
-        coding_score: record.coding_score,
-        math_score: record.math_score,
-        requires_ssd_offload,
-    };
-    Some((candidate, quant))
+    Some((ModelCandidate::for_size(record, hw, size_gb), quant))
 }
-
+impl ModelCandidate {
+    pub fn for_size(record: &ModelRecord, hw: &HardwareProfile, size_gb: f32) -> Self {
+        let requires_ssd_offload = record.is_moe() && size_gb > hw.vram_gb + hw.ram_gb;
+        Self {
+            repo_id: record.repo_id.clone(),
+            size_gb,
+            est_tok_per_sec: estimate_tok_per_sec(record, hw),
+            coding_score: record.coding_score,
+            math_score: record.math_score,
+            requires_ssd_offload,
+        }
+    }
+}
 /// Rank every catalog record that can be sized for this host.
 pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<RankedModel> {
     let mut eligible: Vec<ModelCandidate> = Vec::new();

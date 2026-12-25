@@ -1,8 +1,6 @@
 use super::{
-    HardwareProfile, ModelCatalog, ModelRecord,
-    catalog::data_dir,
-    governor::HardwareGovernor,
-    ranker::{estimate_tok_per_sec, rank_catalog},
+    HardwareProfile, ModelCatalog, ModelRecord, catalog::data_dir, governor::HardwareGovernor,
+    ranker::rank_catalog,
 };
 #[derive(Clone, Debug)]
 pub struct ModelRow {
@@ -30,10 +28,11 @@ impl ModelRow {
         size: f32,
         cached: Cache,
     ) -> Self {
+        let candidate = super::ranker::ModelCandidate::for_size(r, hw, size);
         let fit = if size <= hw.vram_gb {
             "GPU"
-        } else if r.is_moe() && size > hw.vram_gb + hw.ram_gb {
-            if hw.on_battery {
+        } else if candidate.requires_ssd_offload {
+            if HardwareGovernor::battery_warning(hw, &candidate) {
                 "⚡ SSD MoE"
             } else {
                 "SSD MoE"
@@ -49,11 +48,11 @@ impl ModelRow {
             "Low Disk"
         };
         Self {
-            name: r.repo_id.clone(),
+            name: candidate.repo_id,
             quant,
             size,
             fit,
-            speed: f64::from(estimate_tok_per_sec(r, hw)),
+            speed: f64::from(candidate.est_tok_per_sec),
             measured: false,
             code: r.coding_score,
             math: r.math_score,

@@ -21,7 +21,6 @@ use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspectorTab {
-    Files,
     Changes,
     Preview,
 }
@@ -96,14 +95,14 @@ impl InspectorPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let tree = cx.new(|cx| TreeState::new(cx));
-        let mut last = SharedString::default();
         cx.observe_in(&tree, window, move |this, tree, w, cx| {
             if let Some(item) = tree.read(cx).selected_item()
                 && !item.is_folder()
-                && last != item.id
+                && !this.tree_loading
+                && this.filename != item.id.as_ref()
             {
-                last = item.id.clone();
-                this.select(last.to_string(), w, cx);
+                this.select(item.id.to_string(), w, cx);
+                w.dispatch_action(Box::new(crate::actions::RevealInspector), cx);
             }
         })
         .detach();
@@ -111,10 +110,12 @@ impl InspectorPanel {
             workspace,
             |this, _, event: &WorkspaceEvent, cx| match event {
                 WorkspaceEvent::Switched => {
+                    this.request += 1;
+                    this.loading = false;
                     this.filename.clear();
                     this.error = None;
                     this.has_diff = false;
-                    this.tab = InspectorTab::Files;
+                    this.tab = InspectorTab::Preview;
                     this.reload_tree(cx);
                     cx.notify();
                 }
@@ -126,7 +127,7 @@ impl InspectorPanel {
             focus: cx.focus_handle(),
             workspace: workspace.clone(),
             filename: String::new(),
-            tab: InspectorTab::Files,
+            tab: InspectorTab::Preview,
             tree,
             tree_loading: true,
             tree_error: None,
@@ -148,10 +149,14 @@ impl InspectorPanel {
         self.tree_loading = true;
         self.tree_error = None;
         let root = self.workspace.read(cx).active().root.clone();
+        let expected = root.clone();
         let job = cx.background_spawn(async move { scan_repo_files(&root, &root, &mut 5000) });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             if let Err(err) = this.update(cx, |s, cx| {
+                if s.workspace.read(cx).active().root != expected {
+                    return;
+                }
                 s.tree_loading = false;
                 match result {
                     Ok(files) => {
@@ -224,7 +229,7 @@ impl InspectorPanel {
         self.source = !self.has_diff;
         if self.has_diff {
             match DiffFile::parse(&doc.patch) {
-                Ok(files) => self.diff.update(cx, |d, cx| d.set_files(files, cx)),
+                Ok(files) => self.diff = cx.new(|cx| DiffState::new(files, cx)),
                 Err(e) => {
                     self.error = Some(e.to_string());
                     self.source = true;
@@ -248,7 +253,6 @@ impl Render for InspectorPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let changed_count = self.workspace.read(cx).active().changed_files.len();
         let content = match self.tab {
-            InspectorTab::Files => self.render_files(cx),
             InspectorTab::Changes => self.render_changes(cx),
             InspectorTab::Preview => self.render_preview(cx),
         };

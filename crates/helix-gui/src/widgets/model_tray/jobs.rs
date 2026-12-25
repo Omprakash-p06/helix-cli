@@ -7,6 +7,21 @@ impl ModelTray {
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             return;
         };
+        if job == "Load" {
+            let probe = rt.spawn(helix_core::runtime::sidecar::live_endpoints());
+            cx.spawn(async move |this, cx| match probe.await {
+                Ok(endpoints) => {
+                    if let Err(e) = this.update(cx, |s, cx| {
+                        s.endpoints = endpoints;
+                        cx.notify()
+                    }) {
+                        tracing::debug!("{e}")
+                    }
+                }
+                Err(e) => tracing::warn!("{e}"),
+            })
+            .detach();
+        }
         self.busy = true;
         self.progress = None;
         self.status = format!("{job}…");

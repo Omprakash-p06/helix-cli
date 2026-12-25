@@ -54,7 +54,7 @@ pub struct TranscriptStore {
 impl TranscriptStore {
     pub fn commit(&mut self, stream: Entity<super::stream_entity::ActiveStreamEntity>, cx: &App) {
         let reply = stream.read(cx);
-        if !reply.answer.is_empty() || !reply.thought.is_empty() {
+        if !reply.cards.is_empty() || !reply.answer.is_empty() || !reply.thought.is_empty() {
             self.append("assistant", reply.answer.clone(), Some(stream))
         }
     }

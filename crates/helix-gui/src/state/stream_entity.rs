@@ -42,6 +42,7 @@ pub struct ActiveStreamEntity {
     pub final_tok_per_sec: Option<f32>,
     pub model_label: String,
     pub thought_scroll: ScrollHandle,
+    pub cards: Vec<Entity<crate::widgets::tool_card::ToolCard>>,
     pub research: ResearchBanner,
     pub inspector: Entity<InspectorPanel>,
     pending: String,
@@ -68,6 +69,7 @@ impl ActiveStreamEntity {
             model_label: String::new(),
             thought_scroll: ScrollHandle::new(),
             research: Default::default(),
+            cards: Vec::new(),
             inspector: inspector.clone(),
             pending: String::new(),
             inside: Delta::Answer,
@@ -229,6 +231,7 @@ impl Render for ActiveStreamEntity {
         }
         view = view
             .child(self.research.render(w, cx))
+            .children(self.cards.iter().cloned())
             .child(thinking_bar::bar(self, w, cx));
         let markdown_state = self
             .markdown

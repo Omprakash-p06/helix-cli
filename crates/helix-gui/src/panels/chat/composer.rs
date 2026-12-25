@@ -182,21 +182,6 @@ impl Render for ChatPanel {
             .line_height(relative(1.55))
             .on_action(cx.listener(|s, _: &Abort, _, _| s.abort()))
             .child(feed)
-            .when(!self.cards.is_empty(), |v| {
-                v.child(
-                    div()
-                        .id("tools")
-                        .w_full()
-                        .max_w(crate::theme::spacing(192))
-                        .mx_auto()
-                        .px_4()
-                        .max_h(relative(0.4))
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scrollbar()
-                        .children(self.cards.iter().cloned()),
-                )
-            })
             .when(!self.status.is_empty(), |v| {
                 v.child(
                     div()

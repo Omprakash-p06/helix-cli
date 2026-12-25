@@ -131,6 +131,19 @@ pub async fn first_ready(endpoints: &[&str]) -> Option<String> {
     None
 }
 
+/// Probe local servers concurrently, preserving preference order.
+pub async fn live_endpoints() -> Vec<String> {
+    let (oktin, magnitude, llama, ollama) = tokio::join!(
+        super::oktin::existing(),
+        first_ready(&KNOWN_ENDPOINTS[..1]),
+        first_ready(&KNOWN_ENDPOINTS[1..2]),
+        first_ready(&KNOWN_ENDPOINTS[2..])
+    );
+    [oktin, magnitude, llama, ollama]
+        .into_iter()
+        .flatten()
+        .collect()
+}
 pub async fn detect_existing_endpoint() -> Option<String> {
     if let Some(url) = super::oktin::existing().await {
         return Some(url);

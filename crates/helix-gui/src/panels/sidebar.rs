@@ -45,6 +45,8 @@ impl SidebarPanel {
             }
         })
         .detach();
+        cx.observe(&chat.read(cx).inspector.clone(), |_, _, cx| cx.notify())
+            .detach();
         cx.observe(workspace, |_, _, cx| cx.notify()).detach();
         Self {
             focus: cx.focus_handle(),
@@ -286,6 +288,14 @@ impl Render for SidebarPanel {
             .gap_3()
             .child(header)
             .child(list)
+            .child(
+                div()
+                    .px_3()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Files"),
+            )
+            .child(chat_ref.inspector.read(cx).render_files(cx))
             .child(footer)
     }
 }

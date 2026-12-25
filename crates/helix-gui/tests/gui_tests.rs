@@ -135,14 +135,17 @@ async fn test_smart_scroll_lock_disengages_on_wheel_up(cx: &mut TestAppContext) 
     .unwrap()
 }
 fn card(
+    w: &mut gpui_kit::Window,
     root: &Entity<HelixWorkspace>,
     cx: &mut gpui_kit::App,
 ) -> (Entity<ToolCard>, oneshot::Receiver<PermissionResponse>) {
     let chat = root.read(cx).chat.clone();
-    let inspector = root.read(cx).inspector.clone();
     let (response, rx) = oneshot::channel();
-    let card = cx.new(|cx| {
-        ToolCard::new(
+    let card = chat.update(cx, |s, cx| {
+        if s.stream.read(cx).cards.is_empty() {
+            s.begin_turn("Read Cargo.toml".into(), cx);
+        }
+        s.request_approval(
             Request {
                 name: "read_file".into(),
                 args: serde_json::json!({"absolutePath":"Cargo.toml"}),
@@ -150,13 +153,9 @@ fn card(
                 response,
                 cancel: Default::default(),
             },
-            inspector,
+            w,
             cx,
         )
-    });
-    chat.update(cx, |s, cx| {
-        s.cards = vec![card.clone()];
-        cx.notify()
     });
     (card, rx)
 }
@@ -168,11 +167,10 @@ async fn test_tool_approval_card_keyboard_flow(cx: &mut TestAppContext) {
             ("enter", PermissionResponse::Allow),
             ("escape", PermissionResponse::Deny),
         ] {
-            let (card, mut rx) = card(&root, cx);
+            let (card, mut rx) = card(w, &root, cx);
             w.render_frame(cx);
             assert_eq!(card.read(cx).snapshot.as_deref(), Some("snap_1"));
-            let focus = card.read(cx).focus.clone();
-            w.focus(&focus, cx);
+            assert!(card.read(cx).focus.is_focused(w));
             w.render_frame(cx);
             w.press(key, cx);
             assert_eq!(rx.try_recv().unwrap(), decision);
@@ -278,7 +276,7 @@ async fn test_research_banner_sanitized_pills_and_citations(cx: &mut TestAppCont
 async fn test_inspector_binds_to_selected_diff_without_clipping(cx: &mut TestAppContext) {
     let (handle, root) = open(cx).await;
     cx.update_window(handle, |_, w, cx| {
-        let (card, _) = card(&root, cx);
+        let (card, _) = card(w, &root, cx);
         card.update(cx, |s, cx| s.complete(Ok("read".into()), cx));
         w.render_frame(cx);
         w.click("diff", cx);

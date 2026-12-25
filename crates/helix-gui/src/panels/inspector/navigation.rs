@@ -17,7 +17,6 @@ impl InspectorPanel {
             .border_1()
             .border_color(t.border);
         for (id, label, target) in [
-            ("tab-files", "Files".to_string(), InspectorTab::Files),
             ("tab-changes", changes_label, InspectorTab::Changes),
             ("tab-preview", "Preview".to_string(), InspectorTab::Preview),
         ] {
@@ -43,7 +42,7 @@ impl InspectorPanel {
         clippy::cast_precision_loss,
         reason = "Directory tree depth is tiny and exact in f32"
     )]
-    pub(super) fn render_files(&self, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn render_files(&self, cx: &App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let tree = Tree::new(&self.tree, |_, entry, selected, _, cx| {
             let item = entry.item();

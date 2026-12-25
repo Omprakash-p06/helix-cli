@@ -122,14 +122,29 @@ impl ChatPanel {
         .detach()
     }
 
+    pub fn request_approval(
+        &mut self,
+        req: crate::widgets::tool_card::Request,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ToolCard> {
+        let card = cx.new(|cx| ToolCard::new(req, self.inspector.clone(), cx));
+        w.focus(&card.read(cx).focus.clone(), cx);
+        self.stream.update(cx, |s, cx| {
+            s.cards.push(card.clone());
+            cx.notify()
+        });
+        self.jump(cx);
+        cx.notify();
+        card
+    }
     fn dispatch(&mut self, event: RuntimeUiEvent, w: &mut Window, cx: &mut Context<Self>) {
         match event {
             RuntimeUiEvent::ToolCallRequested(req) => {
-                let card = cx.new(|cx| ToolCard::new(req, self.inspector.clone(), cx));
-                self.cards.push(card);
+                self.request_approval(req, w, cx);
             }
             RuntimeUiEvent::ToolResult(ok, out) => {
-                if let Some(card) = self.cards.last() {
+                if let Some(card) = self.stream.read(cx).cards.last().cloned() {
                     card.update(cx, |s, cx| {
                         s.complete(if ok { Ok(out) } else { Err(out) }, cx)
                     })
@@ -139,7 +154,7 @@ impl ChatPanel {
             RuntimeUiEvent::TurnFinalized(result) => {
                 self.cancel = None;
                 if let Err(e) = result {
-                    for card in &self.cards {
+                    for card in self.stream.read(cx).cards.clone() {
                         if matches!(
                             card.read(cx).state,
                             ToolState::PendingApproval | ToolState::Running
