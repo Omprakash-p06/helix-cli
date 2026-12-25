@@ -18,11 +18,7 @@ fn main() -> std::io::Result<()> {
                     size(px(1320.), px(840.)),
                     cx,
                 ))),
-                window_background: if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                    WindowBackgroundAppearance::Blurred
-                } else {
-                    WindowBackgroundAppearance::Opaque
-                },
+                window_background: WindowBackgroundAppearance::Opaque,
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, |window, cx| {

@@ -1,18 +1,11 @@
 use gpui_kit::{AppContext as _, Context, EventEmitter, SharedString};
+pub use helix_core::context::workspace::ChangedFile;
+use helix_core::context::workspace::{collect_changed_files, detect_branch};
 use helix_core::model_hub::catalog::data_dir;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 const MAX_RECENT: usize = 12;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ChangedFile {
-    pub path: String,
-    pub status: String,
-    pub added: usize,
-    pub removed: usize,
-}
 
 #[derive(Clone, Debug)]
 pub struct WorkspaceRepo {
@@ -31,7 +24,7 @@ impl WorkspaceRepo {
         let name = display_name(&root);
         Self {
             monogram: monogram(&name).into(),
-            branch: detect_branch(&root).into(),
+            branch: SharedString::default(),
             name: name.into(),
             root,
             changed_files: Vec::new(),
@@ -43,6 +36,7 @@ impl WorkspaceRepo {
     /// Full snapshot including changed files. Shells out to `git`; run off the UI thread.
     pub fn from_path(root: PathBuf) -> Self {
         let mut repo = Self::light(root);
+        repo.branch = detect_branch(&repo.root).into();
         repo.changed_files = collect_changed_files(&repo.root);
         repo.added_lines = repo.changed_files.iter().map(|f| f.added).sum();
         repo.removed_lines = repo.changed_files.iter().map(|f| f.removed).sum();
@@ -161,68 +155,8 @@ fn monogram(name: &str) -> String {
     )
 }
 
-fn detect_branch(root: &Path) -> String {
-    gix::discover(root)
-        .ok()
-        .and_then(|r| r.head_name().ok().flatten())
-        .map(|n| n.shorten().to_string())
-        .unwrap_or_default()
-}
-
 fn same_dir(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
-}
-
-fn git_output(root: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
-    cmd.args(args).current_dir(root);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let output = cmd.output().ok().filter(|o| o.status.success())?;
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn collect_changed_files(root: &Path) -> Vec<ChangedFile> {
-    let Some(status) = git_output(root, &["status", "--porcelain=v1", "-uall"]) else {
-        return Vec::new();
-    };
-    let mut stats = std::collections::HashMap::<String, (usize, usize)>::new();
-    if let Some(numstat) = git_output(root, &["diff", "--numstat", "HEAD"]) {
-        for line in numstat.lines() {
-            let mut cols = line.splitn(3, '\t');
-            let added = cols.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-            let removed = cols.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-            if let Some(path) = cols.next() {
-                stats.insert(path.replace('\\', "/"), (added, removed));
-            }
-        }
-    }
-    status
-        .lines()
-        .take(200)
-        .filter(|line| line.len() >= 4)
-        .map(|line| {
-            let code = line[..2].trim();
-            let raw = line[3..].trim();
-            let path = raw
-                .rsplit(" -> ")
-                .next()
-                .unwrap_or(raw)
-                .trim_matches('"')
-                .replace('\\', "/");
-            let (added, removed) = stats.get(&path).copied().unwrap_or((0, 0));
-            ChangedFile {
-                path,
-                status: if code.is_empty() { "M" } else { code }.to_owned(),
-                added,
-                removed,
-            }
-        })
-        .collect()
 }
 
 fn workspaces_path() -> PathBuf {

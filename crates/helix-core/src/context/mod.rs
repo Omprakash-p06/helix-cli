@@ -20,6 +20,7 @@ pub mod memory;
 pub mod prompt;
 pub mod retrieval;
 pub mod skeleton;
+pub mod workspace;
 
 pub use compaction::compact_conversation_if_needed;
 

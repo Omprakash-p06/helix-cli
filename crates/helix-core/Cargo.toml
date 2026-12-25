@@ -37,6 +37,7 @@ serde.workspace = true
 serde_json.workspace = true
 service-manager.workspace = true
 sha2.workspace = true
+similar = "2.7"
 shell-sanitize.workspace = true
 shell-words.workspace = true
 soft-canonicalize.workspace = true

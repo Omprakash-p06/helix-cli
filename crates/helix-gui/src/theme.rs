@@ -1,3 +1,6 @@
+pub fn spacing(steps: u16) -> gpui_kit::Rems {
+    gpui_kit::rems(f32::from(steps) * 0.25)
+}
 use gpui_kit::{
     App, Hsla,
     component::{Theme, ThemeMode},
@@ -11,10 +14,10 @@ pub struct HelixTheme;
 #[derive(Clone, Copy, Debug)]
 struct Palette {
     background: Hsla,
-    panel: Hsla,
-    elevated: Hsla,
+    surface: Hsla,
+    popover: Hsla,
     border: Hsla,
-    text: Hsla,
+    foreground: Hsla,
     muted_text: Hsla,
     accent: Hsla,
     accent_text: Hsla,
@@ -39,10 +42,10 @@ impl Palette {
         if mode == ThemeMode::Dark {
             Self {
                 background: c(0x000000),
-                panel: c(0x09090B),
-                elevated: c(0x111216),
+                surface: c(0x09090B),
+                popover: c(0x111216),
                 border: c(0x1E2028),
-                text: c(0xF4F4F5),
+                foreground: c(0xF4F4F5),
                 muted_text: c(0x8E929B),
                 accent: c(0x181A20),
                 accent_text: c(0xF4F4F5),
@@ -63,10 +66,10 @@ impl Palette {
         } else {
             Self {
                 background: c(0xFFFFFF),
-                panel: c(0xF7F8FA),
-                elevated: c(0xFFFFFF),
+                surface: c(0xF7F8FA),
+                popover: c(0xFFFFFF),
                 border: c(0xE1E5EC),
-                text: c(0x0F172A),
+                foreground: c(0x0F172A),
                 muted_text: c(0x64748B),
                 accent: c(0xE8EDF4),
                 accent_text: c(0x0F172A),
@@ -98,7 +101,7 @@ impl HelixTheme {
         Theme::change(mode, None, cx);
         let dark = mode == ThemeMode::Dark;
         let p = Palette::from_mode(mode);
-        let on_status = if dark { p.background } else { p.elevated };
+        let on_status = if dark { p.background } else { p.popover };
         Theme::update(cx, |theme| {
             theme.font_family = "Inter".into();
             theme.font_size = px(14.0);
@@ -107,14 +110,14 @@ impl HelixTheme {
             theme.radius = px(8.0);
             let t = &mut theme.colors;
             t.background = p.background;
-            t.foreground = p.text;
-            t.secondary = p.panel;
-            t.secondary_foreground = p.text;
+            t.foreground = p.foreground;
+            t.secondary = p.surface;
+            t.secondary_foreground = p.foreground;
             t.secondary_hover = if dark { p.accent } else { p.muted };
             t.secondary_active = if dark { p.border } else { p.skeleton };
-            t.popover = p.elevated;
-            t.popover_foreground = p.text;
-            t.overlay = p.elevated;
+            t.popover = p.popover;
+            t.popover_foreground = p.foreground;
+            t.overlay = p.popover;
             t.border = p.border;
             t.input = p.border;
             t.window_border = p.border;
@@ -146,32 +149,32 @@ impl HelixTheme {
             t.scrollbar_thumb = p.scrollbar_thumb;
             t.scrollbar_thumb_hover = p.scrollbar_thumb;
             t.button = p.accent;
-            t.button_foreground = p.text;
+            t.button_foreground = p.foreground;
             t.button_hover = if dark { p.accent } else { p.skeleton };
             t.button_active = p.border;
             t.button_primary = p.primary;
             t.button_primary_hover = p.primary_hover;
             t.button_primary_active = p.primary_active;
             t.button_primary_foreground = p.primary_text;
-            t.button_secondary = p.panel;
+            t.button_secondary = p.surface;
             t.button_secondary_hover = p.accent;
             t.button_secondary_active = p.border;
-            t.button_secondary_foreground = p.text;
+            t.button_secondary_foreground = p.foreground;
             t.button_danger = p.danger;
             t.button_danger_hover = p.danger.opacity(0.85);
             t.button_danger_active = p.danger.opacity(0.7);
             t.button_danger_foreground = on_status;
-            t.list = p.panel;
-            t.list_even = p.panel;
-            t.list_head = p.panel;
+            t.list = p.surface;
+            t.list_even = p.surface;
+            t.list_head = p.surface;
             t.list_hover = p.accent;
             t.list_active = p.accent;
             t.list_active_border = p.primary.opacity(0.5);
             t.list_highlight_foreground = p.primary;
             t.tab = p.background;
-            t.tab_active = p.panel;
-            t.tab_active_foreground = p.text;
-            t.tab_bar = p.panel;
+            t.tab_active = p.surface;
+            t.tab_active_foreground = p.foreground;
+            t.tab_bar = p.surface;
             t.tab_foreground = p.muted_text;
             t.drag_border = p.primary;
             t.drop_target = p.primary.opacity(0.2);
@@ -187,7 +190,7 @@ mod tests {
     fn dark_mode_is_true_black_amoled() {
         let palette = Palette::from_mode(ThemeMode::Dark);
         assert_eq!(palette.background, Hsla::from(rgb(0x000000)));
-        assert_eq!(palette.panel, Hsla::from(rgb(0x09090B)));
+        assert_eq!(palette.surface, Hsla::from(rgb(0x09090B)));
         assert!(palette.background.l < 0.01);
     }
 

@@ -37,6 +37,7 @@ impl Render for TelemetryEntity {
             .flex_col()
             .gap_0p5()
             .font_family(t.mono_font_family.clone())
+            .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
             .text_xs()
             .text_color(t.muted_foreground)
             .role(Role::Status)
@@ -97,6 +98,7 @@ impl Render for RuntimeBadge {
             .child(
                 div()
                     .font_family(t.mono_font_family.clone())
+                    .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
                     .text_color(if online {
                         t.foreground
                     } else {
@@ -104,5 +106,39 @@ impl Render for RuntimeBadge {
                     })
                     .child(label),
             )
+    }
+}
+impl TelemetryEntity {
+    pub(crate) fn poll(rt: tokio::runtime::Handle, cx: &mut Context<Self>) -> Task<()> {
+        let target = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            loop {
+                let interval = cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_secs(2));
+                let job = rt.spawn(async {
+                    tokio::join!(
+                        tokio::task::spawn_blocking(|| {
+                            helix_core::model_hub::governor::HardwareGovernor::probe().hardware
+                        }),
+                        helix_core::runtime::sidecar::detect_existing_endpoint()
+                    )
+                });
+                let Ok((Ok(hw), endpoint)) = job.await else {
+                    break;
+                };
+                if target
+                    .update(cx, |s, cx| {
+                        s.profile = Some(hw);
+                        s.endpoint = endpoint;
+                        cx.notify()
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                interval.await;
+            }
+        })
     }
 }

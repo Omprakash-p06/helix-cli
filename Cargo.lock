@@ -4879,6 +4879,7 @@ dependencies = [
  "sha2",
  "shell-sanitize",
  "shell-words",
+ "similar",
  "soft-canonicalize",
  "sysinfo 0.38.4",
  "tempfile",
@@ -4894,12 +4895,10 @@ dependencies = [
 name = "helix-gui"
 version = "2.2.0"
 dependencies = [
- "gix",
  "gpui-kit",
  "helix-core",
  "serde",
  "serde_json",
- "similar",
  "tokio",
  "tokio-util",
  "tracing",
