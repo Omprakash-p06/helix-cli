@@ -117,8 +117,10 @@ pub(crate) fn start(turn: Turn, cancel: CancellationToken) -> mpsc::Receiver<Run
     let (out, events) = mpsc::channel(256);
     tokio::spawn(coalesce(rx, out));
     tokio::spawn(async move {
-        let result =
-            tokio::select! {_=cancel.cancelled()=>Err("Stopped".into()),r=run(turn,&tx,&cancel)=>r};
+        let result = tokio::select! {
+            () = cancel.cancelled() => Err("Stopped".into()),
+            result = run(turn, &tx, &cancel) => result,
+        };
         if tx.send(TurnFinalized(result)).await.is_err() {
             tracing::debug!("Chat closed")
         }
@@ -320,3 +322,6 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
     }
     Err("Tool round limit reached".into())
 }
+
+#[cfg(test)]
+mod tests;

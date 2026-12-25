@@ -4,9 +4,11 @@ pub(super) async fn coalesce(mut input: mpsc::Receiver<RuntimeUiEvent>, out: Sen
     let mut thinking = false;
     let mut deadline = Instant::now();
     loop {
-        let next = tokio::select! {biased;
-        _=tokio::time::sleep_until(deadline),if !buffer.is_empty()=>Some(TokenDelta(String::new())),
-        event=input.recv()=>event};
+        let next = tokio::select! {
+            biased;
+            () = tokio::time::sleep_until(deadline), if !buffer.is_empty() => Some(TokenDelta(String::new())),
+            event = input.recv() => event,
+        };
         let kind = matches!(next, Some(ThinkingDelta(_)));
         if !buffer.is_empty()
             && (Instant::now() >= deadline

@@ -289,7 +289,7 @@ impl ChatPanel {
         let dy = e.delta.pixel_delta(px(20.)).y;
         if dy > px(0.) {
             self.auto_scroll = false;
-            self.scroll.pause_following_tail();
+            self.scroll.set_follow_mode(FollowMode::Normal);
             cx.notify()
         } else if dy < px(0.) && self.scroll.is_scrolled_to_end() == Some(true) {
             self.jump(cx)

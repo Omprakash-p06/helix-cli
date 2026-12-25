@@ -229,7 +229,9 @@ impl InspectorPanel {
         self.source = !self.has_diff;
         if self.has_diff {
             match DiffFile::parse(&doc.patch) {
-                Ok(files) => self.diff = cx.new(|cx| DiffState::new(files, cx)),
+                Ok(files) => {
+                    self.diff = cx.new(|cx| DiffState::new(files, cx).with_mode(self.mode))
+                }
                 Err(e) => {
                     self.error = Some(e.to_string());
                     self.source = true;

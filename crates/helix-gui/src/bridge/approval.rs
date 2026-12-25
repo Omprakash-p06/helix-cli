@@ -15,12 +15,14 @@ impl PermissionRequester for GuiPermission {
             snapshot: None,
         });
         tokio::select! {
-        biased;
-        ()=self.cancel.cancelled()=>PermissionResponse::Deny,
-        decision=async {
-        if self.tx.send(event).await.is_err(){return PermissionResponse::Deny;}
-        rx.await.unwrap_or(PermissionResponse::Deny)
-        }=>decision
+            biased;
+            () = self.cancel.cancelled() => PermissionResponse::Deny,
+            decision = async {
+                if self.tx.send(event).await.is_err() {
+                    return PermissionResponse::Deny;
+                }
+                rx.await.unwrap_or(PermissionResponse::Deny)
+            } => decision,
         }
     }
 }

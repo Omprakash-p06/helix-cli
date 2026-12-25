@@ -74,11 +74,15 @@ async fn test_stream_entity_isolation(cx: &mut TestAppContext) {
         let sidebar = view.sidebar.clone();
         let stream = view.chat.read(cx).stream.clone();
         let before = sidebar.read(cx).renders;
-        for _ in 0..100 {
+        for i in 0..100 {
             stream.update(cx, |s, cx| {
                 s.push("x", Delta::Answer);
                 cx.notify()
-            })
+            });
+            if i % 10 == 0 {
+                w.draw(cx).clear(cx);
+                assert_eq!(sidebar.read(cx).renders, before);
+            }
         }
         w.draw(cx).clear(cx);
         assert_eq!(stream.read(cx).answer.len(), 100);
@@ -125,12 +129,25 @@ async fn test_smart_scroll_lock_disengages_on_wheel_up(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, w, cx| {
         let chat = root.read(cx).chat.clone();
         chat.update(cx, |s, cx| s.begin_turn("hello".into(), cx));
+        let active = chat.read(cx).stream.clone();
+        active.update(cx, |s, cx| {
+            s.push(&"Line of text\n\n".repeat(100), Delta::Answer);
+            cx.notify()
+        });
         w.render_frame(cx);
+        assert!(chat.read(cx).scroll.is_following_tail());
         w.scroll("feed", ScrollDelta::Pixels(point(px(0.), px(60.))), cx);
         assert!(!chat.read(cx).auto_scroll);
+        active.update(cx, |s, cx| {
+            s.push("next", Delta::Answer);
+            cx.notify()
+        });
+        w.render_frame(cx);
+        assert!(!chat.read(cx).scroll.is_following_tail());
         assert!(w.find("jump-live").visible());
         w.click("jump-live", cx);
         assert!(chat.read(cx).auto_scroll);
+        assert!(chat.read(cx).scroll.is_following_tail());
     })
     .unwrap()
 }
@@ -193,6 +210,30 @@ async fn test_model_tray_disk_guard_and_battery_badge(cx: &mut TestAppContext) {
     let r = records.iter_mut().find(|r| r.is_moe()).unwrap();
     let row = ModelRow::from_record(r, &hw, "q4_k_m".into(), 4.7, Cache::Remote);
     assert_eq!(row.action, "Low Disk");
+    use helix_core::model_hub::{governor::HardwareGovernor, ranker::ModelCandidate};
+    for free in [8.99, 9., 9.01] {
+        for battery in [false, true] {
+            let hw = HardwareProfile {
+                free_disk_gb: free,
+                on_battery: battery,
+                ..hw.clone()
+            };
+            let candidate = ModelCandidate::for_size(r, &hw, 4.);
+            let actual = ModelRow::from_record(r, &hw, "q4_k_m".into(), 4., Cache::Remote);
+            assert_eq!(
+                actual.action == "Pull",
+                HardwareGovernor::fits_disk(4., free)
+            );
+            assert_eq!(
+                actual.fit.starts_with('\u{26a1}'),
+                HardwareGovernor::battery_warning(&hw, &candidate)
+            );
+            assert_eq!(
+                ModelRow::from_record(r, &hw, "q4_k_m".into(), 4., Cache::Local).action,
+                "Use"
+            );
+        }
+    }
     assert_eq!(row.fit, "⚡ SSD MoE");
     cx.update_window(handle, |_, w, cx| {
         let tray = root.read(cx).chat.read(cx).models.clone();
@@ -283,6 +324,36 @@ async fn test_inspector_binds_to_selected_diff_without_clipping(cx: &mut TestApp
         let inspector = root.read(cx).inspector.read(cx);
         assert_eq!(inspector.filename, "Cargo.toml");
         assert!(!inspector.wrap);
+        let panel = root.read(cx).inspector.clone();
+        let line = "0123456789".repeat(80);
+        let document = helix_gui::panels::inspector::Document {
+            name: "Cargo.toml".into(),
+            text: line.clone(),
+            patch: format!("--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n-old\n+{line}\n"),
+        };
+        panel.update(cx, |s, cx| s.show(document, w, cx));
+        w.render_frame(cx);
+        w.render_frame(cx);
+        let left = |w: &gpui_kit::Window| {
+            w.find_all("source")
+                .into_iter()
+                .map(|s| s.bounds())
+                .max_by_key(|b| b.size.width)
+                .unwrap()
+                .origin
+                .x
+        };
+        let before = left(w);
+        w.scroll(
+            "diff-body",
+            ScrollDelta::Pixels(point(px(-100.), px(0.))),
+            cx,
+        );
+        w.render_frame(cx);
+        assert!(left(w) < before, "long diff must move horizontally");
+        w.click("wrap", cx);
+        assert!(panel.read(cx).wrap);
+        assert_eq!(panel.read(cx).filename, "Cargo.toml");
     })
     .unwrap()
 }
