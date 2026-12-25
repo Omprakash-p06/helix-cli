@@ -22,6 +22,19 @@ verifying its SHA-256 checksum before installing it. If Magnitude, Ollama,
 LM Studio, or a hand-started `llama-server` is already serving locally, the
 agent simply points at that endpoint instead of downloading anything.
 
+## Local execution controls
+
+Set `HELIX_OFFLINE=1` or `HELIX_ZDR=strict` for deterministic tool-only
+work. Helix blocks its HTTP requests before dispatch, including loopback
+runtime probes, model pulls, and web research. Local indexing and retrieval
+still work. These switches do not erase local audit records or constrain
+networking by independently launched tools.
+
+For sandboxed terminal commands, build with
+`cargo build -p helix-cli --features docker-sandbox` and start Docker.
+If policy requires the sandbox and it is unavailable, Helix refuses the
+command. The default build omits the Docker client.
+
 ## Commands
 
 | Command | Description |

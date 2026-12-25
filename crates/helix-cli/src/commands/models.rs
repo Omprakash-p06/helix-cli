@@ -1,5 +1,6 @@
 //! `helix models` handlers: list, sync, inspect, pull, and bench.
 
+use helix_core::network::CheckedRequest;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -200,7 +201,7 @@ async fn bench(repo_id: &str, output: Output) -> Result<()> {
         .post(&url)
         .json(&request)
         .timeout(std::time::Duration::from_secs(120))
-        .send()
+        .send_checked()
         .await
         .with_context(|| {
             format!(

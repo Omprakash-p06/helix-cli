@@ -7,6 +7,7 @@ use tokio::time::{Duration, timeout};
 use crate::agent_core::repair::workflow::SafetyLoop;
 use crate::audit::{self, AuditStore};
 use crate::security::policy::{PolicyContext, PolicyDecision, evaluate_tool_call};
+#[cfg(feature = "docker-sandbox")]
 use crate::security::sandbox::DockerSandbox;
 use crate::tools::ToolRegistry;
 use crate::types::{PermissionRequest, PermissionRequester, PermissionResponse};
@@ -289,13 +290,8 @@ impl ToolRuntime {
 
         let start_time = std::time::Instant::now();
 
-        let mut sandboxed_result: Option<ToolResult> = None;
-        if func_name == "run_terminal_command" && policy_context.sandbox_interpreters {
-            sandboxed_result = Self::try_sandboxed_command(&parsed_args, policy_context);
-        }
-
-        let result = if let Some(res) = sandboxed_result {
-            res
+        let result = if func_name == "run_terminal_command" && policy_context.sandbox_interpreters {
+            Self::sandboxed_command(&parsed_args, policy_context)
         } else if let Some(tool) = registry.get(func_name) {
             if tool.is_transactional() {
                 if let Some(safety_loop) = &self.safety_loop {
@@ -366,22 +362,30 @@ impl ToolRuntime {
         result
     }
 
-    fn try_sandboxed_command(
-        parsed_args: &Value,
-        policy_context: &PolicyContext,
-    ) -> Option<ToolResult> {
+    #[cfg(not(feature = "docker-sandbox"))]
+    fn sandboxed_command(_: &Value, _: &PolicyContext) -> ToolResult {
+        ToolResult {
+            success: false,
+            output: "Sandbox required. Rebuild with --features docker-sandbox.".into(),
+        }
+    }
+
+    #[cfg(feature = "docker-sandbox")]
+    fn sandboxed_command(parsed_args: &Value, policy_context: &PolicyContext) -> ToolResult {
         let Some(raw_cmd) = parsed_args.get("command").and_then(|v| v.as_str()) else {
-            return Some(ToolResult {
+            return ToolResult {
                 success: false,
                 output: "run_terminal_command requires a 'command' string.".to_string(),
-            });
+            };
         };
 
         let sandbox = match DockerSandbox::new(policy_context.workspace_root.clone()) {
             Ok(sandbox) => sandbox,
-            Err(_) => {
-                // Fallback to host execution when Docker is unavailable
-                return None;
+            Err(err) => {
+                return ToolResult {
+                    success: false,
+                    output: format!("Sandbox unavailable: {err}"),
+                };
             }
         };
 
@@ -397,7 +401,7 @@ impl ToolRuntime {
                 .await
         });
 
-        Some(match output {
+        match output {
             Ok(output) => {
                 let success = output.status_code == 0;
                 let mut rendered = String::new();
@@ -428,7 +432,7 @@ impl ToolRuntime {
                 success: false,
                 output: format!("Sandbox execution failed: {err}"),
             },
-        })
+        }
     }
 }
 

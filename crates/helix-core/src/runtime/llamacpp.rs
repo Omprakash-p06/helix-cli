@@ -1,5 +1,6 @@
 //! Fallback `llama-server` manager for families Magnitude does not support.
 
+use crate::network::CheckedRequest;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -58,7 +59,9 @@ impl LlamaServer {
         for path in ["/v1/models", "/health"] {
             let url = format!("{}{path}", self.endpoint);
             let healthy =
-                match tokio::time::timeout(Duration::from_secs(2), client.get(url).send()).await {
+                match tokio::time::timeout(Duration::from_secs(2), client.get(url).send_checked())
+                    .await
+                {
                     Ok(Ok(response)) => response.status().is_success(),
                     _ => false,
                 };
@@ -71,6 +74,7 @@ impl LlamaServer {
 
     /// Spawn `llama-server` for the configured model if not already running.
     pub async fn ensure_running(&mut self) -> Result<()> {
+        anyhow::ensure!(!crate::network::offline(), "Offline tool-only mode");
         if self.is_healthy().await {
             return Ok(());
         }

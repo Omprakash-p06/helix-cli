@@ -18,6 +18,11 @@ impl ContextEngine {
         let conn_mem = Connection::open(&self.db_path)?;
         self.memory = Some(MemoryEngine::new(conn_mem)?);
 
+        if crate::network::offline() {
+            self.web_research = None;
+            return Ok(stats);
+        }
+
         // Web Research engine
         let conn_web = Connection::open(&self.db_path)?;
         if let Ok(evidence_store) = crate::agent_core::web_research::EvidenceStore::new(conn_web) {

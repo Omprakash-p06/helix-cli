@@ -36,6 +36,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Check optional Docker sandbox
+        run: cargo check -p helix-core --features docker-sandbox
       - name: Build & Test workspace
         run: cargo test --workspace
       - name: Check unused dependencies

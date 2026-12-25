@@ -1,5 +1,6 @@
 use crate::ChatMessage;
 use crate::ChatResponse;
+use crate::network::CheckedRequest;
 use reqwest::Client as HttpClient;
 use serde_json::json;
 
@@ -47,7 +48,7 @@ pub async fn compact_conversation_if_needed(
     let res = client
         .post(endpoint_url)
         .json(&compaction_body)
-        .send()
+        .send_checked()
         .await
         .ok()?;
     let text = res.text().await.ok()?;

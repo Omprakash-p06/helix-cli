@@ -9,6 +9,7 @@
 //! checksum against the release digest, and install it as a sidecar.
 
 mod archive;
+use crate::network::CheckedRequest;
 pub use archive::discover_sidecar_model;
 use archive::install_archive;
 use std::path::{Path, PathBuf};
@@ -38,11 +39,11 @@ const LLAMA_CPP_RELEASES: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5";
 
 /// OpenAI-compatible endpoints helix reuses when they are already serving:
-/// Magnitude, Ollama, then LM Studio / a hand-started `llama-server`.
+/// Magnitude, llama-server, then Ollama or a hand-started `llama-server`.
 pub const KNOWN_ENDPOINTS: &[&str] = &[
     "http://127.0.0.1:10100",
-    "http://127.0.0.1:11434",
     "http://127.0.0.1:8080",
+    "http://127.0.0.1:11434",
 ];
 
 /// Directory holding managed sidecar binaries: `<data_dir>/bin`.
@@ -101,33 +102,42 @@ pub fn resolve_runtime_binary(name: &str) -> PathBuf {
     find_runtime_binary(name).unwrap_or_else(|| PathBuf::from(name))
 }
 
-async fn endpoint_healthy(client: &reqwest::Client, base: &str) -> bool {
-    let url = format!("{}/v1/models", base.trim_end_matches('/'));
-    match tokio::time::timeout(Duration::from_secs(1), client.get(url).send()).await {
-        Ok(Ok(response)) => response.status().is_success(),
-        _ => false,
-    }
-}
-
-/// Probe `HELIX_RUNTIME_URL` and the well-known local endpoints (Magnitude,
-/// Ollama, LM Studio / `llama-server`) and return the first that answers.
-pub async fn detect_existing_endpoint() -> Option<String> {
+/// Ordered discovery. Reject HTTP error pages, redirects and empty model lists.
+pub async fn first_ready(endpoints: &[&str]) -> Option<String> {
     let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(1))
         .build()
         .ok()?;
-    if let Ok(url) = std::env::var("HELIX_RUNTIME_URL")
-        && !url.trim().is_empty()
-        && endpoint_healthy(&client, &url).await
-    {
-        return Some(url.trim_end_matches('/').to_string());
-    }
-    for endpoint in KNOWN_ENDPOINTS {
-        if endpoint_healthy(&client, endpoint).await {
-            return Some((*endpoint).to_string());
+    for base in endpoints {
+        let base = base.trim_end_matches('/');
+        let Ok(response) = client.get(format!("{base}/v1/models")).send_checked().await else {
+            continue;
+        };
+        if response.status().is_success()
+            && let Ok(body) = response.json::<serde_json::Value>().await
+            && body["data"].as_array().is_some_and(|models| {
+                models
+                    .iter()
+                    .any(|m| m["id"].as_str().is_some_and(|id| !id.trim().is_empty()))
+            })
+        {
+            return Some(base.to_owned());
         }
     }
     None
+}
+
+pub async fn detect_existing_endpoint() -> Option<String> {
+    let custom = std::env::var("HELIX_RUNTIME_URL").ok();
+    let endpoints = custom
+        .as_deref()
+        .into_iter()
+        .filter(|url| !url.trim().is_empty())
+        .chain(KNOWN_ENDPOINTS.iter().copied())
+        .collect::<Vec<_>>();
+    first_ready(&endpoints).await
 }
 
 /// Operating system of the current host, for release-asset selection.
@@ -236,7 +246,7 @@ async fn download_and_verify(
 ) -> Result<()> {
     let mut response = client
         .get(url)
-        .send()
+        .send_checked()
         .await?
         .error_for_status()
         .context("runtime release download failed")?;
@@ -289,7 +299,7 @@ async fn install_llama_server_inner(mode: InstallMode) -> Result<PathBuf> {
         .build()?;
     let releases: Vec<LatestRelease> = client
         .get(LLAMA_CPP_RELEASES)
-        .send()
+        .send_checked()
         .await?
         .error_for_status()
         .context("failed to query llama.cpp releases")?

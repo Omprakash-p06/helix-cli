@@ -383,10 +383,9 @@ mod tests {
     fn fixture(tier: PermissionTier) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let audit = AuditStore::new(dir.path().join("audit.db")).unwrap();
-        let snapshots = SnapshotManager::with_sources(
-            dir.path().join("snapshots"),
-            vec![dir.path().to_path_buf()],
-        );
+        let source = dir.path().join("a.txt");
+        std::fs::write(&source, "before").unwrap();
+        let snapshots = SnapshotManager::with_sources(dir.path().join("snapshots"), vec![source]);
         std::fs::create_dir_all(dir.path().join("snapshots")).unwrap();
         let policy = PolicyContext {
             permission_tier: tier,

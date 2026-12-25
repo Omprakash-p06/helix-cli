@@ -1,5 +1,6 @@
 //! Reads Hugging Face orchestration metadata *before* any weight download.
 
+use crate::network::CheckedRequest;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -60,7 +61,7 @@ pub async fn fetch_orchestration_spec_at(
             if let Some(token) = token.as_deref() {
                 request = request.bearer_auth(token);
             }
-            let response = request.send().await?.error_for_status()?;
+            let response = request.send_checked().await?.error_for_status()?;
             Ok::<Value, anyhow::Error>(response.json().await?)
         }
     };

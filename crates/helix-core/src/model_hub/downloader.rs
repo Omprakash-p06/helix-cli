@@ -3,6 +3,7 @@
 //! Both the CLI (`helix models pull`) and the desktop GUI share this module so
 //! downloads work without an external `helix-agent` binary on `PATH`.
 
+use crate::network::CheckedRequest;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -151,7 +152,7 @@ pub async fn list_gguf_files(
         request = request.bearer_auth(token);
     }
     let tree: Value = request
-        .send()
+        .send_checked()
         .await?
         .error_for_status()?
         .json()
@@ -358,7 +359,7 @@ where
     }
     let response = tokio::select! {
         () = cancel.cancelled() => bail!("Download cancelled"),
-        response = request.send() => response?,
+        response = request.send_checked() => response?,
     };
     let response = response.error_for_status()?;
     let mut file = tokio::fs::File::create(temp)

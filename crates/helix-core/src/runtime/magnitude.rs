@@ -1,5 +1,6 @@
 //! Lifecycle management for `magnitude serve` on `127.0.0.1:10100`.
 
+use crate::network::CheckedRequest;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -81,6 +82,7 @@ impl MagnitudeRuntime {
 
     /// Spawn `magnitude serve --model <model>` when nothing is listening.
     pub async fn ensure_running(&mut self, model: &str) -> Result<()> {
+        anyhow::ensure!(!crate::network::offline(), "Offline tool-only mode");
         if self.is_healthy().await {
             return Ok(());
         }
@@ -153,7 +155,7 @@ impl MagnitudeRuntime {
         let url = format!("{}/v1/chat/completions", self.endpoint);
         let response = tokio::select! {
             _=cancel.cancelled()=>{emit(ChatStreamEvent::Done).await;return Ok(())},
-            r=self.client.post(url).json(request).send()=>r?.error_for_status()?,
+            r=self.client.post(url).json(request).send_checked()=>r?.error_for_status()?,
         };
         let mut stream = response.bytes_stream().eventsource();
         let mut batch = Vec::new();
@@ -217,7 +219,7 @@ fn parse_stream_event(data: &str, events: &mut Vec<ChatStreamEvent>) {
 
 async fn health_check(client: &reqwest::Client, endpoint: &str) -> bool {
     let url = format!("{endpoint}/v1/models");
-    match tokio::time::timeout(Duration::from_secs(2), client.get(url).send()).await {
+    match tokio::time::timeout(Duration::from_secs(2), client.get(url).send_checked()).await {
         Ok(Ok(response)) => response.status().is_success(),
         _ => false,
     }
@@ -235,6 +237,7 @@ pub async fn ensure_magnitude_running(
     model: &str,
     profile: &OrchestrationProfile,
 ) -> Result<String> {
+    anyhow::ensure!(!crate::network::offline(), "Offline tool-only mode");
     // Reuse anything already serving locally (Magnitude, Ollama, LM Studio,
     // or a hand-started llama-server) instead of spawning a second runtime.
     if let Some(endpoint) = detect_existing_endpoint().await {

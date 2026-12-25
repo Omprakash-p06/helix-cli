@@ -105,7 +105,7 @@ impl App {
 
         let permission_requester: Option<Arc<dyn helix_core::types::PermissionRequester>> =
             if app_config.exec_mode != "server" {
-                Some(Arc::new(crate::tui::approval::InquirePermissionRequester))
+                Some(Arc::new(crate::tui::approval::TerminalPermissionRequester))
             } else {
                 None
             };
