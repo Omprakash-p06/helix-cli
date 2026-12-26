@@ -26,9 +26,11 @@ const CMD_OUTPUT_MAX_CHARS: usize = 8_000;
 pub mod fs;
 pub mod mcp_bridge;
 pub mod shell;
+pub mod web;
 
 use fs::{AppendFileTool, ListDirectoryTool, ReadFileTool, WriteFileTool};
 use shell::RunTerminalCommandTool;
+use web::{WebFetchTool, WebSearchTool};
 
 pub use fs::{AppendFileInput, ListDirectoryInput, ReadFileInput, WriteFileInput};
 pub use shell::{ConfirmationPolicy, RunTerminalCommandInput};
@@ -172,6 +174,8 @@ pub fn create_default_registry() -> ToolRegistry {
     registry.register(Box::new(ServiceRepairTool));
     registry.register(Box::new(PackageRepairTool));
     registry.register(Box::new(PermissionRepairTool));
+    registry.register(Box::new(WebSearchTool));
+    registry.register(Box::new(WebFetchTool));
     registry
 }
 

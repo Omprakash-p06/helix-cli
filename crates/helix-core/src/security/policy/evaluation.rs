@@ -21,6 +21,8 @@ pub fn tier_allows_tool(tier: PermissionTier, tool_name: &str) -> bool {
                     | "get_service_status"
                     | "search_system_files"
                     | "get_system_logs"
+                    | "web_search"
+                    | "web_fetch"
             )
         }
         PermissionTier::WorkspaceWrite => !matches!(
@@ -79,7 +81,9 @@ pub fn tool_risk_level(tool_name: &str) -> RiskLevel {
         | "list_processes"
         | "get_service_status"
         | "search_system_files"
-        | "get_system_logs" => RiskLevel::Low,
+        | "get_system_logs"
+        | "web_search"
+        | "web_fetch" => RiskLevel::Low,
         "write_file" | "append_file" | "edit_file" => RiskLevel::Medium,
         "service_repair" | "package_repair" | "permission_repair" => RiskLevel::Critical,
         "run_terminal_command" => RiskLevel::High,

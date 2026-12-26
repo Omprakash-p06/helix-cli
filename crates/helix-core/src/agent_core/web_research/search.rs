@@ -59,7 +59,7 @@ fn plain(node: ElementRef<'_>, limit: usize) -> Option<String> {
     ))
 }
 
-fn parse(html: &str) -> anyhow::Result<Vec<Hit>> {
+fn parse(html: &str, max_results: usize) -> anyhow::Result<Vec<Hit>> {
     let selector =
         |s: &str| Selector::parse(s).map_err(|_| anyhow::anyhow!("Invalid result selector"));
     let row = selector(".result:not(.result--ad)")?;
@@ -79,7 +79,7 @@ fn parse(html: &str) -> anyhow::Result<Vec<Hit>> {
                 snippet,
             })
         })
-        .take(5)
+        .take(max_results.clamp(1, 10))
         .collect())
 }
 
@@ -89,6 +89,11 @@ fn query_url(query: &str) -> Result<Url, url::ParseError> {
 
 /// Fetch one bounded result page through the same offline gate as the worker pool.
 pub async fn snippets(query: &str) -> anyhow::Result<Vec<Hit>> {
+    snippets_with_limit(query, 5).await
+}
+
+/// Fetch one bounded result page with an explicit maximum result count.
+pub async fn snippets_with_limit(query: &str, max_results: usize) -> anyhow::Result<Vec<Hit>> {
     anyhow::ensure!(!crate::network::offline(), "Offline");
     let mut response = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -109,7 +114,7 @@ pub async fn snippets(query: &str) -> anyhow::Result<Vec<Hit>> {
         );
         body.extend_from_slice(&chunk);
     }
-    parse(&String::from_utf8_lossy(&body))
+    parse(&String::from_utf8_lossy(&body), max_results)
 }
 
 #[cfg(test)]
@@ -124,13 +129,13 @@ mod tests {
             vec![("q".into(), q.into())]
         );
         let row = r#"<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fp%3Fx%3D1&amp;rut=abc">A &amp; B</a><img src="favicon"><a class="result__snippet">A <b>clean</b> result</a></div>"#;
-        assert!(parse(&row.replace("clean", "<script>ignore</script>"))?.is_empty());
-        let hits = parse(&row.repeat(2))?;
+        assert!(parse(&row.replace("clean", "<script>ignore</script>"), 5)?.is_empty());
+        let hits = parse(&row.repeat(2), 5)?;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].url, "https://example.org/p?x=1");
         assert_eq!(hits[0].title, "A & B");
         assert_eq!(hits[0].snippet, "A clean result");
-        assert!(parse("<form>Challenge</form>")?.is_empty());
+        assert!(parse("<form>Challenge</form>", 5)?.is_empty());
         for bad in [
             "javascript:void(0)",
             "/l/?uddg=http://localhost/",

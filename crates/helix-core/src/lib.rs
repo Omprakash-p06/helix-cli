@@ -16,6 +16,7 @@ pub mod tools;
 pub mod types;
 pub mod utils;
 pub mod watchdog;
+pub mod web_research;
 
 pub use types::{ChatMessage, ChatResponse, Choice, ServerFlavor};
 
