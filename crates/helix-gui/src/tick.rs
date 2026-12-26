@@ -150,14 +150,23 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
                 match e {
                     TokenDelta(_) | ThinkingDelta(_) => {}
                     ResearchProgress(r) => turn.research = r,
+                    RepoChanged => {
+                        if let Some(j) = &s.jobs {
+                            j.refresh_repo(s.repo.root.clone());
+                        }
+                    }
                     ToolCallRequested(req) => {
+                        let target = req.args["absolutePath"]
+                            .as_str()
+                            .or(req.args["path"].as_str())
+                            .or(req.args["action"].as_str())
+                            .or(req.args["url"].as_str())
+                            .unwrap_or_default()
+                            .to_string();
                         turn.cards.push(Card {
                             name: req.name.clone(),
-                            target: req.args["absolutePath"]
-                                .as_str()
-                                .or(req.args["path"].as_str())
-                                .unwrap_or_default()
-                                .into(),
+                            target,
+                            snapshot_id: req.snapshot_id.clone(),
                             state: "Pending approval",
                             output: String::new(),
                         });

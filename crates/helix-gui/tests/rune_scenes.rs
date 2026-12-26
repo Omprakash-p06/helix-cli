@@ -61,6 +61,10 @@ fn workstation_geometry_and_interactions() -> Result<()> {
             "model_tray",
             json!([{"t":0.1,"type":"tap","key":"filter"},{"t":0.25,"type":"type","text":"DeepSeek","every":0.02}]),
         ),
+        (
+            "git_and_web_tools",
+            json!([{"t":0.1,"type":"key","name":"Escape"}]),
+        ),
     ] {
         let first = capture(&dir, name, None)?;
         let after = capture(&dir, name, Some(events))?;
@@ -143,6 +147,15 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                 assert!(content.contains("Low Disk") && content.contains("SSD MoE"));
                 assert!(rect(&after, "model-0").is_null());
                 assert!(!rect(&after, "model-2").is_null())
+            }
+            "git_and_web_tools" => {
+                assert!(content.contains("git_commit_flow"));
+                assert!(content.contains("git-snap-dceb31f-1766760000"));
+                assert!(content.contains("Fit Markdown"));
+                assert!(content.contains("rfc-editor.org"));
+                assert!(!rect(&first, "approve").is_null());
+                assert!(!rect(&first, "file-0").is_null());
+                assert!(after.to_string().contains("Denied"));
             }
             _ => unreachable!(),
         }

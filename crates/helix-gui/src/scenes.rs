@@ -15,6 +15,7 @@ pub const SCENES: &[Scene] = &[
     ("approval_card", approval),
     ("diff_heavy", diff),
     ("model_tray", models),
+    ("git_and_web_tools", git_and_web),
 ];
 fn empty(s: &mut App) {
     *s.repo = Arc::new(WorkspaceRepo {
@@ -79,6 +80,7 @@ fn approval(s: &mut App) {
     t.cards.push(Card {
         name: "read_file".into(),
         target: "crates/helix-gui/Cargo.toml".into(),
+        snapshot_id: None,
         state: "Pending approval",
         output: String::new(),
     });
@@ -87,6 +89,7 @@ fn approval(s: &mut App) {
     s.session.pending = Some(bridge::Request {
         name: "read_file".into(),
         args: serde_json::json!({}),
+        snapshot_id: None,
         response,
         cancel: Default::default(),
     });
@@ -180,5 +183,65 @@ fn models(s: &mut App) {
                 ));
             }
         }
+    }
+}
+
+fn git_and_web(s: &mut App) {
+    let mut t = turn(
+        "assistant",
+        "Fetched the Fit-Markdown RFC reference [1] and staged the updated Git executor. Ready to commit once approved.",
+    );
+    t.research = ResearchBanner {
+        queries: vec!["RFC 9309 robots.txt longest match".into()],
+        sources: vec![
+            Source::new(
+                "https://www.rfc-editor.org/rfc/rfc9309".into(),
+                "RFC 9309 — Robots Exclusion Protocol".into(),
+                "Longest-match precedence rules.".into(),
+            ),
+            Source::new(
+                "https://docs.rs/gix/latest/gix/".into(),
+                "gix — gitoxide documentation".into(),
+                "Pure-Rust Git repository discovery.".into(),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        total: 2,
+        elapsed: Some(std::time::Duration::from_millis(320)),
+        unavailable: false,
+        quality: Some("Fit Markdown · Q 0.94".into()),
+    };
+    t.cards.push(Card {
+        name: "git_commit_flow".into(),
+        target: "commit  feat(git): add 6-tool local-LLM Git suite".into(),
+        snapshot_id: Some("git-snap-dceb31f-1766760000".into()),
+        state: "Pending approval",
+        output: String::new(),
+    });
+    conversation(s, "Verify RFC 9309 and commit Git tools", t);
+    let (response, _rx) = tokio::sync::oneshot::channel();
+    s.session.pending = Some(bridge::Request {
+        name: "git_commit_flow".into(),
+        args: serde_json::json!({"action": "commit", "message": "feat(git): add 6-tool local-LLM Git suite"}),
+        snapshot_id: Some("git-snap-dceb31f-1766760000".into()),
+        response,
+        cancel: Default::default(),
+    });
+    let repo = Arc::make_mut(&mut s.repo);
+    for (path, status, added, removed) in [
+        ("crates/helix-core/src/tools/git/exec.rs", "A", 266, 0),
+        ("crates/helix-core/src/tools/git/commit.rs", "A", 215, 0),
+        ("crates/helix-core/src/web_research/pruning.rs", "A", 348, 0),
+    ] {
+        repo.added += added;
+        repo.removed += removed;
+        repo.changes.push(ChangedFile {
+            path: path.into(),
+            status: status.into(),
+            added,
+            removed,
+        });
     }
 }

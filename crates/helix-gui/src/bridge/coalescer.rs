@@ -1,4 +1,6 @@
 use super::*;
+use std::time::Duration;
+use tokio::time::Instant;
 pub(super) async fn coalesce(mut input: mpsc::Receiver<RuntimeUiEvent>, out: Sender) {
     let mut buffer = String::new();
     let mut thinking = false;

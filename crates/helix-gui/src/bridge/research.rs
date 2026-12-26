@@ -46,6 +46,7 @@ pub struct ResearchBanner {
     pub total: usize,
     pub elapsed: Option<Duration>,
     pub unavailable: bool,
+    pub quality: Option<String>,
 }
 pub(crate) async fn research(
     mode: WebMode,

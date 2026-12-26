@@ -89,13 +89,18 @@ pub fn view(s: &App, p: Pal, i: usize, t: &TurnRecord) -> El {
                 }
             } else {
                 format!(
-                    "Research   ·   {} {}",
+                    "Research   ·   {} {}{}",
                     t.research.sources.len(),
                     if t.research.sources.len() == 1 {
                         "source"
                     } else {
                         "sources"
-                    }
+                    },
+                    t.research
+                        .quality
+                        .as_deref()
+                        .map(|q| format!("   ·   {q}"))
+                        .unwrap_or_default()
                 )
             },
             p.secondary,
@@ -175,6 +180,15 @@ pub fn view(s: &App, p: Pal, i: usize, t: &TurnRecord) -> El {
                     .w_full()
                     .truncate_fade(),
             );
+        if let Some(snap) = &card.snapshot_id {
+            tool = tool.child(
+                text(format!("Snapshot  {snap}"))
+                    .font(MONO)
+                    .color(p.muted)
+                    .w_full()
+                    .truncate_fade(),
+            );
+        }
         if pending {
             tool = tool.child(
                 row()

@@ -35,6 +35,7 @@ pub struct TurnRecord {
 pub struct Card {
     pub name: String,
     pub target: String,
+    pub snapshot_id: Option<String>,
     pub state: &'static str,
     pub output: String,
 }

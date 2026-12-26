@@ -76,25 +76,7 @@ impl Jobs {
         rt.spawn(async move {
             loop {
                 let path = root.clone();
-                let scan = tokio::task::spawn_blocking(move || {
-                    let name = path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
-                    let branch = detect_branch(&path);
-                    let changes = collect_changed_files(&path);
-                    let files = scan_repo_files(&path, &path, &mut 20000)?;
-                    Ok::<_, std::io::Error>(WorkspaceRepo {
-                        name,
-                        root: path,
-                        branch,
-                        changes,
-                        files,
-                        ..Default::default()
-                    })
-                })
-                .await;
+                let scan = tokio::task::spawn_blocking(move || scan_workspace_repo(path)).await;
                 match scan {
                     Ok(Ok(repo)) => files.send(Event::Repo(repo)).await,
                     Ok(Err(e)) => files.send(Event::SavedError(e.to_string())).await,
@@ -110,6 +92,36 @@ impl Jobs {
             server: None,
         })
     }
+
+    /// Trigger an immediate background rescan of repository diff/files state.
+    pub fn refresh_repo(&self, root: PathBuf) {
+        let bus = self.bus.clone();
+        self.rt.spawn(async move {
+            let scan = tokio::task::spawn_blocking(move || scan_workspace_repo(root)).await;
+            if let Ok(Ok(repo)) = scan {
+                bus.send(Event::Repo(repo)).await;
+            }
+        });
+    }
+}
+
+fn scan_workspace_repo(path: PathBuf) -> std::io::Result<WorkspaceRepo> {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let branch = detect_branch(&path);
+    let changes = collect_changed_files(&path);
+    let files = scan_repo_files(&path, &path, &mut 20000)?;
+    Ok(WorkspaceRepo {
+        name,
+        root: path,
+        branch,
+        changes,
+        files,
+        ..Default::default()
+    })
 }
 fn catalog() -> Result<Vec<ModelRow>, String> {
     {
