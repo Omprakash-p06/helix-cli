@@ -6,7 +6,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use helix_core::model_hub::ranker::rank_catalog;
 use helix_core::model_hub::{
-    DownloadRequest, ForceSync, ModelCatalog, download_model, fetch_arbitrary_repo,
+    DownloadRequest, ForceSync, MagnitudeAvailability, ModelCatalog, ModelSpec, OffloadPreset,
+    OffloadStore, compute_offload_plan, detect_storage_class, download_model, fetch_arbitrary_repo,
     fetch_orchestration_spec, governor::HardwareGovernor, hf_token, models_dir,
     search_remote_models, select_quant, sync_catalog_with_discovery,
 };
@@ -50,6 +51,7 @@ pub async fn run(args: ModelsArgs) -> Result<()> {
         }
         ModelsAction::Inspect { repo_id } => inspect(&repo_id, output).await,
         ModelsAction::Pull { repo_id, quant } => pull(&repo_id, quant.as_deref(), output).await,
+        ModelsAction::Plan { model, preset } => plan_model(&model, &preset, output),
         ModelsAction::Bench { repo_id } => bench(&repo_id, output).await,
     }
 }
@@ -263,6 +265,61 @@ async fn pull(raw_spec: &str, quant_flag: Option<&str>, output: Output) -> Resul
             models_dir().display()
         );
     }
+    Ok(())
+}
+
+fn plan_model(model_query: &str, preset_raw: &str, output: Output) -> Result<()> {
+    let preset = OffloadPreset::parse(preset_raw)
+        .with_context(|| format!("invalid --preset '{preset_raw}'; use auto, gpu, ram, or ssd"))?;
+    let catalog = load_catalog()?;
+    let records = catalog.list_models()?;
+    let needle = model_query.to_ascii_lowercase();
+    let record = records
+        .iter()
+        .find(|r| r.repo_id.eq_ignore_ascii_case(model_query))
+        .or_else(|| {
+            records
+                .iter()
+                .find(|r| r.repo_id.to_ascii_lowercase().contains(&needle))
+        })
+        .with_context(|| format!("model '{model_query}' not found in catalog"))?;
+
+    let hw = HardwareGovernor::probe().headroom();
+    let (quant, size_gb) = select_quant(record, &hw).unwrap_or_else(|| ("Q4_K_M".into(), 4.0));
+    let spec = ModelSpec::from_record(record, quant, size_gb);
+    let mut cfg = OffloadStore::load().config_for(&record.repo_id);
+    cfg.preset = preset;
+    let mag =
+        if helix_core::runtime::find_runtime_binary(helix_core::runtime::MAGNITUDE_BIN).is_some() {
+            MagnitudeAvailability::Installed
+        } else {
+            MagnitudeAvailability::NotInstalled
+        };
+    let plan = compute_offload_plan(&hw, &spec, &cfg, detect_storage_class(), mag);
+
+    if output.is_json() {
+        println!("{}", serde_json::to_string_pretty(&plan)?);
+        return Ok(());
+    }
+
+    println!(
+        "Model:    {} ({}, {:.1} GB)",
+        spec.repo_id, spec.quant, spec.size_gb
+    );
+    println!(
+        "Backend:  {} ({})",
+        plan.active_backend.label(),
+        plan.effective_preset.label()
+    );
+    println!("Storage:  {}", plan.storage_class.label());
+    println!(
+        "Split:    VRAM {} MiB | RAM {} MiB | SSD {} MiB | ~{:.1} tok/s",
+        plan.vram_mib, plan.ram_mib, plan.ssd_mib, plan.estimated_tok_s
+    );
+    for w in &plan.warnings {
+        println!("Warning:  {}", w.message());
+    }
+    println!("Command:  {}", plan.preview_command);
     Ok(())
 }
 

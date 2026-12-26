@@ -1,11 +1,52 @@
 //! Fallback `llama-server` manager for families Magnitude does not support.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 
+use crate::model_hub::{LlamaFlagSupport, OffloadPlan};
+
 use super::sidecar::{LLAMA_SERVER_BIN, resolve_runtime_binary};
+
+static HELP_SUPPORT_CACHE: OnceLock<Mutex<HashMap<PathBuf, LlamaFlagSupport>>> = OnceLock::new();
+
+/// Probe `llama-server --help` once per binary path and cache supported offload flags.
+pub fn probe_llama_flag_support(binary: &Path) -> LlamaFlagSupport {
+    let cache = HELP_SUPPORT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(cached) = guard.get(binary)
+    {
+        return cached.clone();
+    }
+    let mut cmd = Command::new(binary);
+    cmd.arg("--help").stdin(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let support = cmd
+        .output()
+        .ok()
+        .map(|out| {
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            LlamaFlagSupport::from_help_text(&combined)
+        })
+        .unwrap_or_default();
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(binary.to_path_buf(), support.clone());
+    }
+    support
+}
 
 /// Environment variable holding the GGUF path for the fallback server.
 pub const LLAMA_MODEL_ENV: &str = "HELIX_LLAMA_MODEL";
@@ -29,6 +70,7 @@ pub struct LlamaServer {
     endpoint: String,
     model_path: String,
     fit_mode: Option<crate::model_hub::FitMode>,
+    offload_plan: Option<OffloadPlan>,
     child: Option<Child>,
 }
 
@@ -43,6 +85,7 @@ impl LlamaServer {
             endpoint: format!("http://127.0.0.1:{port}"),
             model_path: model_path.display().to_string(),
             fit_mode: None,
+            offload_plan: None,
             child: None,
         }
     }
@@ -50,6 +93,12 @@ impl LlamaServer {
     /// Hint the hardware fit mode (enables automatic MoE expert CPU offload on low VRAM).
     pub fn with_fit_mode(mut self, fit_mode: crate::model_hub::FitMode) -> Self {
         self.fit_mode = Some(fit_mode);
+        self
+    }
+
+    /// Attach an explicit 3-tier `OffloadPlan` whose CLI flags are merged on launch.
+    pub fn with_offload_plan(mut self, plan: OffloadPlan) -> Self {
+        self.offload_plan = Some(plan);
         self
     }
 
@@ -139,8 +188,24 @@ impl LlamaServer {
         } else {
             GpuLaunchMode::CpuOnly
         };
-        let launch_args = self.build_launch_args(&port, &ctx_size, plan.threads, gpu_mode);
-        let mut cmd = Command::new(resolve_runtime_binary(LLAMA_SERVER_BIN));
+        let binary = resolve_runtime_binary(LLAMA_SERVER_BIN);
+        let mut launch_args = self.build_launch_args(&port, &ctx_size, plan.threads, gpu_mode);
+        if let Some(offload) = &self.offload_plan {
+            let bin_for_probe = binary.clone();
+            let support =
+                tokio::task::spawn_blocking(move || probe_llama_flag_support(&bin_for_probe))
+                    .await
+                    .unwrap_or_default();
+            let (filtered, stripped) = support.filter_args(&offload.cli_args);
+            if !stripped.is_empty() {
+                eprintln!(
+                    "[Runtime] Installed llama-server predates flags (stripped cleanly): {}",
+                    stripped.join(", ")
+                );
+            }
+            launch_args.extend(filtered);
+        }
+        let mut cmd = Command::new(binary);
         cmd.args(&launch_args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

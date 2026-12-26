@@ -13,9 +13,29 @@ use tokio_util::sync::CancellationToken;
 use super::llamacpp::LlamaServer;
 use super::oktin::Oktin;
 use super::sidecar::{
-    MAGNITUDE_BIN, detect_existing_endpoint, discover_sidecar_model, resolve_runtime_binary,
+    MAGNITUDE_BIN, detect_existing_endpoint, discover_sidecar_model, find_runtime_binary,
+    resolve_runtime_binary,
 };
+use crate::model_hub::offload::{
+    BackendPreference, MagnitudeAvailability, ModelSpec, OffloadConfig, compute_offload_plan,
+};
+use crate::model_hub::profiler::{HardwareProfile, detect_storage_class};
 use crate::model_hub::spec_reader::{OrchestrationProfile, ToolCallFormat};
+
+/// Select the preferred runtime backend (`Magnitude` for 3-tier SSD streaming when installed,
+/// otherwise `LlamaCpp` fallback with `-cmoe -lm dio`).
+pub fn select_tier_backend(
+    hw: &HardwareProfile,
+    model: &ModelSpec,
+    cfg: &OffloadConfig,
+) -> BackendPreference {
+    let availability = if find_runtime_binary(MAGNITUDE_BIN).is_some() {
+        MagnitudeAvailability::Installed
+    } else {
+        MagnitudeAvailability::NotInstalled
+    };
+    compute_offload_plan(hw, model, cfg, detect_storage_class(), availability).active_backend
+}
 
 /// Default headless runtime endpoint.
 pub const MAGNITUDE_ENDPOINT: &str = "http://127.0.0.1:10100";

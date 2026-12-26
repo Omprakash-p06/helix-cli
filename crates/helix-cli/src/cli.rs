@@ -123,6 +123,14 @@ pub enum ModelsAction {
         #[arg(long)]
         quant: Option<String>,
     },
+    /// Compute a 3-tier VRAM / RAM / NVMe SSD offload plan and runtime flags.
+    Plan {
+        /// Model repo id or partial name (e.g. `unsloth/Qwen4-35B-A3B-GGUF`).
+        model: String,
+        /// Offload preset: `auto`, `gpu`, `ram`, or `ssd`.
+        #[arg(long, default_value = "auto")]
+        preset: String,
+    },
     /// Measure live tokens/second against the local runtime.
     Bench {
         /// Model name/id served by the local runtime.
