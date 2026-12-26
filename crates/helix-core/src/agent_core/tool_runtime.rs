@@ -182,7 +182,18 @@ impl ToolRuntime {
         registry: &ToolRegistry,
     ) -> ToolResult {
         let func_name = &req.name;
-        let parsed_args = req.arguments;
+        let parsed_args = if let Some(tool) = registry.get(func_name) {
+            match crate::tools::validator::coerce_and_validate_args(
+                func_name,
+                &tool.schema(),
+                req.arguments,
+            ) {
+                Ok(coerced) => coerced,
+                Err(validation_err) => return validation_err,
+            }
+        } else {
+            req.arguments
+        };
 
         let args_payload = parsed_args.to_string();
         let args_hash = audit::hash_payload(&args_payload);

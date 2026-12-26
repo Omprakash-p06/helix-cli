@@ -24,6 +24,7 @@ pub mod git;
 pub mod mcp_bridge;
 pub mod shell;
 mod system;
+pub mod validator;
 pub mod web;
 
 use fs::{AppendFileTool, ListDirectoryTool, ReadFileTool, WriteFileTool};
@@ -52,6 +53,7 @@ pub struct GetSystemStatsInput {
     pub dummy: Option<String>,
 }
 
+/// Input schema for the `search_codebase` symbol lookup tool.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 pub struct SearchCodebaseInput {
     pub query: String,
@@ -130,6 +132,39 @@ impl ToolRegistry {
 
     pub fn list_tools(&self) -> Vec<&dyn Tool> {
         self.tools.values().map(|b| b.as_ref()).collect()
+    }
+
+    /// Build the compact `<= 10` local-LLM active tool payload:
+    /// core file read/write (`read_file`, `write_file`) + 6 Git tools + 2 Web tools.
+    pub fn build_compact_local_tools_payload(&self, mode: SchemaMode) -> Value {
+        const ACTIVE_LOCAL_TOOLS: &[&str] = &[
+            "read_file",
+            "write_file",
+            "git_inspect",
+            "git_diff",
+            "git_search",
+            "git_commit_flow",
+            "git_branch_flow",
+            "git_remote_and_reset",
+            "web_search",
+            "web_fetch",
+        ];
+        let strict_tools = mode == SchemaMode::Strict;
+        let mut tools = Vec::with_capacity(ACTIVE_LOCAL_TOOLS.len());
+        for name in ACTIVE_LOCAL_TOOLS {
+            if let Some(tool) = self.get(name) {
+                tools.push(json!({
+                    "type": "function",
+                    "function": {
+                        "name": tool.name(),
+                        "description": tool.description(),
+                        "strict": if strict_tools { Some(true) } else { None },
+                        "parameters": tool.schema(),
+                    }
+                }));
+            }
+        }
+        json!(tools)
     }
 
     pub fn build_tools_payload(&self, persona: &str, mode: SchemaMode) -> Value {

@@ -34,10 +34,20 @@ impl Tool for ReadFileTool {
         "read_file".into()
     }
     fn description(&self) -> String {
-        "Reads the content of a file at the specified absolute path.".into()
+        "Call when the user asks to inspect or read a file in the workspace. Example: {\"absolutePath\": \"Cargo.toml\"}.".into()
     }
     fn schema(&self) -> Value {
-        schemars::schema_for!(ReadFileInput).into()
+        json!({
+            "type": "object",
+            "properties": {
+                "absolutePath": {
+                    "type": "string",
+                    "description": "Path to the file to read."
+                }
+            },
+            "required": ["absolutePath"],
+            "additionalProperties": false
+        })
     }
     fn execute(
         &self,
@@ -62,10 +72,24 @@ impl Tool for WriteFileTool {
         "write_file".into()
     }
     fn description(&self) -> String {
-        "Writes content to a file at the specified absolute path.".into()
+        "Call when the user asks to create or overwrite a file in the workspace. Example: {\"absolutePath\": \"notes.md\", \"content\": \"hello\"}.".into()
     }
     fn schema(&self) -> Value {
-        schemars::schema_for!(WriteFileInput).into()
+        json!({
+            "type": "object",
+            "properties": {
+                "absolutePath": {
+                    "type": "string",
+                    "description": "Path to the file to write."
+                },
+                "content": {
+                    "type": "string",
+                    "description": "Full text content to write."
+                }
+            },
+            "required": ["absolutePath", "content"],
+            "additionalProperties": false
+        })
     }
     fn execute(
         &self,

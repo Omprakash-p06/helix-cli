@@ -3,11 +3,56 @@ use crate::{
     ChatMessage,
     model_hub::{ModelCatalog, OrchestrationProfile, ToolCallFormat},
     runtime::client::{ExecutionMode, chat_max_tokens},
+    tools::git::{GitRepoState, inspect_repo_state},
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 pub fn system(instructions: &str, skeleton: &str) -> String {
     format!("{}\n\n{}", instructions.trim_end(), skeleton.trim_end())
+}
+
+/// Format a compact 3-line Git context block strictly for the volatile tail
+/// (never placed into the static KV-cache prefix `messages[0]`).
+pub fn format_git_context_tail(state: &GitRepoState) -> String {
+    let branch_display = state.branch.as_deref().unwrap_or("detached-HEAD");
+    let sha = state.head_sha.as_deref().unwrap_or("unborn");
+    format!(
+        "[Repo Context]\nrepo: {} | branch: {} ({})\ndirty: staged={} unstaged={} untracked={} | state={} | conflicts={}",
+        state.repo_name,
+        branch_display,
+        sha,
+        state.staged,
+        state.unstaged,
+        state.untracked,
+        state.active_state.as_str(),
+        state.conflicts.len(),
+    )
+}
+
+/// Inspect `repo_dir` and build the 3-line volatile Git context block if inside a Git repo.
+pub fn volatile_git_context_tail(repo_dir: &Path) -> Option<String> {
+    let state = inspect_repo_state(repo_dir).ok()?;
+    Some(format_git_context_tail(&state))
+}
+
+/// Attach dynamic Git context strictly to the volatile tail of `messages`,
+/// preserving the byte-exact static KV-cache prefix in `messages[0]`.
+pub fn with_volatile_tail(
+    messages: &[ChatMessage],
+    volatile_tail: Option<&str>,
+) -> Vec<ChatMessage> {
+    let mut out = messages.to_vec();
+    if let Some(tail) = volatile_tail.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push(ChatMessage {
+            role: "user".to_string(),
+            content: Some(tail.to_string()),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+        });
+    }
+    out
 }
 
 pub fn cached_profile(model: &str) -> Option<OrchestrationProfile> {
@@ -130,6 +175,35 @@ mod tests {
             ..request
         };
         assert!(chat.request(&history, 0.2).get("tools").is_none());
+
+        // Verify volatile Git tail preserves exact KV-cache prefix in messages[0]
+        let state_a = GitRepoState {
+            repo_root: std::path::PathBuf::from("/tmp/repo"),
+            repo_name: "helix-cli".into(),
+            branch: Some("main".into()),
+            head_sha: Some("1111111".into()),
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            staged: 0,
+            unstaged: 0,
+            untracked: 0,
+            active_state: crate::tools::git::RepoOperationState::Clean,
+            conflicts: vec![],
+        };
+        let mut state_b = state_a.clone();
+        state_b.branch = Some("feat/new".into());
+        state_b.unstaged = 3;
+        let tail_a = format_git_context_tail(&state_a);
+        let tail_b = format_git_context_tail(&state_b);
+        assert_eq!(tail_a.lines().count(), 3);
+        let msgs_a = with_volatile_tail(&history, Some(&tail_a));
+        let msgs_b = with_volatile_tail(&history, Some(&tail_b));
+        assert_eq!(msgs_a[0].content, msgs_b[0].content);
+        assert_ne!(
+            msgs_a.last().and_then(|m| m.content.as_deref()),
+            msgs_b.last().and_then(|m| m.content.as_deref())
+        );
         Ok(())
     }
 }
