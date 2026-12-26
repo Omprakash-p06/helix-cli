@@ -19,41 +19,71 @@ pub const LOCAL_PROBES: TableDefinition<&str, &str> = TableDefinition::new("loca
 
 /// Cached orchestration specs expire after one week.
 pub const SPEC_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+/// Live HF Hub discovery cache expires after 24 hours.
+pub const DISCOVERY_TTL_SECS: u64 = 24 * 60 * 60;
+/// Metadata table tracking last discovery sync timestamps.
+pub const DISCOVERY_META: TableDefinition<&str, &str> = TableDefinition::new("discovery_meta");
 
 const BUNDLED_CATALOG_JSON: &str = include_str!("../../data/model_catalog.json");
 
-/// One curated open-weight model entry.
+/// Recommended sampling parameters for a model family.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecommendedSampling {
+    pub temperature: f32,
+    pub top_p: f32,
+    pub top_k: Option<u32>,
+}
+
+/// One curated or discovered open-weight model entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelRecord {
     pub repo_id: String,
     /// Repository that carries this model's GGUF quantizations.
-    ///
-    /// Curated upstream repos usually ship safetensors only, so downloads come
-    /// from a separate GGUF mirror (official when the org publishes one,
-    /// otherwise a well-known community conversion).
     #[serde(default)]
     pub gguf_repo: Option<String>,
+    /// Optional fallback GGUF mirrors tried in order.
+    #[serde(default)]
+    pub fallback_gguf_repos: Vec<String>,
     pub family: String,
     pub param_count_b: f32,
+    #[serde(default)]
     pub active_params_b: Option<f32>,
+    #[serde(default)]
+    pub is_moe: bool,
+    #[serde(default)]
+    pub supports_ssd_engram: bool,
+    #[serde(default)]
+    pub context_length: Option<usize>,
+    #[serde(default)]
+    pub reasoning_format: Option<String>,
+    #[serde(default)]
+    pub recommended_sampling: Option<RecommendedSampling>,
     pub quant_sizes_gb: std::collections::BTreeMap<String, f32>,
     pub coding_score: f32,
     pub math_score: f32,
     pub min_vram_gb: f32,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub trending_score: Option<f64>,
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 impl ModelRecord {
-    /// Download size in GB for a named quantization.
+    /// Download size in GB for a named quantization (case-insensitive fallback).
     pub fn size_for_quant(&self, quant: &str) -> Option<f32> {
-        self.quant_sizes_gb.get(quant).copied()
+        self.quant_sizes_gb.get(quant).copied().or_else(|| {
+            self.quant_sizes_gb
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(quant))
+                .map(|(_, &v)| v)
+        })
     }
 
     /// Repositories to try, in order, when looking for a GGUF file.
-    ///
-    /// Prefers the curated mirror, then the model repo itself (some orgs ship
-    /// both), then the conventional `<repo>-GGUF` sibling.
     pub fn gguf_candidates(&self) -> Vec<String> {
-        let mut candidates = Vec::with_capacity(3);
+        let mut candidates = Vec::with_capacity(4);
         let mut push = |candidate: String| {
             if !candidate.is_empty() && !candidates.contains(&candidate) {
                 candidates.push(candidate);
@@ -61,6 +91,9 @@ impl ModelRecord {
         };
         if let Some(mirror) = &self.gguf_repo {
             push(mirror.clone());
+        }
+        for fallback in &self.fallback_gguf_repos {
+            push(fallback.clone());
         }
         push(self.repo_id.clone());
         if !self.repo_id.ends_with("-GGUF") {
@@ -71,7 +104,17 @@ impl ModelRecord {
 
     /// True when the record describes a mixture-of-experts model.
     pub fn is_moe(&self) -> bool {
-        self.active_params_b.is_some()
+        self.is_moe || (self.active_params_b.is_some() && !self.supports_ssd_engram)
+    }
+
+    /// True when the entry is tagged purely for tiny smoke testing.
+    pub fn is_smoke_test(&self) -> bool {
+        self.tags.iter().any(|t| t == "smoke_test")
+    }
+
+    /// True when the entry came from live HF Hub trending discovery.
+    pub fn is_trending(&self) -> bool {
+        self.source.as_deref() == Some("hf_discovery") || self.tags.iter().any(|t| t == "trending")
     }
 }
 
@@ -128,6 +171,59 @@ impl ModelCatalog {
         }
         write_txn.commit()?;
         Ok(records.len())
+    }
+
+    /// Upsert a single model record into `redb` (used for arbitrary HF repo pulls).
+    pub fn upsert_model(&self, record: &ModelRecord) -> anyhow::Result<()> {
+        let encoded = serde_json::to_string(record)?;
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(CATALOG_MODELS)?;
+            table.insert(record.repo_id.as_str(), encoded.as_str())?;
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
+    /// Merge live HF-discovered records without overwriting curated seed metadata.
+    pub fn merge_discovered(&self, discovered: &[ModelRecord]) -> anyhow::Result<usize> {
+        let existing = self.list_models()?;
+        let curated_ids: std::collections::HashSet<String> = existing
+            .iter()
+            .filter(|r| r.source.as_deref() == Some("curated"))
+            .map(|r| r.repo_id.clone())
+            .collect();
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(CATALOG_MODELS)?;
+            for rec in discovered {
+                if curated_ids.contains(&rec.repo_id) {
+                    continue;
+                }
+                let encoded = serde_json::to_string(rec)?;
+                table.insert(rec.repo_id.as_str(), encoded.as_str())?;
+            }
+            let mut meta = write_txn.open_table(DISCOVERY_META)?;
+            let now = now_secs().to_string();
+            meta.insert("last_sync_secs", now.as_str())?;
+        }
+        write_txn.commit()?;
+        Ok(self.list_models()?.len())
+    }
+
+    /// True if live discovery synced within the 24-hour TTL.
+    pub fn discovery_is_fresh(&self) -> anyhow::Result<bool> {
+        let read_txn = self.db.begin_read()?;
+        let table = match read_txn.open_table(DISCOVERY_META) {
+            Ok(t) => t,
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
+            Err(err) => return Err(err.into()),
+        };
+        let Some(val) = table.get("last_sync_secs")? else {
+            return Ok(false);
+        };
+        let last = val.value().parse::<u64>().unwrap_or(0);
+        Ok(now_secs().saturating_sub(last) < DISCOVERY_TTL_SECS)
     }
 
     /// Read every catalog record.
@@ -300,13 +396,22 @@ mod tests {
         ModelRecord {
             repo_id: repo.to_string(),
             gguf_repo: mirror.map(str::to_string),
+            fallback_gguf_repos: Vec::new(),
             family: "test".to_string(),
             param_count_b: 1.0,
             active_params_b: None,
+            is_moe: false,
+            supports_ssd_engram: false,
+            context_length: None,
+            reasoning_format: None,
+            recommended_sampling: None,
             quant_sizes_gb: std::collections::BTreeMap::new(),
             coding_score: 0.0,
             math_score: 0.0,
             min_vram_gb: 0.0,
+            tags: Vec::new(),
+            trending_score: None,
+            source: None,
         }
     }
 

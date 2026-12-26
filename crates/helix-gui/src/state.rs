@@ -88,6 +88,14 @@ impl Session {
         }
     }
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ModelTab {
+    #[default]
+    Recommended,
+    Trending,
+    Installed,
+}
+
 #[derive(Debug, Default)]
 pub struct Models {
     pub rows: Vec<ModelRow>,
@@ -95,6 +103,7 @@ pub struct Models {
     pub hardware: Option<HardwareGovernor>,
     pub busy: Option<String>,
     pub error: String,
+    pub tab: ModelTab,
 }
 #[derive(Default, PartialEq, Debug, Clone)]
 pub enum RuntimeStatus {
@@ -124,69 +133,38 @@ pub struct Filters {
 }
 #[derive(Debug, Default)]
 pub struct Parser {
-    pending: String,
-    mode: Mode,
+    splitter: helix_core::stream::ReasoningSplitter,
 }
-#[derive(Debug, Default, Clone, Copy)]
-enum Mode {
-    #[default]
-    Opening,
-    Thought,
-    Answer,
-}
+
 impl Parser {
     pub fn push(&mut self, delta: &str, turn: &mut TurnRecord) {
-        self.pending.push_str(delta);
-        loop {
-            match self.mode {
-                Mode::Opening => {
-                    let trimmed = self.pending.trim_start();
-                    if let Some(rest) = trimmed.strip_prefix("<think>") {
-                        self.pending = rest.into();
-                        self.mode = Mode::Thought;
-                        turn.expanded = true
-                    } else if "<think>".starts_with(trimmed) {
-                        return;
-                    } else {
-                        self.mode = Mode::Answer
+        for chunk in self.splitter.push(delta) {
+            match chunk {
+                helix_core::stream::SplitChunk::Thought(text) => {
+                    if turn.thought.is_empty() && !text.trim().is_empty() {
+                        turn.expanded = true;
                     }
+                    turn.thought.push_str(&text);
                 }
-                Mode::Thought => {
-                    if let Some((t, rest)) = self.pending.split_once("</think>") {
-                        turn.thought.push_str(t);
-                        self.pending = rest.into();
-                        self.mode = Mode::Answer
-                    } else {
-                        let tag = "</think>";
-                        let keep = (1..tag.len())
-                            .rev()
-                            .find(|&i| self.pending.ends_with(&tag[..i]))
-                            .unwrap_or(0);
-                        turn.thought
-                            .extend(self.pending.drain(..self.pending.len() - keep));
-                        return;
+                helix_core::stream::SplitChunk::Answer(text) => {
+                    if turn.text.is_empty() && !text.trim().is_empty() {
+                        turn.expanded = false;
                     }
-                }
-                Mode::Answer => {
-                    if turn.text.is_empty() && !self.pending.trim().is_empty() {
-                        turn.expanded = false
+                    if !turn.text.is_empty() || !text.trim().is_empty() {
+                        turn.text.push_str(&text);
                     }
-                    if !turn.text.is_empty() || !self.pending.trim().is_empty() {
-                        turn.text.push_str(&self.pending);
-                        self.pending.clear()
-                    }
-                    return;
                 }
             }
         }
     }
-    pub fn finish(&mut self, t: &mut TurnRecord) {
-        if matches!(self.mode, Mode::Thought) {
-            t.thought.push_str(&self.pending)
-        } else {
-            t.text.push_str(&self.pending)
+
+    pub fn finish(&mut self, turn: &mut TurnRecord) {
+        for chunk in self.splitter.finish() {
+            match chunk {
+                helix_core::stream::SplitChunk::Thought(text) => turn.thought.push_str(&text),
+                helix_core::stream::SplitChunk::Answer(text) => turn.text.push_str(&text),
+            }
         }
-        *self = Self::default()
     }
 }
 #[cfg(test)]

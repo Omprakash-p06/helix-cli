@@ -1,26 +1,38 @@
+//! Unified model inventory merging local GGUF files, curated catalog, and HF discovery.
+
 use super::{
-    HardwareProfile, ModelCatalog, ModelRecord, catalog::data_dir, governor::HardwareGovernor,
-    ranker::rank_catalog,
+    HardwareProfile, ModelCatalog, ModelRecord,
+    catalog::data_dir,
+    governor::HardwareGovernor,
+    ranker::{FitMode, classify_fit_mode, rank_catalog},
 };
+
+/// One displayable row for the desktop ModelTray and CLI listings.
 #[derive(Clone, Debug)]
 pub struct ModelRow {
     pub name: String,
     pub quant: String,
     pub size: f32,
     pub fit: &'static str,
+    pub fit_mode: FitMode,
     pub speed: f64,
     pub measured: bool,
     pub code: f32,
     pub math: f32,
+    pub trending: bool,
     pub action: &'static str,
     pub local_path: Option<std::path::PathBuf>,
 }
-#[derive(Debug, PartialEq)]
+
+/// Whether a model row is present on local disk or remote on Hugging Face.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Cache {
     Local,
     Remote,
 }
+
 impl ModelRow {
+    /// Construct a `ModelRow` from a catalog record and host hardware profile.
     pub fn from_record(
         r: &ModelRecord,
         hw: &HardwareProfile,
@@ -28,17 +40,14 @@ impl ModelRow {
         size: f32,
         cached: Cache,
     ) -> Self {
-        let candidate = super::ranker::ModelCandidate::for_size(r, hw, size);
-        let fit = if size <= hw.vram_gb {
-            "GPU"
-        } else if candidate.requires_ssd_offload {
-            if HardwareGovernor::battery_warning(hw, &candidate) {
-                "⚡ SSD MoE"
-            } else {
-                "SSD MoE"
-            }
+        let fit_mode = classify_fit_mode(r, hw, size);
+        let candidate = super::ranker::ModelCandidate::for_size_and_fit(r, hw, size, fit_mode);
+        let fit = if fit_mode == FitMode::SsdEngram
+            && HardwareGovernor::battery_warning(hw, &candidate)
+        {
+            "⚡ SSD Engram"
         } else {
-            "Hybrid"
+            fit_mode.badge()
         };
         let action = if cached == Cache::Local {
             "Use"
@@ -52,15 +61,18 @@ impl ModelRow {
             quant,
             size,
             fit,
+            fit_mode,
             speed: f64::from(candidate.est_tok_per_sec),
             measured: false,
             code: r.coding_score,
             math: r.math_score,
+            trending: r.is_trending(),
             action,
             local_path: None,
         }
     }
 }
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "File sizes in GB are display values; f32 precision is sufficient"
@@ -82,12 +94,13 @@ fn scan_local_ggufs(dir: &std::path::Path) -> Vec<(String, f32)> {
         .collect()
 }
 
+/// Match a catalog model name against locally downloaded `.gguf` files.
 pub fn match_local_gguf(
     model_name: &str,
     quants: &std::collections::BTreeMap<String, f32>,
     local_files: &[(String, f32)],
 ) -> Option<(String, f32, usize)> {
-    let needle = model_name.to_lowercase();
+    let needle = model_name.trim_end_matches("-GGUF").to_lowercase();
     for (idx, (filename, file_gb)) in local_files.iter().enumerate() {
         let lower = filename.to_lowercase();
         if !lower.ends_with(".gguf") || !lower.contains(&needle) {
@@ -108,6 +121,7 @@ pub fn match_local_gguf(
     None
 }
 
+/// Load the ranked model inventory combining local GGUF files and the `redb` catalog.
 pub fn load() -> Result<Vec<ModelRow>, String> {
     let catalog = ModelCatalog::open().map_err(|e| e.to_string())?;
     let hw = HardwareGovernor::probe().headroom();
@@ -147,7 +161,6 @@ pub fn load() -> Result<Vec<ModelRow>, String> {
             Some(row)
         })
         .collect();
-    // Also surface any local GGUF files not present in the bundled catalog.
     for (idx, (filename, file_gb)) in local_files.iter().enumerate() {
         if matched_indices.contains(&idx) {
             continue;
@@ -156,25 +169,26 @@ pub fn load() -> Result<Vec<ModelRow>, String> {
             .strip_suffix(".gguf")
             .or_else(|| filename.strip_suffix(".GGUF"))
             .unwrap_or(filename);
-        let fit = if *file_gb <= hw.vram_gb {
-            "GPU"
+        let fit_mode = if *file_gb <= hw.vram_gb {
+            FitMode::FullGpu
         } else {
-            "Hybrid"
+            FitMode::HybridRam
         };
         rows.push(ModelRow {
             name: stem.to_owned(),
             quant: "local".to_owned(),
             size: *file_gb,
-            fit,
+            fit: fit_mode.badge(),
+            fit_mode,
             speed: 0.0,
             measured: false,
             code: 0.0,
             math: 0.0,
+            trending: false,
             action: "Use",
             local_path: Some(models_dir.join(filename)),
         });
     }
-    // Pin downloaded ("Use") models to the top while preserving rank order.
     rows.sort_by_key(|r| r.action != "Use");
     Ok(rows)
 }

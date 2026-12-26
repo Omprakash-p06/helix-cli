@@ -168,17 +168,30 @@ fn models(s: &mut App) {
         )) {
             for (index, record) in records
                 .iter()
-                .filter(|r| !r.is_moe())
-                .take(3)
-                .chain(records.iter().filter(|r| r.is_moe()).take(1))
+                .filter(|r| !r.is_smoke_test())
+                .take(4)
                 .enumerate()
             {
-                let size = [23.1, 5.4, 10.5, 21.2][index];
+                let (quant, size) = [
+                    ("UD-Q4_K_XL", 2.8),
+                    ("Q4_K_M", 3.2),
+                    ("Q4_K_M", 15.8),
+                    ("UD-Q4_K_M", 21.2),
+                ][index];
                 m.rows.push(ModelRow::from_record(
                     record,
                     &hw,
-                    "Q5_K_M".into(),
+                    quant.into(),
                     size,
+                    Cache::Remote,
+                ));
+            }
+            if let Some(qwen4) = records.iter().find(|r| r.repo_id.contains("Qwen4-35B-A3B")) {
+                m.rows.push(ModelRow::from_record(
+                    qwen4,
+                    &hw,
+                    "UD-IQ2_XS".into(),
+                    13.4,
                     Cache::Remote,
                 ));
             }

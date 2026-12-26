@@ -59,7 +59,7 @@ fn workstation_geometry_and_interactions() -> Result<()> {
         ),
         (
             "model_tray",
-            json!([{"t":0.1,"type":"tap","key":"filter"},{"t":0.25,"type":"type","text":"DeepSeek","every":0.02}]),
+            json!([{"t":0.1,"type":"tap","key":"filter"},{"t":0.25,"type":"type","text":"Qwen4","every":0.02}]),
         ),
         (
             "git_and_web_tools",
@@ -144,9 +144,9 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                 assert!(rect(&browse, "code").is_null());
             }
             "model_tray" => {
-                assert!(content.contains("Low Disk") && content.contains("SSD MoE"));
+                assert!(content.contains("Low Disk") && content.contains("SSD Engram"));
                 assert!(rect(&after, "model-0").is_null());
-                assert!(!rect(&after, "model-2").is_null())
+                assert!(!rect(&after, "model-4").is_null())
             }
             "git_and_web_tools" => {
                 assert!(content.contains("git_commit_flow"));

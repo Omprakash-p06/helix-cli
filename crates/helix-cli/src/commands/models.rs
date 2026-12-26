@@ -6,8 +6,9 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use helix_core::model_hub::ranker::rank_catalog;
 use helix_core::model_hub::{
-    DownloadRequest, ModelCatalog, download_model, fetch_orchestration_spec,
-    governor::HardwareGovernor, hf_token, models_dir,
+    DownloadRequest, ForceSync, ModelCatalog, download_model, fetch_arbitrary_repo,
+    fetch_orchestration_spec, governor::HardwareGovernor, hf_token, models_dir,
+    search_remote_models, select_quant, sync_catalog_with_discovery,
 };
 use serde_json::{Value, json};
 
@@ -38,11 +39,25 @@ pub async fn run(args: ModelsArgs) -> Result<()> {
     };
     match args.action {
         ModelsAction::List => list(output),
-        ModelsAction::Sync => sync(output),
+        ModelsAction::Sync => sync(output).await,
+        ModelsAction::Search { query, remote } => {
+            let scope = if remote {
+                SearchScope::Remote
+            } else {
+                SearchScope::Local
+            };
+            search(&query, scope, output).await
+        }
         ModelsAction::Inspect { repo_id } => inspect(&repo_id, output).await,
-        ModelsAction::Pull { repo_id, quant } => pull(&repo_id, &quant, output).await,
+        ModelsAction::Pull { repo_id, quant } => pull(&repo_id, quant.as_deref(), output).await,
         ModelsAction::Bench { repo_id } => bench(&repo_id, output).await,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchScope {
+    Local,
+    Remote,
 }
 
 fn load_catalog() -> Result<ModelCatalog> {
@@ -82,25 +97,26 @@ fn list(output: Output) -> Result<()> {
         }
     );
     println!(
-        "{:<52} {:>7} {:>7} {:>8} {:>7}",
-        "repo_id", "score", "size_gb", "quant", "fits"
+        "{:<42} {:>7} {:>7} {:>10} {:>10} {:>6}",
+        "repo_id", "score", "size_gb", "quant", "fit", "tok/s"
     );
     for model in &ranked {
         println!(
-            "{:<52} {:>7.2} {:>7.1} {:>8} {:>7}",
+            "{:<42} {:>7.2} {:>7.1} {:>10} {:>10} {:>6.1}",
             model.repo_id,
             model.score,
             model.size_gb,
             model.quant,
-            if model.fits_disk { "yes" } else { "no" }
+            model.fit_mode.badge(),
+            model.est_tok_per_sec,
         );
     }
     Ok(())
 }
 
-fn sync(output: Output) -> Result<()> {
+async fn sync(output: Output) -> Result<()> {
     let catalog = ModelCatalog::open()?;
-    let count = catalog.seed_bundled()?;
+    let count = sync_catalog_with_discovery(&catalog, ForceSync::ForceNow).await?;
     if output.is_json() {
         println!(
             "{}",
@@ -113,6 +129,50 @@ fn sync(output: Output) -> Result<()> {
         println!(
             "Synced {count} catalog models into {}",
             catalog.path().display()
+        );
+    }
+    Ok(())
+}
+
+async fn search(query: &str, scope: SearchScope, output: Output) -> Result<()> {
+    let hardware = HardwareGovernor::probe().headroom();
+    let records = match scope {
+        SearchScope::Remote => search_remote_models(query, 20).await?,
+        SearchScope::Local => {
+            let needle = query.to_ascii_lowercase();
+            load_catalog()?
+                .list_models()?
+                .into_iter()
+                .filter(|r| {
+                    r.repo_id.to_ascii_lowercase().contains(&needle)
+                        || r.family.to_ascii_lowercase().contains(&needle)
+                })
+                .collect()
+        }
+    };
+    let ranked = rank_catalog(&hardware, &records);
+    if output.is_json() {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "query": query,
+                "remote": scope == SearchScope::Remote,
+                "models": ranked,
+            }))?
+        );
+        return Ok(());
+    }
+    if ranked.is_empty() {
+        println!("No models matched '{query}'.");
+        return Ok(());
+    }
+    for model in &ranked {
+        println!(
+            "{:<42} {:>10} {:>6.1} GB  {}",
+            model.repo_id,
+            model.quant,
+            model.size_gb,
+            model.fit_mode.badge()
         );
     }
     Ok(())
@@ -151,12 +211,35 @@ async fn inspect(repo_id: &str, output: Output) -> Result<()> {
     Ok(())
 }
 
-async fn pull(repo_id: &str, quant: &str, output: Output) -> Result<()> {
+async fn pull(raw_spec: &str, quant_flag: Option<&str>, output: Output) -> Result<()> {
+    let (repo_id, suffix_quant) = match raw_spec.split_once(':') {
+        Some((repo, q)) if !q.trim().is_empty() => (repo.trim(), Some(q.trim())),
+        _ => (raw_spec.trim(), None),
+    };
+    let desired_quant = quant_flag.or(suffix_quant);
+
     let catalog = load_catalog()?;
-    let record = catalog
-        .get_model(repo_id)?
-        .with_context(|| format!("{repo_id} is not in the catalog; run `helix models sync`"))?;
-    let request = DownloadRequest::from_record(&record, quant)?;
+    let hw = HardwareGovernor::probe().headroom();
+    let record = match catalog.get_model(repo_id)? {
+        Some(existing) => existing,
+        None => {
+            let discovered = fetch_arbitrary_repo(repo_id).await?;
+            catalog.upsert_model(&discovered)?;
+            discovered
+        }
+    };
+
+    let selected_quant = match desired_quant {
+        Some(q) => q.to_string(),
+        None => select_quant(&record, &hw)
+            .map(|(q, _)| q)
+            .unwrap_or_else(|| "Q4_K_M".to_string()),
+    };
+
+    let request = match DownloadRequest::from_record(&record, &selected_quant) {
+        Ok(req) => req,
+        Err(_) => DownloadRequest::new(record.repo_id.clone(), selected_quant, 4.0),
+    };
     drop(catalog);
     let outcome = download_model(request, |_| {}, Default::default()).await?;
 

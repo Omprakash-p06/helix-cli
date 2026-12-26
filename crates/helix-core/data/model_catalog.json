@@ -1,212 +1,215 @@
 [
   {
-    "repo_id": "Qwen/Qwen2.5-Coder-32B-Instruct",
-    "family": "qwen",
-    "param_count_b": 32.5,
+    "repo_id": "unsloth/Qwen3.5-4B-GGUF",
+    "gguf_repo": "unsloth/Qwen3.5-4B-GGUF",
+    "family": "qwen3.5",
+    "param_count_b": 4.0,
     "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 19.8,
-      "q5_k_m": 23.1,
-      "q8_0": 34.8
+    "is_moe": false,
+    "supports_ssd_engram": false,
+    "context_length": 262144,
+    "reasoning_format": "think_tag",
+    "recommended_sampling": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 20
     },
-    "coding_score": 80.5,
-    "math_score": 62.0,
-    "min_vram_gb": 20.0,
-    "gguf_repo": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF"
+    "quant_sizes_gb": {
+      "UD-Q4_K_XL": 2.8,
+      "Q4_K_M": 2.6,
+      "Q5_K_M": 3.1,
+      "Q8_0": 4.3
+    },
+    "coding_score": 76.5,
+    "math_score": 79.0,
+    "min_vram_gb": 3.2,
+    "source": "curated"
   },
   {
-    "repo_id": "Qwen/Qwen2.5-Coder-7B-Instruct",
-    "family": "qwen",
-    "param_count_b": 7.6,
-    "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 4.7,
-      "q5_k_m": 5.5,
-      "q8_0": 8.1
+    "repo_id": "unsloth/gemma-4-E2B-it-GGUF",
+    "gguf_repo": "unsloth/gemma-4-E2B-it-GGUF",
+    "fallback_gguf_repos": [
+      "bartowski/google_gemma-4-E2B-it-GGUF"
+    ],
+    "family": "gemma4",
+    "param_count_b": 5.1,
+    "active_params_b": 2.3,
+    "is_moe": false,
+    "supports_ssd_engram": true,
+    "context_length": 131072,
+    "reasoning_format": "gemma4_channel",
+    "recommended_sampling": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 64
     },
-    "coding_score": 70.0,
-    "math_score": 51.5,
-    "min_vram_gb": 6.0,
-    "gguf_repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF"
+    "quant_sizes_gb": {
+      "Q4_K_M": 3.2,
+      "Q5_K_M": 3.7,
+      "Q8_0": 5.2
+    },
+    "coding_score": 71.0,
+    "math_score": 74.5,
+    "min_vram_gb": 3.4,
+    "source": "curated"
   },
   {
-    "repo_id": "Qwen/Qwen3-30B-A3B",
-    "family": "qwen",
-    "param_count_b": 30.5,
-    "active_params_b": 3.3,
-    "quant_sizes_gb": {
-      "q4_k_m": 18.6,
-      "q5_k_m": 21.7,
-      "q8_0": 32.4
-    },
-    "coding_score": 76.0,
-    "math_score": 78.0,
-    "min_vram_gb": 18.0,
-    "gguf_repo": "Qwen/Qwen3-30B-A3B-GGUF"
-  },
-  {
-    "repo_id": "deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct",
-    "family": "deepseek",
-    "param_count_b": 15.7,
-    "active_params_b": 2.4,
-    "quant_sizes_gb": {
-      "q4_k_m": 10.4,
-      "q5_k_m": 12.1,
-      "q8_0": 16.9
-    },
-    "coding_score": 78.0,
-    "math_score": 66.5,
-    "min_vram_gb": 10.0,
-    "gguf_repo": "bartowski/DeepSeek-Coder-V2-Lite-Instruct-GGUF"
-  },
-  {
-    "repo_id": "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
-    "family": "deepseek",
-    "param_count_b": 14.8,
-    "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 9.0,
-      "q5_k_m": 10.5,
-      "q8_0": 15.7
-    },
-    "coding_score": 69.5,
-    "math_score": 88.0,
-    "min_vram_gb": 9.0,
-    "gguf_repo": "unsloth/DeepSeek-R1-Distill-Qwen-14B-GGUF"
-  },
-  {
-    "repo_id": "meta-llama/Llama-3.3-70B-Instruct",
-    "family": "llama",
-    "param_count_b": 70.6,
-    "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 42.5,
-      "q5_k_m": 49.0,
-      "q8_0": 74.9
-    },
-    "coding_score": 72.0,
-    "math_score": 68.0,
-    "min_vram_gb": 42.0,
-    "gguf_repo": "bartowski/Llama-3.3-70B-Instruct-GGUF"
-  },
-  {
-    "repo_id": "meta-llama/Llama-3.1-8B-Instruct",
-    "family": "llama",
+    "repo_id": "unsloth/gemma-4-E4B-it-GGUF",
+    "gguf_repo": "unsloth/gemma-4-E4B-it-GGUF",
+    "fallback_gguf_repos": [
+      "bartowski/google_gemma-4-E4B-it-GGUF"
+    ],
+    "family": "gemma4",
     "param_count_b": 8.0,
-    "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 4.9,
-      "q5_k_m": 5.7,
-      "q8_0": 8.5
+    "active_params_b": 4.5,
+    "is_moe": false,
+    "supports_ssd_engram": true,
+    "context_length": 131072,
+    "reasoning_format": "gemma4_channel",
+    "recommended_sampling": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 64
     },
-    "coding_score": 61.0,
-    "math_score": 51.0,
-    "min_vram_gb": 6.0,
-    "gguf_repo": "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF"
+    "quant_sizes_gb": {
+      "Q4_K_M": 4.8,
+      "Q5_K_M": 5.6,
+      "Q8_0": 8.2
+    },
+    "coding_score": 78.5,
+    "math_score": 81.0,
+    "min_vram_gb": 5.2,
+    "source": "curated"
   },
   {
-    "repo_id": "mistralai/Mistral-Small-24B-Instruct-2501",
-    "family": "mistral",
-    "param_count_b": 23.6,
+    "repo_id": "unsloth/Qwen3.5-9B-GGUF",
+    "gguf_repo": "unsloth/Qwen3.5-9B-GGUF",
+    "family": "qwen3.5",
+    "param_count_b": 9.0,
     "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 14.3,
-      "q5_k_m": 16.6,
-      "q8_0": 25.0
+    "is_moe": false,
+    "supports_ssd_engram": false,
+    "context_length": 262144,
+    "reasoning_format": "think_tag",
+    "recommended_sampling": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 20
     },
-    "coding_score": 69.0,
-    "math_score": 63.0,
-    "min_vram_gb": 14.0,
-    "gguf_repo": "bartowski/Mistral-Small-24B-Instruct-2501-GGUF"
+    "quant_sizes_gb": {
+      "UD-Q4_K_XL": 6.0,
+      "Q4_K_M": 5.6,
+      "Q5_K_M": 6.6,
+      "Q8_0": 9.6
+    },
+    "coding_score": 83.0,
+    "math_score": 85.5,
+    "min_vram_gb": 6.5,
+    "source": "curated"
   },
   {
-    "repo_id": "mistralai/Devstral-Small-2507",
-    "family": "mistral",
-    "param_count_b": 23.6,
-    "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 14.3,
-      "q5_k_m": 16.6,
-      "q8_0": 25.0
+    "repo_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
+    "gguf_repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+    "fallback_gguf_repos": [
+      "ggml-org/gemma-4-26B-A4B-it-GGUF",
+      "bartowski/google_gemma-4-26B-A4B-it-GGUF"
+    ],
+    "family": "gemma4",
+    "param_count_b": 26.0,
+    "active_params_b": 4.0,
+    "is_moe": true,
+    "supports_ssd_engram": false,
+    "context_length": 262144,
+    "reasoning_format": "gemma4_channel",
+    "recommended_sampling": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 64
     },
-    "coding_score": 74.5,
-    "math_score": 58.0,
-    "min_vram_gb": 14.0,
-    "gguf_repo": "unsloth/Devstral-Small-2507-GGUF"
+    "quant_sizes_gb": {
+      "Q4_K_M": 15.8,
+      "UD-IQ3_S": 12.6,
+      "Q5_K_M": 18.4,
+      "Q8_0": 27.2
+    },
+    "coding_score": 87.5,
+    "math_score": 88.0,
+    "min_vram_gb": 3.5,
+    "source": "curated"
   },
   {
-    "repo_id": "google/gemma-3-27b-it",
-    "family": "gemma",
-    "param_count_b": 27.4,
-    "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 16.5,
-      "q5_k_m": 19.3,
-      "q8_0": 29.1
+    "repo_id": "unsloth/Qwen3.6-35B-A3B-GGUF",
+    "gguf_repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+    "family": "qwen3.6",
+    "param_count_b": 35.0,
+    "active_params_b": 3.0,
+    "is_moe": true,
+    "supports_ssd_engram": false,
+    "context_length": 262144,
+    "reasoning_format": "think_tag",
+    "recommended_sampling": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 20
     },
-    "coding_score": 63.0,
-    "math_score": 74.0,
-    "min_vram_gb": 17.0,
-    "gguf_repo": "ggml-org/gemma-3-27b-it-GGUF"
+    "quant_sizes_gb": {
+      "UD-Q4_K_M": 20.4,
+      "UD-IQ3_S": 16.2,
+      "UD-IQ2_XS": 12.8
+    },
+    "coding_score": 89.0,
+    "math_score": 90.5,
+    "min_vram_gb": 3.2,
+    "source": "curated"
   },
   {
-    "repo_id": "openai/gpt-oss-20b",
-    "family": "gpt-oss",
-    "param_count_b": 21.0,
-    "active_params_b": 3.6,
-    "quant_sizes_gb": {
-      "q4_k_m": 12.1,
-      "q5_k_m": 14.2,
-      "q8_0": 21.5
+    "repo_id": "unsloth/Qwen4-35B-A3B-GGUF",
+    "gguf_repo": "unsloth/Qwen4-35B-A3B-GGUF",
+    "fallback_gguf_repos": [
+      "ggml-org/Qwen4-35B-A3B-GGUF"
+    ],
+    "family": "qwen4",
+    "param_count_b": 35.0,
+    "active_params_b": 3.0,
+    "is_moe": true,
+    "supports_ssd_engram": true,
+    "context_length": 262144,
+    "reasoning_format": "think_tag",
+    "recommended_sampling": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 20
     },
-    "coding_score": 77.0,
-    "math_score": 82.0,
-    "min_vram_gb": 12.0,
-    "gguf_repo": "ggml-org/gpt-oss-20b-GGUF"
+    "quant_sizes_gb": {
+      "UD-IQ2_XS": 13.4,
+      "UD-IQ3_S": 16.8,
+      "UD-Q4_K_M": 21.2
+    },
+    "coding_score": 92.5,
+    "math_score": 93.0,
+    "min_vram_gb": 3.0,
+    "source": "curated"
   },
   {
-    "repo_id": "Qwen/Qwen2.5-Math-7B-Instruct",
-    "family": "qwen",
-    "param_count_b": 7.6,
+    "repo_id": "HuggingFaceTB/SmolLM2-135M-Instruct-GGUF",
+    "gguf_repo": "HuggingFaceTB/SmolLM2-135M-Instruct-GGUF",
+    "family": "smollm2",
+    "param_count_b": 0.135,
     "active_params_b": null,
+    "is_moe": false,
+    "supports_ssd_engram": false,
+    "context_length": 8192,
+    "reasoning_format": "none",
     "quant_sizes_gb": {
-      "q4_k_m": 4.7,
-      "q5_k_m": 5.5,
-      "q8_0": 8.1
+      "Q4_K_M": 0.1,
+      "Q8_0": 0.15
     },
-    "coding_score": 48.0,
-    "math_score": 83.5,
-    "min_vram_gb": 6.0,
-    "gguf_repo": "bartowski/Qwen2.5-Math-7B-Instruct-GGUF"
-  },
-  {
-    "repo_id": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
-    "family": "qwen",
-    "param_count_b": 1.5,
-    "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 1.0,
-      "q5_k_m": 1.1,
-      "q8_0": 1.6
-    },
-    "coding_score": 56.0,
-    "math_score": 42.0,
-    "min_vram_gb": 2.0,
-    "gguf_repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
-  },
-  {
-    "repo_id": "Qwen/Qwen2.5-Coder-0.5B-Instruct",
-    "family": "qwen",
-    "param_count_b": 0.5,
-    "active_params_b": null,
-    "quant_sizes_gb": {
-      "q4_k_m": 0.4,
-      "q5_k_m": 0.5,
-      "q8_0": 0.5
-    },
-    "coding_score": 44.0,
-    "math_score": 32.0,
-    "min_vram_gb": 1.0,
-    "gguf_repo": "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF"
+    "coding_score": 25.0,
+    "math_score": 20.0,
+    "min_vram_gb": 0.5,
+    "tags": [
+      "smoke_test"
+    ],
+    "source": "curated"
   }
 ]

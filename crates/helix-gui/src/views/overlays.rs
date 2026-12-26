@@ -1,4 +1,25 @@
 use super::*;
+
+fn model_tab(id: &'static str, title: &'static str, tab: ModelTab, active: ModelTab, p: Pal) -> El {
+    let selected = tab == active;
+    row()
+        .key(id)
+        .role("button")
+        .label(title)
+        .h(24.)
+        .px(8.)
+        .radius(5.)
+        .center_y()
+        .fill(if selected { p.card } else { p.surface })
+        .hover(p.hover)
+        .child(label(title, if selected { p.text } else { p.secondary }))
+        .on_press(move |s: &mut App| {
+            if let Some(m) = s.slots.get_mut(&s.catalog) {
+                m.tab = tab;
+            }
+        })
+}
+
 pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
     let width = if o == Overlay::TelemetryPopover {
         300.0_f32
@@ -27,11 +48,51 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
                 + 24. * f32::from(u16::try_from(extra).unwrap_or(1));
             let y = (h - height - 125.).max(10.);
             pos = ((w - rw - width - 20.).max(12.), y);
-            panel = panel.h((h - y - 125.).max(130.)).child(
+            let active_tab = s.models().map_or(ModelTab::Recommended, |m| m.tab);
+            let tab_bar = row()
+                .w_full()
+                .center_y()
+                .gap(4.)
+                .child(model_tab(
+                    "tab-rec",
+                    "Recommended",
+                    ModelTab::Recommended,
+                    active_tab,
+                    p,
+                ))
+                .child(model_tab(
+                    "tab-trend",
+                    "Trending",
+                    ModelTab::Trending,
+                    active_tab,
+                    p,
+                ))
+                .child(model_tab(
+                    "tab-inst",
+                    "Installed",
+                    ModelTab::Installed,
+                    active_tab,
+                    p,
+                ))
+                .child(spacer())
+                .child(
+                    row()
+                        .key("sync-models")
+                        .role("button")
+                        .label("Sync Hugging Face Hub")
+                        .h(24.)
+                        .px(8.)
+                        .radius(5.)
+                        .center_y()
+                        .hover(p.hover)
+                        .child(label("↻ Sync", p.secondary))
+                        .on_press(|s: &mut App| s.sync_hub_models()),
+                );
+            panel = panel.h((h - y - 125.).max(160.)).child(tab_bar).child(
                 text_input(&s.filters.models, BODY)
                     .key("filter")
                     .label("Filter models")
-                    .placeholder("Search models", p.muted)
+                    .placeholder("Search models or paste org/repo[:quant]", p.muted)
                     .color(p.text)
                     .w_full()
                     .h(30.)
@@ -58,7 +119,8 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
                 if !m.error.is_empty() {
                     panel = panel.child(label(m.error.to_owned(), p.red).wrap())
                 }
-                let query = s.filters.models.text.to_lowercase();
+                let raw_query = s.filters.models.text.trim().to_owned();
+                let query = raw_query.to_lowercase();
                 let mut list = col()
                     .w_full()
                     .growth(rune::GrowthSpec::default())
@@ -66,9 +128,15 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
                     .virtualize(48.);
                 let mut count = 0;
                 for (i, r) in m.rows.iter().enumerate().filter(|(_, r)| {
-                    format!("{} {}", r.name, r.quant)
-                        .to_lowercase()
-                        .contains(&query)
+                    let tab_match = match m.tab {
+                        ModelTab::Recommended => true,
+                        ModelTab::Trending => r.trending,
+                        ModelTab::Installed => r.local_path.is_some() || r.action == "Use",
+                    };
+                    tab_match
+                        && format!("{} {} {}", r.name, r.quant, r.fit)
+                            .to_lowercase()
+                            .contains(&query)
                 }) {
                     count += 1;
                     let low = r.action == "Low Disk";
@@ -91,16 +159,20 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
                                     .shrink()
                                     .gap(3.)
                                     .child(
-                                        text(composer::readable(&r.name))
-                                            .font(BOLD)
-                                            .color(p.text)
-                                            .w_full()
-                                            .truncate_fade(),
+                                        text(format!(
+                                            "{} · {}",
+                                            composer::readable(&r.name),
+                                            r.quant
+                                        ))
+                                        .font(BOLD)
+                                        .color(p.text)
+                                        .w_full()
+                                        .truncate_fade(),
                                     )
                                     .child(label(
                                         format!(
-                                            "{}   ·   {:.1} GB   ·   {}",
-                                            r.quant, r.size, r.fit
+                                            "{:.1} GB   ·   {}   ·   {:.0} tok/s",
+                                            r.size, r.fit, r.speed
                                         ),
                                         p.secondary,
                                     )),
@@ -113,7 +185,34 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
                             }),
                     )
                 }
-                if count == 0 {
+                let looks_like_repo = raw_query.contains('/')
+                    && !raw_query.contains(' ')
+                    && raw_query.split('/').count() == 2;
+                if looks_like_repo && count == 0 {
+                    let spec = raw_query;
+                    let disabled = m.busy.is_some();
+                    panel = panel.child(
+                        row()
+                            .key("pull-custom-repo")
+                            .role("button")
+                            .disabled(disabled)
+                            .w_full()
+                            .h(36.)
+                            .px(8.)
+                            .radius(6.)
+                            .center_y()
+                            .fill(p.card)
+                            .hover(p.hover)
+                            .child(label(format!("Pull {spec}"), p.text))
+                            .child(spacer())
+                            .child(label("Hugging Face", p.link))
+                            .on_press(move |s: &mut App| {
+                                if !disabled {
+                                    s.pull_custom_repo(spec.clone());
+                                }
+                            }),
+                    );
+                } else if count == 0 {
                     panel = panel.child(label("No matching models", p.secondary))
                 }
                 panel = panel.child(line(p)).child(scroll("ranked").child(list))

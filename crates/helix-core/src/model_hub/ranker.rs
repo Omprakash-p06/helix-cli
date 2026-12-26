@@ -1,9 +1,10 @@
-//! Composite ranker: speed, coding, math, disk safety, and battery awareness.
+//! Architecture-aware composite ranker: speed, coding, math, fit mode, disk & battery safety.
 
 use serde::{Deserialize, Serialize};
 
 use super::catalog::ModelRecord;
 use super::governor::HardwareGovernor;
+use super::hf_discovery::{ModelTopology, auto_select_quant};
 use super::profiler::HardwareProfile;
 
 /// Hard free-space floor kept on disk after a model download.
@@ -11,6 +12,80 @@ pub const DISK_SAFETY_BUFFER_GB: f32 = 5.0;
 
 /// Score penalty for SSD-offloaded MoE models running on battery power.
 pub const BATTERY_SSD_PENALTY: f32 = 0.60;
+
+/// KV-cache + runtime overhead headroom reserved when checking VRAM/RAM fit.
+const KV_HEADROOM_GB: f32 = 0.75;
+
+/// Hardware execution fit mode for a model quantization on the host machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FitMode {
+    /// Weights + KV headroom fit entirely inside GPU VRAM.
+    FullGpu,
+    /// Dense weights spill cleanly into system RAM (`vram + usable_ram >= weights + kv`).
+    HybridRam,
+    /// MoE active weights + KV fit in VRAM while routed experts live in system RAM.
+    MoeExpertOffload,
+    /// SSD-resident Engram/PLE tables or MoE spill beyond system RAM.
+    SsdEngram,
+    /// Exceeds available memory/disk envelope.
+    TooLarge,
+}
+
+impl FitMode {
+    /// Compact badge label for CLI tables and the Rune desktop UI.
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::FullGpu => "GPU",
+            Self::HybridRam => "Hybrid",
+            Self::MoeExpertOffload => "MoE RAM",
+            Self::SsdEngram => "SSD Engram",
+            Self::TooLarge => "Too Large",
+        }
+    }
+}
+
+/// Classify how a model record at `size_gb` fits on `hw`.
+pub fn classify_fit_mode(record: &ModelRecord, hw: &HardwareProfile, size_gb: f32) -> FitMode {
+    let usable_ram = (hw.ram_gb - 2.0).max(0.0);
+    let total_mem = hw.vram_gb + usable_ram;
+
+    if hw.vram_gb > 0.0 && size_gb + KV_HEADROOM_GB <= hw.vram_gb {
+        return FitMode::FullGpu;
+    }
+
+    if record.supports_ssd_engram && record.is_moe() {
+        // Large MoE + SSD Engram (e.g. Qwen4-35B-A3B): active resident footprint is smaller
+        // than total weight size; classify as SsdEngram when full weights exceed RAM or VRAM.
+        if size_gb + KV_HEADROOM_GB > total_mem || hw.vram_gb < 8.0 {
+            return FitMode::SsdEngram;
+        }
+    }
+
+    if record.is_moe() {
+        let active_gb = record
+            .active_params_b
+            .map_or(size_gb * 0.2, |a| (a * 0.65).max(1.2));
+        if active_gb + KV_HEADROOM_GB <= hw.vram_gb.max(2.0)
+            && size_gb + KV_HEADROOM_GB <= total_mem
+        {
+            return FitMode::MoeExpertOffload;
+        }
+        if active_gb + KV_HEADROOM_GB <= total_mem {
+            return FitMode::SsdEngram;
+        }
+    }
+
+    if size_gb + KV_HEADROOM_GB <= total_mem {
+        return FitMode::HybridRam;
+    }
+
+    if record.supports_ssd_engram {
+        return FitMode::SsdEngram;
+    }
+
+    FitMode::TooLarge
+}
 
 /// A model that has been sized for a specific quantization.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,7 +98,7 @@ pub struct ModelCandidate {
     pub requires_ssd_offload: bool,
 }
 
-/// A catalog record with a chosen quantization and composite score.
+/// A catalog record with a chosen quantization, fit mode, and composite score.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RankedModel {
     pub repo_id: String,
@@ -32,6 +107,8 @@ pub struct RankedModel {
     pub quant: String,
     pub size_gb: f32,
     pub min_vram_gb: f32,
+    pub fit_mode: FitMode,
+    pub est_tok_per_sec: f32,
     pub requires_ssd_offload: bool,
     pub fits_disk: bool,
 }
@@ -56,58 +133,83 @@ pub fn rank_models(hw: &HardwareProfile, models: &[ModelCandidate]) -> Vec<(Stri
     scored
 }
 
-/// Pick the smallest quantization that the device can hold, preferring quality
-/// when several sizes fit.
-pub fn select_quant(record: &ModelRecord, budget_gb: f32) -> Option<(String, f32)> {
-    record
-        .quant_sizes_gb
-        .iter()
-        .filter(|(_, size_gb)| HardwareGovernor::fits_disk(**size_gb, budget_gb))
-        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|(quant, size_gb)| (quant.clone(), *size_gb))
+/// Pick the best quantization that fits disk headroom, using hardware-aware quant priority.
+pub fn select_quant(record: &ModelRecord, hw: &HardwareProfile) -> Option<(String, f32)> {
+    let topology = if record.is_moe() {
+        ModelTopology::Moe
+    } else {
+        ModelTopology::Dense
+    };
+    auto_select_quant(&record.quant_sizes_gb, hw, topology)
 }
 
-/// Estimate tokens/second from active parameter count and GPU availability.
-///
-/// This is a documented heuristic used only for ordering; `runtime::probe`
-/// replaces it with measured `tok/s` once a model has run locally.
-pub fn estimate_tok_per_sec(record: &ModelRecord, hw: &HardwareProfile) -> f32 {
+/// Estimate tokens/second from `active_params_b` (for MoE/PLE) and fit-mode bandwidth.
+pub fn estimate_tok_per_sec(record: &ModelRecord, hw: &HardwareProfile, fit: FitMode) -> f32 {
     let active = record
         .active_params_b
         .unwrap_or(record.param_count_b)
         .max(0.5);
-    let gpu_factor = if hw.vram_gb > 0.0 { 3.0 } else { 1.0 };
-    (220.0 / active) * gpu_factor
+    let bandwidth_factor = match fit {
+        FitMode::FullGpu => 3.2,
+        FitMode::MoeExpertOffload => 1.5,
+        FitMode::HybridRam => 1.15,
+        FitMode::SsdEngram => 0.7,
+        FitMode::TooLarge => 0.2,
+    };
+    let gpu_bonus = if hw.vram_gb >= 4.0 { 1.0 } else { 0.8 };
+    ((180.0 / active) * bandwidth_factor * gpu_bonus).min(160.0)
 }
 
 /// Build a candidate for one catalog record at its best-fitting quantization.
 pub fn candidate_from_record(
     record: &ModelRecord,
     hw: &HardwareProfile,
-) -> Option<(ModelCandidate, String)> {
-    let (quant, size_gb) = select_quant(record, hw.free_disk_gb)?;
-    Some((ModelCandidate::for_size(record, hw, size_gb), quant))
+) -> Option<(ModelCandidate, String, FitMode)> {
+    let (quant, size_gb) = select_quant(record, hw)?;
+    let fit = classify_fit_mode(record, hw, size_gb);
+    Some((
+        ModelCandidate::for_size_and_fit(record, hw, size_gb, fit),
+        quant,
+        fit,
+    ))
 }
+
 impl ModelCandidate {
+    /// Build a candidate directly from a record and explicit weight size.
     pub fn for_size(record: &ModelRecord, hw: &HardwareProfile, size_gb: f32) -> Self {
-        let requires_ssd_offload = record.is_moe() && size_gb > hw.vram_gb + hw.ram_gb;
+        let fit = classify_fit_mode(record, hw, size_gb);
+        Self::for_size_and_fit(record, hw, size_gb, fit)
+    }
+
+    /// Build a candidate with a pre-classified `FitMode`.
+    pub fn for_size_and_fit(
+        record: &ModelRecord,
+        hw: &HardwareProfile,
+        size_gb: f32,
+        fit: FitMode,
+    ) -> Self {
+        let requires_ssd_offload = fit == FitMode::SsdEngram;
         Self {
             repo_id: record.repo_id.clone(),
             size_gb,
-            est_tok_per_sec: estimate_tok_per_sec(record, hw),
+            est_tok_per_sec: estimate_tok_per_sec(record, hw, fit),
             coding_score: record.coding_score,
             math_score: record.math_score,
             requires_ssd_offload,
         }
     }
 }
-/// Rank every catalog record that can be sized for this host.
+
+/// Rank every non-smoke-test catalog record that can be sized for this host.
 pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<RankedModel> {
     let mut eligible: Vec<ModelCandidate> = Vec::new();
     let mut sized: Vec<RankedModel> = Vec::new();
 
     for record in records {
-        let Some((candidate, quant)) = candidate_from_record(record, hw) else {
+        if record.is_smoke_test() {
+            continue;
+        }
+        let Some((candidate, quant, fit_mode)) = candidate_from_record(record, hw) else {
             sized.push(RankedModel {
                 repo_id: record.repo_id.clone(),
                 family: record.family.clone(),
@@ -115,11 +217,14 @@ pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<Ranked
                 quant: "n/a".to_string(),
                 size_gb: 0.0,
                 min_vram_gb: record.min_vram_gb,
+                fit_mode: FitMode::TooLarge,
+                est_tok_per_sec: 0.0,
                 requires_ssd_offload: false,
                 fits_disk: false,
             });
             continue;
         };
+        let fits_disk = HardwareGovernor::fits_disk(candidate.size_gb, hw.free_disk_gb);
         sized.push(RankedModel {
             repo_id: record.repo_id.clone(),
             family: record.family.clone(),
@@ -127,14 +232,17 @@ pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<Ranked
             quant,
             size_gb: candidate.size_gb,
             min_vram_gb: record.min_vram_gb,
+            fit_mode,
+            est_tok_per_sec: candidate.est_tok_per_sec,
             requires_ssd_offload: candidate.requires_ssd_offload,
-            fits_disk: HardwareGovernor::fits_disk(candidate.size_gb, hw.free_disk_gb),
+            fits_disk,
         });
-        eligible.push(candidate);
+        if fit_mode != FitMode::TooLarge {
+            eligible.push(candidate);
+        }
     }
 
     let scores = rank_models(hw, &eligible);
-
     for ranked in &mut sized {
         if let Some((_, score)) = scores.iter().find(|(repo, _)| *repo == ranked.repo_id) {
             ranked.score = *score;

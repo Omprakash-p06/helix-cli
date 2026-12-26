@@ -100,20 +100,28 @@ pub struct ModelsArgs {
 pub enum ModelsAction {
     /// Rank catalog models for this machine.
     List,
-    /// Seed the local catalog from the bundled manifest.
+    /// Sync bundled manifest and live trending Hugging Face GGUF models.
     Sync,
+    /// Search local catalog or remote Hugging Face GGUF repositories.
+    Search {
+        /// Search query string (e.g. `qwen4`, `gemma-4`).
+        query: String,
+        /// Query the live Hugging Face Hub API instead of only the local catalog.
+        #[arg(long)]
+        remote: bool,
+    },
     /// Show the Hugging Face orchestration spec for a model.
     Inspect {
-        /// Hugging Face repository id, e.g. `Qwen/Qwen2.5-Coder-7B-Instruct`.
+        /// Hugging Face repository id, e.g. `unsloth/Qwen3.5-4B-GGUF`.
         repo_id: String,
     },
-    /// Download a model quantization after the disk-safety check.
+    /// Download any Hugging Face GGUF repo (`<org>/<repo>[:quant]`) after disk-safety check.
     Pull {
-        /// Hugging Face repository id.
+        /// Hugging Face repository id, optionally with `:quant` suffix.
         repo_id: String,
-        /// Quantization name present in the catalog (for example `q4_k_m`).
-        #[arg(long, default_value = "q4_k_m")]
-        quant: String,
+        /// Optional quantization override (defaults to hardware-selected quant).
+        #[arg(long)]
+        quant: Option<String>,
     },
     /// Measure live tokens/second against the local runtime.
     Bench {

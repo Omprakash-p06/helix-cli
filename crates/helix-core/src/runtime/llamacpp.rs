@@ -16,11 +16,19 @@ pub const LLAMA_PORT_ENV: &str = "HELIX_LLAMA_PORT";
 pub const LLAMA_CTX_ENV: &str = "HELIX_LLAMA_CTX_SIZE";
 const DEFAULT_CTX_SIZE: &str = "8192";
 
+/// GPU offload toggle for `LlamaServer::build_launch_args`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuLaunchMode {
+    Enabled,
+    CpuOnly,
+}
+
 /// Managed fallback inference server.
 #[derive(Debug)]
 pub struct LlamaServer {
     endpoint: String,
     model_path: String,
+    fit_mode: Option<crate::model_hub::FitMode>,
     child: Option<Child>,
 }
 
@@ -34,8 +42,53 @@ impl LlamaServer {
         Self {
             endpoint: format!("http://127.0.0.1:{port}"),
             model_path: model_path.display().to_string(),
+            fit_mode: None,
             child: None,
         }
+    }
+
+    /// Hint the hardware fit mode (enables automatic MoE expert CPU offload on low VRAM).
+    pub fn with_fit_mode(mut self, fit_mode: crate::model_hub::FitMode) -> Self {
+        self.fit_mode = Some(fit_mode);
+        self
+    }
+
+    /// Build the CLI argument vector for launching `llama-server`.
+    pub fn build_launch_args(
+        &self,
+        port: &str,
+        ctx_size: &str,
+        threads: usize,
+        gpu: GpuLaunchMode,
+    ) -> Vec<String> {
+        let mut args = vec![
+            "--model".to_string(),
+            self.model_path.clone(),
+            "--host".to_string(),
+            "127.0.0.1".to_string(),
+            "--port".to_string(),
+            port.to_string(),
+            "--jinja".to_string(),
+            "--ctx-size".to_string(),
+            ctx_size.to_string(),
+            "--threads".to_string(),
+            threads.to_string(),
+            "--n-gpu-layers".to_string(),
+            if gpu == GpuLaunchMode::Enabled {
+                "99".to_string()
+            } else {
+                "0".to_string()
+            },
+            "--flash-attn".to_string(),
+            "auto".to_string(),
+            "--parallel".to_string(),
+            "1".to_string(),
+        ];
+        if self.fit_mode == Some(crate::model_hub::FitMode::MoeExpertOffload) {
+            args.push("-ot".to_string());
+            args.push(".ffn_.*_exps.=CPU".to_string());
+        }
+        args
     }
 
     /// Build a server handle from `HELIX_LLAMA_MODEL` when configured.
@@ -81,29 +134,17 @@ impl LlamaServer {
             crate::model_hub::governor::HardwareGovernor::probe().plan()
         })
         .await?;
+        let gpu_mode = if plan.gpu {
+            GpuLaunchMode::Enabled
+        } else {
+            GpuLaunchMode::CpuOnly
+        };
+        let launch_args = self.build_launch_args(&port, &ctx_size, plan.threads, gpu_mode);
         let mut cmd = Command::new(resolve_runtime_binary(LLAMA_SERVER_BIN));
-        cmd.args([
-            "--model",
-            self.model_path.as_str(),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            port.as_str(),
-            "--jinja",
-            "--ctx-size",
-            ctx_size.as_str(),
-            "--threads",
-            &plan.threads.to_string(),
-            "--n-gpu-layers",
-            if plan.gpu { "auto" } else { "0" },
-            "--flash-attn",
-            "auto",
-            "--parallel",
-            "1",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        cmd.args(&launch_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt as _;

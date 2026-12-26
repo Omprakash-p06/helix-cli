@@ -12,12 +12,24 @@ pub fn readable(name: &str) -> String {
     let mut parts = Vec::new();
     for word in base.split('-') {
         let lower = word.to_lowercase();
-        if lower.starts_with('q') && lower.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
-            parts.push(format!("· {}", word.to_uppercase()))
+        if lower == "instruct" || lower == "it" {
+            continue;
+        }
+        if lower == "gemma" {
+            parts.push("Gemma".into());
+        } else if lower == "qwen4" {
+            parts.push("Qwen 4".into());
+        } else if lower == "qwen3.6" {
+            parts.push("Qwen 3.6".into());
+        } else if lower == "qwen3.5" {
+            parts.push("Qwen 3.5".into());
+        } else if lower.starts_with('q') && lower.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+        {
+            parts.push(format!("· {}", word.to_uppercase()));
         } else if lower == "coder" {
-            parts.push("Coder".into())
-        } else if lower != "instruct" {
-            parts.push(word.to_owned())
+            parts.push("Coder".into());
+        } else {
+            parts.push(word.to_owned());
         }
     }
     parts.join(" ")

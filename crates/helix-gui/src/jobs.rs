@@ -139,7 +139,7 @@ async fn fetch(row: ModelRow, bus: Bus) -> Result<Event, String> {
                 .await
                 .map_err(|e| e.to_string())?;
         }
-        let mut server = LlamaServer::with_model_path(path);
+        let mut server = LlamaServer::with_model_path(path).with_fit_mode(row.fit_mode);
         server.ensure_running().await.map_err(|e| e.to_string())?;
         return Ok(Event::Started(row.name, server));
     }
