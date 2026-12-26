@@ -79,19 +79,15 @@ pub fn block_prune_score(
     html_chars: usize,
     link_chars: usize,
 ) -> f64 {
-    let text_f = u32::try_from(text_chars).map_or(f64::from(u32::MAX), f64::from);
-    let html_f = u32::try_from(html_chars.max(1)).map_or(f64::from(u32::MAX), f64::from);
-    let link_f = u32::try_from(link_chars).map_or(f64::from(u32::MAX), f64::from);
-    let words_f = u32::try_from(words).map_or(f64::from(u32::MAX), f64::from);
-
-    let text_density = (text_f / html_f).clamp(0.0, 1.0);
+    let to_f = |n: usize| u32::try_from(n).map_or(f64::from(u32::MAX), f64::from);
+    let text_f = to_f(text_chars);
+    let text_density = (text_f / to_f(html_chars.max(1))).clamp(0.0, 1.0);
     let link_density = if text_chars == 0 {
         0.0
     } else {
-        (link_f / text_f).clamp(0.0, 1.0)
+        (to_f(link_chars) / text_f).clamp(0.0, 1.0)
     };
-    let length_term = ((1.0 + words_f).ln() / 251.0_f64.ln()).min(1.0);
-
+    let length_term = ((1.0 + to_f(words)).ln() / 251.0_f64.ln()).min(1.0);
     tag_weight(tag) * (0.45 * text_density + 0.35 * (1.0 - link_density) + 0.20 * length_term)
 }
 
