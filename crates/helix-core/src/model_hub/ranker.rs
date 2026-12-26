@@ -13,8 +13,27 @@ pub const DISK_SAFETY_BUFFER_GB: f32 = 5.0;
 /// Score penalty for SSD-offloaded MoE models running on battery power.
 pub const BATTERY_SSD_PENALTY: f32 = 0.60;
 
-/// KV-cache + runtime overhead headroom reserved when checking VRAM/RAM fit.
-const KV_HEADROOM_GB: f32 = 0.75;
+/// Practical working context window capped for `FitMode::FullGpu` planning (at `Q8_0` KV).
+pub const DEFAULT_KV_PLAN_CONTEXT: usize = 8192;
+
+/// Estimate practical working KV-cache + runtime scratch headroom (GB) at
+/// `min(record.context_length, 8192)` with `Q8_0` KV quantization.
+pub fn estimate_kv_headroom_gb(record: &ModelRecord) -> f32 {
+    let plan_ctx = record
+        .context_length
+        .unwrap_or(DEFAULT_KV_PLAN_CONTEXT)
+        .min(DEFAULT_KV_PLAN_CONTEXT);
+    let active_b = record
+        .active_params_b
+        .unwrap_or(record.param_count_b)
+        .clamp(0.5, 12.0);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Planning context <= 8192 fits losslessly in f32"
+    )]
+    let ctx_scale = plan_ctx as f32 / DEFAULT_KV_PLAN_CONTEXT as f32;
+    (ctx_scale * (0.18 + 0.06 * active_b)).clamp(0.20, 0.75)
+}
 
 /// Hardware execution fit mode for a model quantization on the host machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,9 +92,10 @@ pub fn classify_fit_mode_with_hint(
     size_gb: f32,
     hint: SsdOffloadHint,
 ) -> FitMode {
+    let kv_headroom = estimate_kv_headroom_gb(record);
     let total_mem = hw.vram_gb + usable_ram_gb(hw);
 
-    if hw.vram_gb > 0.0 && size_gb + KV_HEADROOM_GB <= hw.vram_gb {
+    if hw.vram_gb > 0.0 && size_gb + kv_headroom <= hw.vram_gb {
         return FitMode::FullGpu;
     }
 
@@ -83,14 +103,12 @@ pub fn classify_fit_mode_with_hint(
         let active_gb = record
             .active_params_b
             .map_or(size_gb * 0.2, |a| (a * 0.65).max(1.2));
-        if active_gb + KV_HEADROOM_GB <= hw.vram_gb.max(2.0)
-            && size_gb + KV_HEADROOM_GB <= total_mem
-        {
+        if active_gb + kv_headroom <= hw.vram_gb.max(2.0) && size_gb + kv_headroom <= total_mem {
             return FitMode::MoeExpertOffload;
         }
     }
 
-    if size_gb + KV_HEADROOM_GB <= total_mem {
+    if size_gb + kv_headroom <= total_mem {
         return FitMode::HybridRam;
     }
 

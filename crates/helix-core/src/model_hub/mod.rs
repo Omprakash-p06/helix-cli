@@ -19,6 +19,7 @@ pub mod profiler;
 pub mod ranker;
 pub mod remote_manifest;
 pub mod spec_reader;
+mod storage_probe;
 
 pub use catalog::{ModelCatalog, ModelRecord, RecommendedSampling};
 pub use catalog_meta::{read_curated_seed_file, write_seed_manifest_file};

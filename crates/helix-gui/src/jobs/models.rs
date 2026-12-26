@@ -93,9 +93,10 @@ impl App {
                 let rec = fetch_arbitrary_repo(&repo_id)
                     .await
                     .map_err(|e| e.to_string())?;
-                let hw = tokio::task::spawn_blocking(|| HardwareGovernor::probe().headroom())
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let hw =
+                    tokio::task::spawn_blocking(|| HardwareGovernor::probe().ranking_profile())
+                        .await
+                        .map_err(|e| e.to_string())?;
                 let (quant, size) = match suffix {
                     Some(q) => {
                         let s = rec.size_for_quant(&q).unwrap_or(4.0);

@@ -146,7 +146,7 @@ pub async fn list_gguf_files(
     repo_id: &str,
     quant: &str,
 ) -> Result<Vec<RemoteFile>> {
-    let url = format!("{base_url}/api/models/{repo_id}/tree/main");
+    let url = format!("{base_url}/api/models/{repo_id}/tree/main?recursive=true");
     let mut request = client.get(url);
     if let Some(token) = token {
         request = request.bearer_auth(token);
@@ -168,7 +168,9 @@ pub async fn list_gguf_files(
                 .filter_map(|entry| {
                     let path = entry["path"].as_str()?;
                     let lower = path.to_lowercase();
-                    if !lower.ends_with(".gguf") || !lower.contains(&quant_marker) {
+                    if super::hf_quant::is_auxiliary_gguf_filename(path)
+                        || !lower.contains(&quant_marker)
+                    {
                         return None;
                     }
                     Some(RemoteFile {
@@ -202,11 +204,22 @@ where
     ensure_disk_headroom(&dest_dir, request.size_gb)?;
 
     let token = hf_token();
-    let spec = tokio::select! {
-        _=cancel.cancelled()=>bail!("Download cancelled"),
-        result=super::spec_reader::fetch_orchestration_spec(&request.repo_id,token.as_deref())=>result?,
+    let spec_result = tokio::select! {
+        () = cancel.cancelled() => bail!("Download cancelled"),
+        result = super::spec_reader::fetch_orchestration_spec(&request.repo_id, token.as_deref()) => result,
     };
-    super::ModelCatalog::open()?.store_spec(&spec)?;
+    let mut has_spec = false;
+    match spec_result {
+        Ok(spec) => {
+            super::ModelCatalog::open()?.store_spec(&spec)?;
+            has_spec = true;
+        }
+        Err(err) if err.to_string().contains("404") => {
+            // Pure GGUF repos (e.g. unsloth/*-GGUF) do not host Transformers config.json;
+            // metadata will be probed from the remote GGUF header before downloading weights.
+        }
+        Err(err) => return Err(err),
+    }
     let base_url = hf_base_url();
     let client = reqwest::Client::new();
     let mut errors = Vec::new();
@@ -246,6 +259,34 @@ where
             }
         )
     })?;
+
+    if !has_spec {
+        let catalog = super::ModelCatalog::open()?;
+        let gguf_url = files
+            .first()
+            .map(|f| format!("{base_url}/{source_repo}/resolve/main/{}", f.path));
+        let profile = if let Some(url) = gguf_url {
+            match super::gguf_remote::probe_remote_gguf(&url, token.as_deref()).await {
+                Ok(facts) => {
+                    if let Some(fname) = files.first().and_then(|f| f.path.rsplit('/').next()) {
+                        drop(catalog.store_gguf_facts(&request.repo_id, fname, &facts));
+                    }
+                    super::spec_reader::orchestration_profile_from_gguf(&request.repo_id, &facts)
+                }
+                Err(_) => {
+                    let rec = catalog.get_model(&request.repo_id).ok().flatten();
+                    super::spec_reader::orchestration_profile_from_record(
+                        &request.repo_id,
+                        rec.as_ref(),
+                    )
+                }
+            }
+        } else {
+            let rec = catalog.get_model(&request.repo_id).ok().flatten();
+            super::spec_reader::orchestration_profile_from_record(&request.repo_id, rec.as_ref())
+        };
+        catalog.store_spec(&profile)?;
+    }
 
     tokio::fs::create_dir_all(&dest_dir)
         .await

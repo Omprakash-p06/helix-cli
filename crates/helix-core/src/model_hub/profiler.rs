@@ -4,137 +4,13 @@
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
 use sysinfo::Disks;
 
+pub use super::storage_probe::{
+    StorageClass, benchmark_storage_mb_s, classify_storage_speed, detect_storage_class,
+};
+
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-
-/// Detected local storage bandwidth tier for honest SSD offload planning.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StorageClass {
-    NvmePcie4Plus,
-    NvmePcie3,
-    SataOrSlow,
-    #[default]
-    Unknown,
-}
-
-impl StorageClass {
-    /// Human-readable storage class badge for CLI and Rune UI.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::NvmePcie4Plus => "NVMe PCIe 4.0+",
-            Self::NvmePcie3 => "NVMe PCIe 3.0",
-            Self::SataOrSlow => "SATA / Slow",
-            Self::Unknown => "Storage (Unknown)",
-        }
-    }
-
-    /// Conservative sequential read estimate in MB/s.
-    pub fn est_read_mb_s(self) -> u32 {
-        match self {
-            Self::NvmePcie4Plus => 5000,
-            Self::NvmePcie3 => 2800,
-            Self::SataOrSlow => 500,
-            Self::Unknown => 1200,
-        }
-    }
-}
-
-static STORAGE_CLASS_CACHE: OnceLock<StorageClass> = OnceLock::new();
-
-/// Detect the local storage tier once per boot using read-only OS queries.
-pub fn detect_storage_class() -> StorageClass {
-    *STORAGE_CLASS_CACHE.get_or_init(probe_storage_class_once)
-}
-
-/// Optional micro-benchmark in `dir` (cleans up temp file immediately) returning MB/s.
-pub fn benchmark_storage_mb_s(dir: &std::path::Path) -> Option<u32> {
-    use std::time::Instant;
-    std::fs::create_dir_all(dir).ok()?;
-    let tmp = dir.join(format!(".helix_io_probe_{}.tmp", std::process::id()));
-    let payload = vec![0x5Au8; 4 * 1024 * 1024]; // 4 MiB
-    std::fs::write(&tmp, &payload).ok()?;
-    let start = Instant::now();
-    let read_res = std::fs::read(&tmp);
-    let elapsed = start.elapsed().as_secs_f64();
-    if let Err(err) = std::fs::remove_file(&tmp) {
-        eprintln!("[Profiler] Failed to remove temp IO probe file: {err}");
-    }
-    let bytes = read_res.ok()?.len();
-    if elapsed <= 0.0 {
-        return None;
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "MB/s benchmark throughput fits cleanly in u32"
-    )]
-    let mb_s = ((bytes as f64 / (1024.0 * 1024.0)) / elapsed).clamp(1.0, 20_000.0) as u32;
-    Some(mb_s)
-}
-
-/// Classify a measured sequential read speed (MB/s) into `StorageClass`.
-pub fn classify_storage_speed(mb_s: u32) -> StorageClass {
-    if mb_s >= 4000 {
-        StorageClass::NvmePcie4Plus
-    } else if mb_s >= 1000 {
-        StorageClass::NvmePcie3
-    } else {
-        StorageClass::SataOrSlow
-    }
-}
-
-fn probe_storage_class_once() -> StorageClass {
-    #[cfg(target_os = "linux")]
-    {
-        if std::fs::read_dir("/sys/block")
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with("nvme"))
-        {
-            return StorageClass::NvmePcie3;
-        }
-        return StorageClass::SataOrSlow;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return StorageClass::NvmePcie4Plus;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let out = Command::new("powershell.exe")
-            .creation_flags(0x0800_0000)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "(Get-PhysicalDisk | Select-Object -First 1 -ExpandProperty BusType)",
-            ])
-            .output();
-        if let Ok(o) = out {
-            let bus = String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .to_ascii_lowercase();
-            if bus.contains("nvme") {
-                return StorageClass::NvmePcie4Plus;
-            }
-            if bus.contains("sata") || bus.contains("usb") || bus.contains("ata") {
-                return StorageClass::SataOrSlow;
-            }
-        }
-        StorageClass::Unknown
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    {
-        StorageClass::Unknown
-    }
-}
 
 /// A snapshot of the hardware and power state used for model ranking.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -257,12 +133,24 @@ pub(super) struct Gpu {
     pub load: Option<f32>,
 }
 
+/// Select the highest-VRAM GPU from adapter totals (in GiB), preferring discrete GPUs
+/// over small iGPU carveouts (e.g. 512 MB AMD iGPU alongside a 4 GB discrete GPU).
+pub fn select_best_vram_gb(adapter_vram_gb: &[f32]) -> f32 {
+    adapter_vram_gb
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(0.0_f32, f32::max)
+}
+
 pub(super) fn gpu(_ram: f32) -> Gpu {
     #[cfg(any(target_os = "linux", windows))]
     if let Some(gpu) = nvidia() {
         return gpu;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let total = windows_adapter_vram_gib().unwrap_or(0.0);
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let total = 0.0;
     #[cfg(target_os = "linux")]
     let total = rocm_smi_vram_gib().unwrap_or(total).min(_ram);
@@ -292,14 +180,48 @@ fn nvidia() -> Option<Gpu> {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    let first_line = text.lines().next()?.trim();
-    let mut fields = first_line.split(',').map(|s| s.trim().parse::<f32>().ok());
-    Some(Gpu {
-        total: fields.next()?? / 1024.,
-        free: fields.next()?.map(|m| m / 1024.),
-        temperature: fields.next()?,
-        load: fields.next()?,
-    })
+    let mut best: Option<Gpu> = None;
+    for line in text.lines() {
+        let mut fields = line.trim().split(',').map(|s| s.trim().parse::<f32>().ok());
+        let Some(Some(total_mib)) = fields.next() else {
+            continue;
+        };
+        let candidate = Gpu {
+            total: total_mib / 1024.,
+            free: fields.next().flatten().map(|m| m / 1024.),
+            temperature: fields.next().flatten(),
+            load: fields.next().flatten(),
+        };
+        if best.as_ref().is_none_or(|b| candidate.total > b.total) {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+#[cfg(target_os = "windows")]
+fn windows_adapter_vram_gib() -> Option<f32> {
+    use std::os::windows::process::CommandExt as _;
+    let output = Command::new("powershell.exe")
+        .creation_flags(0x0800_0000)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_VideoController | ForEach-Object { $_.AdapterRAM })",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let adapters: Vec<f32> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse::<u64>().ok())
+        .map(bytes_to_gb)
+        .collect();
+    let best = select_best_vram_gb(&adapters);
+    (best > 0.0).then_some(best)
 }
 
 #[cfg(target_os = "linux")]

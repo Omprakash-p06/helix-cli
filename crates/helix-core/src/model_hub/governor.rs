@@ -82,12 +82,13 @@ impl HardwareGovernor {
     }
 
     /// Profile for model fit ranking: preserves physical RAM (since `classify_fit_mode`
-    /// reserves OS headroom itself) and avoids transient compositor VRAM dips.
+    /// reserves OS headroom itself) and full discrete GPU VRAM (never double-subtracting
+    /// `vram_margin` or collapsing capacity when another local model is loaded).
     pub fn ranking_profile(&self) -> HardwareProfile {
         let vram_gb = self
             .available_vram_gb
             .map_or(self.hardware.vram_gb, |free| {
-                free.max(self.hardware.vram_gb * 0.80)
+                self.hardware.vram_gb.max(free)
             });
         HardwareProfile {
             ram_gb: self.hardware.ram_gb.max(self.available_ram_gb),

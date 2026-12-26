@@ -208,3 +208,65 @@ fn reasoning_splitter_handles_qwen_think_and_gemma4_channel_formats() {
         false
     );
 }
+
+#[test]
+fn qwen35_small_models_classify_as_full_gpu_on_4gb_vram_with_capped_kv() {
+    use helix_core::model_hub::governor::HardwareGovernor;
+    use helix_core::model_hub::profiler::select_best_vram_gb;
+
+    // Select discrete 4 GB GPU over 512 MB AMD iGPU carveout
+    assert!((select_best_vram_gb(&[0.5, 4.0]) - 4.0).abs() < f32::EPSILON);
+
+    // ranking_profile preserves full 4 GB discrete VRAM even while another model uses 3 GB
+    let gov = HardwareGovernor {
+        hardware: HardwareProfile {
+            cpu_cores: 8,
+            ram_gb: 24.0,
+            vram_gb: 4.0,
+            free_disk_gb: 50.0,
+            on_battery: false,
+        },
+        available_ram_gb: 11.0,
+        available_vram_gb: Some(0.9),
+        temperature_c: None,
+        load_percent: 25.0,
+    };
+    let hw = gov.ranking_profile();
+    assert!((hw.vram_gb - 4.0).abs() < f32::EPSILON);
+    assert!((hw.ram_gb - 24.0).abs() < f32::EPSILON);
+
+    for (repo_id, param_b, size_gb) in [
+        ("unsloth/Qwen3.5-0.8B-GGUF", 0.8_f32, 0.5_f32),
+        ("unsloth/Qwen3.5-2B-GGUF", 2.0_f32, 1.2_f32),
+        ("unsloth/Qwen3.5-4B-GGUF", 4.0_f32, 2.7_f32),
+    ] {
+        let mut quants = BTreeMap::new();
+        quants.insert("UD-Q4_K_XL".to_string(), size_gb);
+        let record = ModelRecord {
+            repo_id: repo_id.to_string(),
+            gguf_repo: Some(repo_id.to_string()),
+            fallback_gguf_repos: Vec::new(),
+            family: "qwen3.5".to_string(),
+            param_count_b: param_b,
+            active_params_b: None,
+            is_moe: false,
+            supports_ssd_engram: false,
+            context_length: Some(262_144),
+            reasoning_format: Some("think_tag".to_string()),
+            recommended_sampling: None,
+            quant_sizes_gb: quants,
+            coding_score: 76.0,
+            math_score: 78.0,
+            min_vram_gb: size_gb,
+            tags: Vec::new(),
+            trending_score: None,
+            last_modified_epoch: None,
+            source: Some("hf_discovery".to_string()),
+        };
+        assert_eq!(
+            classify_fit_mode(&record, &hw, size_gb),
+            FitMode::FullGpu,
+            "{repo_id} ({size_gb} GB, 262K ctx) must classify as FullGpu on 4 GB VRAM"
+        );
+    }
+}

@@ -76,7 +76,7 @@ fn load_catalog() -> Result<ModelCatalog> {
 fn list(output: Output) -> Result<()> {
     let catalog = load_catalog()?;
     let records = catalog.list_models()?;
-    let hardware = HardwareGovernor::probe().headroom();
+    let hardware = HardwareGovernor::probe().ranking_profile();
     let ranked = rank_catalog(&hardware, &records);
 
     if output.is_json() {
@@ -179,7 +179,7 @@ async fn generate_seed(out: &std::path::Path, min_models: usize, output: Output)
 }
 
 async fn search(query: &str, scope: SearchScope, output: Output) -> Result<()> {
-    let hardware = HardwareGovernor::probe().headroom();
+    let hardware = HardwareGovernor::probe().ranking_profile();
     let records = match scope {
         SearchScope::Remote => search_remote_models(query, 20).await?,
         SearchScope::Local => {
@@ -263,7 +263,7 @@ async fn pull(raw_spec: &str, quant_flag: Option<&str>, output: Output) -> Resul
     let desired_quant = quant_flag.or(suffix_quant);
 
     let catalog = load_catalog()?;
-    let hw = HardwareGovernor::probe().headroom();
+    let hw = HardwareGovernor::probe().ranking_profile();
     let record = match catalog.get_model(repo_id)? {
         Some(existing) => existing,
         None => {
@@ -326,7 +326,7 @@ fn plan_model(model_query: &str, preset_raw: &str, output: Output) -> Result<()>
         })
         .with_context(|| format!("model '{model_query}' not found in catalog"))?;
 
-    let hw = HardwareGovernor::probe().headroom();
+    let hw = HardwareGovernor::probe().ranking_profile();
     let (quant, size_gb) = select_quant(record, &hw).unwrap_or_else(|| ("Q4_K_M".into(), 4.0));
     let spec = ModelSpec::from_record(record, quant, size_gb);
     let mut cfg = OffloadStore::load().config_for(&record.repo_id);
