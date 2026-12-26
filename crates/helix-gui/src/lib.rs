@@ -94,13 +94,15 @@ impl App {
             .or_else(|| std::env::current_dir().ok());
         if let Some(path) = root {
             Arc::make_mut(&mut self.repo).root = path.clone();
-            match Jobs::new(w, path) {
+            let gate = STARTUP_GATE.get_or_init(|| Arc::new(jobs::StartupGate::default()));
+            match Jobs::new(w, path, Arc::clone(gate)) {
                 Ok(j) => self.jobs = Some(j),
                 Err(e) => self.session.error = e.to_string(),
             }
         }
     }
 }
+static STARTUP_GATE: std::sync::OnceLock<Arc<jobs::StartupGate>> = std::sync::OnceLock::new();
 mod scenes;
 mod views;
 use views::view;
@@ -143,9 +145,11 @@ pub fn run_native() -> Result<(), String> {
         on_key: Some(on_key),
         ..AppSpec::new("Helix", (1280., 800.), App::new, view)
     };
+    let gate = Arc::clone(STARTUP_GATE.get_or_init(|| Arc::new(jobs::StartupGate::default())));
     rune::App::new(spec)
         .ambient_fps(60.)
         .unfocused_fps(30.)
+        .on_ready(move |_| gate.mark_ready())
         .run();
     Ok(())
 }

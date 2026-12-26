@@ -152,6 +152,17 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                 assert!(content.contains("Synced 2h ago"));
                 assert!(content.contains("Active / Local Servers"));
                 assert!(content.contains("MoE 32x2 · 262K"));
+                assert!(!content.contains("Too Large"));
+                let panel = rect(&first, "filter-panel");
+                assert!(!panel.is_null(), "missing model tray panel");
+                let py = panel[1].as_f64().unwrap_or(-1.);
+                let ph = panel[3].as_f64().unwrap_or(0.);
+                assert!(py >= 48., "model_tray y={py} clipped top");
+                assert!(
+                    py + ph <= 800.,
+                    "model_tray bottom={} exceeded viewport",
+                    py + ph
+                );
                 assert!(rect(&after, "model-0").is_null());
                 assert!(!rect(&after, "model-4").is_null())
             }
@@ -172,9 +183,30 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                 assert!(content.contains("--moe-cache-fit"));
                 let panel = rect(&first, "offload-panel");
                 assert!(!panel.is_null());
-                assert!(panel[0].as_f64().unwrap_or(-1.) >= 0.);
-                assert!(panel[0].as_f64().unwrap_or(0.) + panel[2].as_f64().unwrap_or(0.) <= 1280.);
-                assert!(panel[1].as_f64().unwrap_or(0.) + panel[3].as_f64().unwrap_or(0.) <= 800.);
+                let px = panel[0].as_f64().unwrap_or(-1.);
+                let py = panel[1].as_f64().unwrap_or(-1.);
+                let pw = panel[2].as_f64().unwrap_or(0.);
+                let ph = panel[3].as_f64().unwrap_or(0.);
+                assert!(
+                    px >= 0. && px + pw <= 1280.,
+                    "offload-panel x bounds {panel}"
+                );
+                assert!(py >= 48., "offload-panel y={py} clipped above top margin");
+                assert!(
+                    py + ph <= 800. - 68.,
+                    "offload-panel bottom={} clipped footer",
+                    py + ph
+                );
+                assert!(ph >= 250., "offload-panel collapsed height={ph}");
+                let scroll = rect(&first, "offload-scroll");
+                assert!(
+                    scroll[3].as_f64().unwrap_or(0.) > 80.,
+                    "offload-scroll collapsed: {scroll}"
+                );
+                let footer = rect(&first, "offload-footer");
+                assert!(
+                    footer[1].as_f64().unwrap_or(0.) + footer[3].as_f64().unwrap_or(0.) <= py + ph
+                );
                 assert!(rect(&after, "offload-panel").is_null());
             }
             _ => unreachable!(),

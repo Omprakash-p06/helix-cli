@@ -15,11 +15,42 @@ use helix_core::{
 };
 use std::{
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
-use tokio::{runtime::Runtime, sync::mpsc};
+use tokio::{
+    runtime::Runtime,
+    sync::{Notify, mpsc},
+};
 use tokio_util::sync::CancellationToken;
+
+/// One-shot startup gate fired by Rune's `on_ready` callback after Frame 0 paints.
+#[derive(Default)]
+pub struct StartupGate {
+    ready: AtomicBool,
+    notify: Notify,
+}
+
+impl StartupGate {
+    pub fn mark_ready(&self) {
+        self.ready.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    pub async fn wait(&self) {
+        if self.ready.load(Ordering::Acquire) {
+            return;
+        }
+        let notified = self.notify.notified();
+        if self.ready.load(Ordering::Acquire) {
+            return;
+        }
+        drop(tokio::time::timeout(Duration::from_millis(300), notified).await);
+    }
+}
 pub enum Event {
     Chat(RuntimeUiEvent),
     Probe(HardwareGovernor, Vec<String>, Vec<LocalServerModel>),
@@ -47,7 +78,11 @@ pub struct Jobs {
     pub server: Option<LlamaServer>,
 }
 impl Jobs {
-    pub fn new(wake: rune::Waker, root: PathBuf) -> std::io::Result<Self> {
+    pub fn new(
+        wake: rune::Waker,
+        root: PathBuf,
+        startup: Arc<StartupGate>,
+    ) -> std::io::Result<Self> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -55,7 +90,9 @@ impl Jobs {
         let (tx, rx) = mpsc::channel(256);
         let bus = Bus(tx, wake);
         let probes = bus.clone();
+        let probe_gate = Arc::clone(&startup);
         rt.spawn(async move {
+            probe_gate.wait().await;
             loop {
                 let (hw, mut urls, local_models) = tokio::join!(
                     tokio::task::spawn_blocking(HardwareGovernor::probe),
@@ -75,7 +112,9 @@ impl Jobs {
             }
         });
         let swr_bus = bus.clone();
+        let swr_gate = Arc::clone(&startup);
         rt.spawn(async move {
+            swr_gate.wait().await;
             if helix_core::network::offline() {
                 return;
             }
@@ -90,6 +129,7 @@ impl Jobs {
         });
         let files = bus.clone();
         rt.spawn(async move {
+            startup.wait().await;
             loop {
                 let path = root.clone();
                 let scan = tokio::task::spawn_blocking(move || scan_workspace_repo(path)).await;

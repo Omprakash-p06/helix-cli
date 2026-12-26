@@ -6,7 +6,10 @@ use chrono::DateTime;
 use serde_json::Value;
 
 use super::catalog::ModelRecord;
-use super::hf_quant::{adoption_score, detect_quant_tag, estimate_quant_gb};
+use super::hf_quant::{
+    TRUSTED_ORG_ADOPTION_BONUS, adoption_score, detect_quant_tag, estimate_quant_gb,
+    is_low_quality_noise_repo, is_tiny_non_model_gguf, is_trusted_org, query_requests_noise_term,
+};
 
 const EXCLUDED_NAME_PARTS: &[&str] = &[
     "whisper",
@@ -137,13 +140,17 @@ fn infer_family_and_reasoning(entry: &Value, repo_id: &str) -> (String, String) 
     ("gguf".to_string(), fmt.to_string())
 }
 
-fn parse_quant_map(entry: &Value, param_count_b: f32) -> BTreeMap<String, f32> {
+fn parse_quant_map(entry: &Value, param_count_b: f32) -> Option<BTreeMap<String, f32>> {
     let mut quants = BTreeMap::new();
+    let mut saw_any_gguf_sibling = false;
     if let Some(siblings) = entry.get("siblings").and_then(Value::as_array) {
         for sib in siblings {
             let Some(fname) = sib.get("rfilename").and_then(Value::as_str) else {
                 continue;
             };
+            if fname.to_ascii_lowercase().ends_with(".gguf") {
+                saw_any_gguf_sibling = true;
+            }
             let Some(quant) = detect_quant_tag(fname) else {
                 continue;
             };
@@ -152,6 +159,9 @@ fn parse_quant_map(entry: &Value, param_count_b: f32) -> BTreeMap<String, f32> {
                 .and_then(Value::as_u64)
                 .or_else(|| sib.pointer("/lfs/size").and_then(Value::as_u64))
                 .unwrap_or(0);
+            if is_tiny_non_model_gguf(size_bytes) {
+                continue;
+            }
             #[expect(
                 clippy::cast_precision_loss,
                 clippy::cast_possible_truncation,
@@ -166,12 +176,15 @@ fn parse_quant_map(entry: &Value, param_count_b: f32) -> BTreeMap<String, f32> {
         }
     }
     if quants.is_empty() {
+        if saw_any_gguf_sibling {
+            return None;
+        }
         quants.insert(
             "Q4_K_M".to_string(),
             estimate_quant_gb(param_count_b, "Q4_K_M"),
         );
     }
-    quants
+    Some(quants)
 }
 
 fn parse_last_modified_epoch(entry: &Value) -> Option<u64> {
@@ -192,7 +205,7 @@ pub fn parse_single_hf_repo(entry: &Value) -> Option<ModelRecord> {
     }
 
     let (param_count_b, active_params_b, is_moe) = infer_param_count_b(entry, repo_id);
-    let quant_sizes_gb = parse_quant_map(entry, param_count_b);
+    let quant_sizes_gb = parse_quant_map(entry, param_count_b)?;
     let (family, reasoning_format) = infer_family_and_reasoning(entry, repo_id);
     let downloads = entry.get("downloads").and_then(Value::as_u64).unwrap_or(0);
     let likes = entry.get("likes").and_then(Value::as_u64).unwrap_or(0);
@@ -200,7 +213,12 @@ pub fn parse_single_hf_repo(entry: &Value) -> Option<ModelRecord> {
         .get("trendingScore")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let adopt = adoption_score(trending, downloads, likes);
+    let trust_bonus = if is_trusted_org(repo_id) {
+        TRUSTED_ORG_ADOPTION_BONUS
+    } else {
+        0.0
+    };
+    let adopt = adoption_score(trending, downloads, likes) + trust_bonus;
     let context_length = entry
         .pointer("/gguf/context_length")
         .and_then(Value::as_u64)
@@ -244,14 +262,25 @@ pub fn parse_single_hf_repo(entry: &Value) -> Option<ModelRecord> {
     })
 }
 
-/// Parse an HF Hub `/api/models` JSON array into deduplicated, adoption-sorted `ModelRecord`s.
+/// Parse an HF Hub `/api/models` JSON array into deduplicated, adoption-sorted `ModelRecord`s,
+/// filtering out NSFW/spam noise repos by default.
 pub fn parse_hf_models_json(payload: &Value) -> Vec<ModelRecord> {
+    parse_hf_models_json_for_query(payload, "")
+}
+
+/// Parse an HF Hub `/api/models` payload for a search query, allowing noise/uncensored repos
+/// only when the user explicitly included those terms in `query`.
+pub fn parse_hf_models_json_for_query(payload: &Value, query: &str) -> Vec<ModelRecord> {
     let Some(arr) = payload.as_array() else {
         return Vec::new();
     };
+    let allow_noise = query_requests_noise_term(query);
     let mut by_id: HashMap<String, ModelRecord> = HashMap::new();
     for item in arr {
         if let Some(rec) = parse_single_hf_repo(item) {
+            if !allow_noise && is_low_quality_noise_repo(&rec.repo_id) {
+                continue;
+            }
             by_id.entry(rec.repo_id.clone()).or_insert(rec);
         }
     }

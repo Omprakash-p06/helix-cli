@@ -150,7 +150,8 @@ pub fn view(s: &App, p: Pal, w: f32, h: f32) -> (El, (f32, f32)) {
             p,
         ));
 
-    let mut body = col()
+    let header = col()
+        .key("offload-header")
         .w_full()
         .gap(8.)
         .child(
@@ -164,6 +165,8 @@ pub fn view(s: &App, p: Pal, w: f32, h: f32) -> (El, (f32, f32)) {
         .child(stacked_bar(&plan, p))
         .child(line(p))
         .child(presets);
+
+    let mut body = col().w_full().gap(8.);
 
     for (idx, w_item) in plan.warnings.iter().enumerate() {
         body = body.child(
@@ -292,19 +295,29 @@ pub fn view(s: &App, p: Pal, w: f32, h: f32) -> (El, (f32, f32)) {
                 }),
         );
 
+    let warn_h = 44. * f32::from(u16::try_from(plan.warnings.len()).unwrap_or(4));
+    let body_h =
+        68. + warn_h + if adv_open { 244. } else { 0. } + if preview_open { 86. } else { 0. };
+    let max_h = overlays::max_overlay_height(h);
+    let panel_h = (214. + body_h).min(max_h);
+    let pos =
+        overlays::clamp_overlay_pos((w - width) / 2., (h - panel_h) / 2., width, panel_h, w, h);
+
     let panel = col()
         .key("offload-panel")
         .focusable(true)
         .w(width)
-        .max_h(h - 44.)
+        .h(panel_h)
+        .max_h(max_h)
         .fill(p.surface)
         .border(1., p.focus)
         .radius(12.)
         .padding(14.)
         .gap(10.)
+        .child(header)
         .child(scroll("offload-scroll").child(body))
         .child(line(p))
         .child(footer);
 
-    (panel, (((w - width) / 2.).max(12.), 36.))
+    (panel, pos)
 }

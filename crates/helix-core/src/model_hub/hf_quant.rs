@@ -75,16 +75,86 @@ pub fn adoption_score(trending_score: f64, downloads: u64, likes: u64) -> f64 {
         + (lk + 1.0).log10() * 15.0
 }
 
-/// Extract a canonical quantization tag from a `.gguf` filename (skipping `mmproj`).
-pub(crate) fn detect_quant_tag(filename: &str) -> Option<String> {
+/// Minimum byte size (250 MB) for a main GGUF weight file in remote HF discovery.
+pub const MIN_MODEL_GGUF_BYTES: u64 = 250_000_000;
+
+/// Trusted model publishers and quantizers that receive a discovery ranking bonus.
+pub const TRUSTED_RANKING_ORGS: &[&str] = &[
+    "unsloth",
+    "ggml-org",
+    "bartowski",
+    "Qwen",
+    "google",
+    "meta-llama",
+    "mistralai",
+];
+
+/// Bonus added to adoption score for trusted quantizers/publishers.
+pub const TRUSTED_ORG_ADOPTION_BONUS: f64 = 35.0;
+
+const AUXILIARY_GGUF_MARKERS: &[&str] = &[
+    "MMPROJ",
+    "PROJECTOR",
+    "VISION",
+    "CLIP",
+    "DRAFT",
+    "IMATRIX",
+    "VOCAB",
+];
+
+const LOW_QUALITY_NOISE_TERMS: &[&str] = &[
+    "nsfw",
+    "heretic",
+    "heresy",
+    "uncensored",
+    "abliterated",
+    "erotica",
+    "lewd",
+];
+
+/// Return `true` if `repo_id` belongs to a trusted quantizer or model publisher.
+pub fn is_trusted_org(repo_id: &str) -> bool {
+    let Some((org, _)) = repo_id.split_once('/') else {
+        return false;
+    };
+    TRUSTED_RANKING_ORGS
+        .iter()
+        .any(|trusted| org.eq_ignore_ascii_case(trusted))
+}
+
+/// Return `true` if `repo_id` matches obvious NSFW/spam noise terms.
+pub fn is_low_quality_noise_repo(repo_id: &str) -> bool {
+    let lower = repo_id.to_ascii_lowercase();
+    LOW_QUALITY_NOISE_TERMS.iter().any(|t| lower.contains(t))
+}
+
+/// Return `true` if the user explicitly typed a noise/uncensored term in their search query.
+pub fn query_requests_noise_term(query: &str) -> bool {
+    let lower = query.to_ascii_lowercase();
+    LOW_QUALITY_NOISE_TERMS.iter().any(|t| lower.contains(t))
+}
+
+/// Return `true` if a `.gguf` filename is an auxiliary artifact (mmproj, projector, draft, etc.).
+pub fn is_auxiliary_gguf_filename(filename: &str) -> bool {
     let upper = filename.to_ascii_uppercase();
-    if upper.contains("MMPROJ") || !upper.ends_with(".GGUF") {
+    !upper.ends_with(".GGUF") || AUXILIARY_GGUF_MARKERS.iter().any(|m| upper.contains(m))
+}
+
+/// Extract a canonical quantization tag from a main-model `.gguf` filename.
+pub(crate) fn detect_quant_tag(filename: &str) -> Option<String> {
+    if is_auxiliary_gguf_filename(filename) {
         return None;
     }
+    let upper = filename.to_ascii_uppercase();
     KNOWN_QUANTS
         .iter()
         .find(|q| upper.contains(*q))
         .map(|q| (*q).to_string())
+}
+
+/// Return `true` if `size_bytes` (when known) is below the 250 MB main-model floor.
+pub fn is_tiny_non_model_gguf(size_bytes: u64) -> bool {
+    size_bytes > 0 && size_bytes < MIN_MODEL_GGUF_BYTES
 }
 
 /// Conservative GGUF file-size estimate when HF API omits `size` metadata.

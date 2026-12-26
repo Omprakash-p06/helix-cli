@@ -1,4 +1,19 @@
 use super::*;
+
+fn truncate_ellipsis(text_str: &str, max_chars: usize) -> String {
+    let count = text_str.chars().count();
+    if count <= max_chars {
+        return text_str.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = text_str.chars().take(keep).collect();
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out.push('…');
+    out
+}
+
 pub fn view(s: &App, p: Pal) -> El {
     let f = &s.filters;
     let search = row()
@@ -87,10 +102,12 @@ pub fn view(s: &App, p: Pal) -> El {
                 item = item.fill(p.card)
             }
             if settled {
-                item = item
-                    .h(26.)
-                    .py(5.)
-                    .child(label(title, p.secondary).w_full().truncate_fade())
+                item = item.h(26.).py(5.).child(
+                    label(truncate_ellipsis(&title, 28), p.secondary)
+                        .w_full()
+                        .shrink()
+                        .truncate_fade(),
+                )
             } else {
                 let age = t
                     .updated
@@ -114,10 +131,11 @@ pub fn view(s: &App, p: Pal) -> El {
                             .child(label(age, p.muted)),
                     )
                     .child(
-                        text(title)
+                        text(truncate_ellipsis(&title, 26))
                             .font(BOLD)
                             .color(p.text)
                             .w_full()
+                            .shrink()
                             .truncate_fade(),
                     )
                     .child(

@@ -11,8 +11,14 @@ use crate::network::CheckedRequest;
 use super::catalog::{ModelCatalog, ModelRecord};
 use super::downloader::{hf_base_url, hf_token};
 
-pub use super::hf_parse::{parse_hf_models_json, parse_single_hf_repo};
-pub use super::hf_quant::{ModelTopology, adoption_score, auto_select_quant};
+pub use super::gguf_remote::probe_remote_gguf;
+pub use super::hf_parse::{
+    parse_hf_models_json, parse_hf_models_json_for_query, parse_single_hf_repo,
+};
+pub use super::hf_quant::{
+    ModelTopology, TRUSTED_RANKING_ORGS, adoption_score, auto_select_quant,
+    is_low_quality_noise_repo, is_trusted_org,
+};
 
 /// Trusted quantizer namespaces queried alongside global trending GGUF models.
 pub const TRUSTED_QUANTIZERS: &[&str] = &["unsloth", "ggml-org", "bartowski"];
@@ -107,7 +113,7 @@ pub async fn search_remote_models(query: &str, limit: usize) -> Result<Vec<Model
     );
     let url = remote_search_url(&hf_base_url(), query, limit.clamp(1, 40));
     let json = fetch_json(&url).await?;
-    Ok(parse_hf_models_json(&json))
+    Ok(parse_hf_models_json_for_query(&json, query))
 }
 
 /// Fetch metadata for any arbitrary `<org>/<repo>` GGUF repo on Hugging Face.
@@ -147,28 +153,4 @@ pub async fn sync_catalog_with_discovery(
         total = catalog.merge_discovered(&discovered)?;
     }
     Ok(total)
-}
-
-/// Peek the first 256 KiB of a remote GGUF URL via a single HTTP `Range` request.
-pub async fn probe_remote_gguf(
-    url: &str,
-    token: Option<&str>,
-) -> Result<super::gguf_probe::GgufHeaderFacts> {
-    anyhow::ensure!(
-        !crate::network::offline(),
-        "Offline mode: remote GGUF header peek disabled"
-    );
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()?;
-    let mut req = client.get(url).header(
-        reqwest::header::RANGE,
-        format!("bytes=0-{}", super::gguf_probe::GGUF_PEEK_BYTES - 1),
-    );
-    if let Some(tok) = token {
-        req = req.bearer_auth(tok);
-    }
-    let resp = req.send_checked().await?.error_for_status()?;
-    let bytes = resp.bytes().await?;
-    super::gguf_probe::parse_gguf_header(&bytes)
 }

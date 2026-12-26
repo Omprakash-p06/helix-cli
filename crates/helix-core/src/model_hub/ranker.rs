@@ -45,21 +45,38 @@ impl FitMode {
     }
 }
 
+/// Optional GGUF tensor-header confirmation of PLE/Engram offload support.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SsdOffloadHint {
+    CatalogOnly,
+    ConfirmedPleOrEngram,
+}
+
+/// Minimum weight size (GB) that can reasonably warrant SSD Engram spillover.
+const MIN_SSD_ENGRAM_SIZE_GB: f32 = 6.0;
+
+/// Compute usable system RAM available for model weights on `hw`.
+fn usable_ram_gb(hw: &HardwareProfile) -> f32 {
+    let reserve = if hw.ram_gb > 4.0 { 2.0 } else { 0.5 };
+    (hw.ram_gb - reserve).max(0.0).min(hw.ram_gb * 0.72)
+}
+
 /// Classify how a model record at `size_gb` fits on `hw`.
 pub fn classify_fit_mode(record: &ModelRecord, hw: &HardwareProfile, size_gb: f32) -> FitMode {
-    let usable_ram = (hw.ram_gb - 2.0).max(0.0);
-    let total_mem = hw.vram_gb + usable_ram;
+    classify_fit_mode_with_hint(record, hw, size_gb, SsdOffloadHint::CatalogOnly)
+}
+
+/// Classify fit mode, incorporating optional GGUF tensor hints for PLE/Engram detection.
+pub fn classify_fit_mode_with_hint(
+    record: &ModelRecord,
+    hw: &HardwareProfile,
+    size_gb: f32,
+    hint: SsdOffloadHint,
+) -> FitMode {
+    let total_mem = hw.vram_gb + usable_ram_gb(hw);
 
     if hw.vram_gb > 0.0 && size_gb + KV_HEADROOM_GB <= hw.vram_gb {
         return FitMode::FullGpu;
-    }
-
-    if record.supports_ssd_engram && record.is_moe() {
-        // Large MoE + SSD Engram (e.g. Qwen4-35B-A3B): active resident footprint is smaller
-        // than total weight size; classify as SsdEngram when full weights exceed RAM or VRAM.
-        if size_gb + KV_HEADROOM_GB > total_mem || hw.vram_gb < 8.0 {
-            return FitMode::SsdEngram;
-        }
     }
 
     if record.is_moe() {
@@ -71,16 +88,14 @@ pub fn classify_fit_mode(record: &ModelRecord, hw: &HardwareProfile, size_gb: f3
         {
             return FitMode::MoeExpertOffload;
         }
-        if active_gb + KV_HEADROOM_GB <= total_mem {
-            return FitMode::SsdEngram;
-        }
     }
 
     if size_gb + KV_HEADROOM_GB <= total_mem {
         return FitMode::HybridRam;
     }
 
-    if record.supports_ssd_engram {
+    let ssd_capable = record.supports_ssd_engram || hint == SsdOffloadHint::ConfirmedPleOrEngram;
+    if ssd_capable && size_gb >= MIN_SSD_ENGRAM_SIZE_GB {
         return FitMode::SsdEngram;
     }
 
@@ -176,26 +191,28 @@ pub fn candidate_from_record(
 
 /// Check whether a live-discovered model qualifies for promotion into `Recommended`.
 pub fn eligible_for_recommended(record: &ModelRecord) -> bool {
-    if record.is_smoke_test() {
+    if record.is_smoke_test() || super::hf_quant::is_low_quality_noise_repo(&record.repo_id) {
         return false;
     }
     if record.source.as_deref() != Some("hf_discovery") {
         return true;
     }
-    let trusted_org = super::hf_discovery::TRUSTED_QUANTIZERS
-        .iter()
-        .any(|org| record.repo_id.starts_with(&format!("{org}/")));
+    let trusted_org = super::hf_quant::is_trusted_org(&record.repo_id);
     let strong_adoption = record.trending_score.unwrap_or(0.0) >= 60.0;
     trusted_org || strong_adoption
 }
 
-/// Compute a bounded recency & adoption boost (`0.0..=15.0`) so fresh, popular
-/// 2027 releases naturally rise into `Recommended` alongside older seeds.
+/// Compute a bounded recency, trust & adoption boost (`0.0..=18.0`) so fresh, trusted
+/// releases naturally rise into `Recommended` alongside older seeds.
 pub fn recency_promotion_boost(record: &ModelRecord) -> f32 {
     if !eligible_for_recommended(record) {
         return 0.0;
     }
-    let mut boost = 0.0_f32;
+    let mut boost = if super::hf_quant::is_trusted_org(&record.repo_id) {
+        3.0_f32
+    } else {
+        0.0_f32
+    };
     if let Some(adopt) = record.trending_score
         && adopt > 60.0
     {
@@ -215,7 +232,7 @@ pub fn recency_promotion_boost(record: &ModelRecord) -> f32 {
             boost += day_bonus.min(5.0);
         }
     }
-    boost.min(15.0)
+    boost.min(18.0)
 }
 
 impl ModelCandidate {

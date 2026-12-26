@@ -21,7 +21,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Generate updated model catalog seed
         run: |
-          cargo run -p helix-cli -- models generate-seed \
+          cargo run -p helix-cli --bin helix-agent -- models generate-seed \
             --out crates/helix-core/data/model_catalog.json \
             --min-models 10
       - name: Commit and push only if catalog changed

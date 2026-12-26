@@ -164,38 +164,37 @@ fn models(s: &mut App) {
             model_id: "Qwen4-35B-A3B-UD-IQ2_XS".into(),
         }];
         let hw = HardwareProfile {
-            free_disk_gb: 11.,
-            ram_gb: 2.,
-            vram_gb: 1.,
+            free_disk_gb: 18.,
+            ram_gb: 12.,
+            vram_gb: 4.,
             on_battery: true,
-            cpu_cores: 4,
+            cpu_cores: 8,
         };
         if let Ok(records) = serde_json::from_str::<Vec<ModelRecord>>(include_str!(
             "../../helix-core/data/model_catalog.json"
         )) {
-            for (index, record) in records
-                .iter()
-                .filter(|r| !r.is_smoke_test())
-                .take(4)
-                .enumerate()
-            {
-                let (quant, size) = [
-                    ("UD-Q4_K_XL", 2.8),
-                    ("Q4_K_M", 3.2),
-                    ("Q4_K_M", 15.8),
-                    ("UD-Q4_K_M", 21.2),
-                ][index];
+            for record in records.iter().filter(|r| !r.is_smoke_test()).take(4) {
+                let (quant, size) = helix_core::model_hub::select_quant(record, &hw)
+                    .or_else(|| {
+                        record
+                            .quant_sizes_gb
+                            .iter()
+                            .min_by(|a, b| a.1.total_cmp(b.1))
+                            .map(|(q, s)| (q.to_owned(), *s))
+                    })
+                    .unwrap_or_else(|| ("Q4_K_M".into(), 4.0));
                 m.rows.push(ModelRow::from_record(
                     record,
                     &hw,
-                    quant.into(),
+                    quant,
                     size,
                     Cache::Remote,
                 ));
             }
             if let Some(qwen4) = records.iter().find(|r| r.repo_id.contains("Qwen4-35B-A3B")) {
+                let size = qwen4.size_for_quant("UD-IQ2_XS").unwrap_or(13.4);
                 let mut row =
-                    ModelRow::from_record(qwen4, &hw, "UD-IQ2_XS".into(), 13.4, Cache::Remote);
+                    ModelRow::from_record(qwen4, &hw, "UD-IQ2_XS".into(), size, Cache::Remote);
                 row.arch_badge = Some("MoE 32x2 · 262K".into());
                 m.rows.push(row);
             }

@@ -1,5 +1,25 @@
 use super::*;
 
+pub(super) const OVERLAY_TOP_MIN: f32 = 48.;
+pub(super) const OVERLAY_BOTTOM_MIN: f32 = 68.;
+
+pub(super) fn max_overlay_height(viewport_h: f32) -> f32 {
+    (viewport_h - OVERLAY_TOP_MIN - OVERLAY_BOTTOM_MIN).max(160.)
+}
+
+pub(super) fn clamp_overlay_pos(
+    x: f32,
+    y: f32,
+    panel_w: f32,
+    panel_h: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+) -> (f32, f32) {
+    let max_x = (viewport_w - panel_w - 12.).max(12.);
+    let max_y = (viewport_h - OVERLAY_BOTTOM_MIN - panel_h).max(OVERLAY_TOP_MIN);
+    (x.clamp(12., max_x), y.clamp(OVERLAY_TOP_MIN, max_y))
+}
+
 pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
     let width = if o == Overlay::TelemetryPopover {
         300.0_f32
@@ -7,16 +27,17 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
         480.
     }
     .min(w - 24.);
+    let max_h = max_overlay_height(h);
     let mut panel = col()
         .key(o.focus().to_owned() + "-panel")
         .w(width)
-        .max_h(h - 44.)
+        .max_h(max_h)
         .fill(p.surface)
         .border(1., p.focus)
         .radius(12.)
         .padding(12.)
         .gap(8.);
-    let mut pos = ((w - width) / 2., 65.);
+    let mut pos = clamp_overlay_pos((w - width) / 2., 65., width, max_h.min(360.), w, h);
     match o {
         Overlay::OffloadPopover => {
             let (offload_el, offload_pos) = offload_panel::view(s, p, w, h);
@@ -29,7 +50,8 @@ pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
             pos = tray_pos;
         }
         Overlay::TelemetryPopover => {
-            pos = (10., (h - 268.).max(8.));
+            let est_h = 230.0_f32.min(max_h);
+            pos = clamp_overlay_pos(12., h - OVERLAY_BOTTOM_MIN - est_h, width, est_h, w, h);
             panel = panel
                 .key("telemetry")
                 .focusable(true)

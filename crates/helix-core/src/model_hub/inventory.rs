@@ -4,7 +4,7 @@ use super::{
     HardwareProfile, ModelCatalog, ModelRecord,
     catalog::data_dir,
     governor::HardwareGovernor,
-    ranker::{FitMode, classify_fit_mode, rank_catalog},
+    ranker::{FitMode, SsdOffloadHint, classify_fit_mode_with_hint, rank_catalog},
 };
 
 /// One displayable row for the desktop ModelTray and CLI listings.
@@ -41,7 +41,19 @@ impl ModelRow {
         size: f32,
         cached: Cache,
     ) -> Self {
-        let fit_mode = classify_fit_mode(r, hw, size);
+        Self::from_record_with_hint(r, hw, quant, size, cached, SsdOffloadHint::CatalogOnly)
+    }
+
+    /// Construct a `ModelRow` incorporating optional GGUF tensor hints.
+    pub fn from_record_with_hint(
+        r: &ModelRecord,
+        hw: &HardwareProfile,
+        quant: String,
+        size: f32,
+        cached: Cache,
+        hint: SsdOffloadHint,
+    ) -> Self {
+        let fit_mode = classify_fit_mode_with_hint(r, hw, size, hint);
         let candidate = super::ranker::ModelCandidate::for_size_and_fit(r, hw, size, fit_mode);
         let fit = if fit_mode == FitMode::SsdEngram
             && HardwareGovernor::battery_warning(hw, &candidate)
@@ -127,7 +139,7 @@ pub fn match_local_gguf(
 pub fn load() -> Result<Vec<ModelRow>, String> {
     let catalog = ModelCatalog::open().map_err(|e| e.to_string())?;
     catalog.ensure_seed_current().map_err(|e| e.to_string())?;
-    let hw = HardwareGovernor::probe().headroom();
+    let hw = HardwareGovernor::probe().ranking_profile();
     let records = catalog.list_models().map_err(|e| e.to_string())?;
     let models_dir = data_dir().join("models");
     let local_files = scan_local_ggufs(&models_dir);
@@ -153,13 +165,12 @@ pub fn load() -> Result<Vec<ModelRow>, String> {
                     .map(|(q, s)| (q.to_owned(), *s))?;
                 (q, s, Cache::Remote, None)
             };
-            let mut row = ModelRow::from_record(r, &hw, quant, size, cache);
-            if let Some(ref path) = local_path {
+            let facts = if let Some(ref path) = local_path {
                 let fname = path
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or_default();
-                let facts = catalog
+                catalog
                     .get_gguf_facts(&m.repo_id, fname)
                     .ok()
                     .flatten()
@@ -167,15 +178,18 @@ pub fn load() -> Result<Vec<ModelRow>, String> {
                         let probed = super::gguf_probe::probe_local_gguf(path).ok()?;
                         drop(catalog.store_gguf_facts(&m.repo_id, fname, &probed));
                         Some(probed)
-                    });
-                if let Some(f) = facts {
-                    let b = f.badge();
-                    if !b.is_empty() {
-                        row.arch_badge = Some(b);
-                    }
-                }
-            } else if let Some(facts) = catalog.find_gguf_facts_for_repo(&m.repo_id) {
-                let b = facts.badge();
+                    })
+            } else {
+                catalog.find_gguf_facts_for_repo(&m.repo_id)
+            };
+            let hint = if facts.as_ref().is_some_and(|f| f.has_ple_or_engram) {
+                SsdOffloadHint::ConfirmedPleOrEngram
+            } else {
+                SsdOffloadHint::CatalogOnly
+            };
+            let mut row = ModelRow::from_record_with_hint(r, &hw, quant, size, cache, hint);
+            if let Some(f) = facts {
+                let b = f.badge();
                 if !b.is_empty() {
                     row.arch_badge = Some(b);
                 }

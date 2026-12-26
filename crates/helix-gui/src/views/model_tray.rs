@@ -40,11 +40,19 @@ pub fn view(
         };
         servers + usize::from(m.busy.is_some()) + usize::from(!m.error.is_empty())
     });
-    let height = 96.
+    let max_h = overlays::max_overlay_height(h);
+    let desired_h = 96.
         + 48. * f32::from(u16::try_from(rows.max(1)).unwrap_or(6))
         + 24. * f32::from(u16::try_from(extra).unwrap_or(1));
-    let y = (h - height - 125.).max(10.);
-    let pos = ((w - rw - width - 20.).max(12.), y);
+    let panel_h = desired_h.clamp(180., max_h);
+    let pos = overlays::clamp_overlay_pos(
+        w - rw - width - 20.,
+        h - 125. - panel_h,
+        width,
+        panel_h,
+        w,
+        h,
+    );
     let active_tab = s.models().map_or(ModelTab::Recommended, |m| m.tab);
     let synced_text = s
         .models()
@@ -108,7 +116,7 @@ pub fn view(
             .child(label("↻ Sync", p.secondary))
             .on_press(|s: &mut App| s.sync_hub_models()),
     );
-    panel = panel.h((h - y - 125.).max(180.)).child(tab_bar).child(
+    panel = panel.h(panel_h).max_h(max_h).child(tab_bar).child(
         text_input(&s.filters.models, BODY)
             .key("filter")
             .label("Filter models")

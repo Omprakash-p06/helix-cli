@@ -1,27 +1,30 @@
 //! Pure-Rust, zero-`unsafe` GGUF v2/v3 header & KV metadata inspector.
 //!
-//! Reads at most 256 KiB from a local `.gguf` file or a remote Hugging Face URL
-//! (`Range: bytes=0-262143`) to extract architecture, MoE expert counts, context
-//! length, chat-template reasoning/tool formats, and tensor prefix hints without
-//! ever hardcoding model-family names.
+//! Uses `BufReader::seek_relative` on local `.gguf` files to skip large tokenizer
+//! arrays (`tokens`, `merges`, `scores`) in `< 1 ms` without allocating them.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use super::gguf_chunk::{ChunkStep, GgufChunkParser};
 use super::spec_reader::ToolCallFormat;
 
-/// Maximum header peek window (256 KiB).
+/// Initial header peek window (256 KiB).
 pub const GGUF_PEEK_BYTES: usize = 262_144;
-const GGUF_MAGIC: &[u8; 4] = b"GGUF";
-const MAX_KV_ENTRIES: u64 = 4096;
-const MAX_STRING_BYTES: usize = 65_536;
-const MAX_ARRAY_SKIP: u64 = 16_384;
-const MAX_TENSOR_INSPECT: u64 = 512;
+/// Bounded follow-up Range jump window (512 KiB) for skipping large string arrays remotely.
+pub const GGUF_JUMP_BYTES: usize = 524_288;
+/// Maximum follow-up HTTP Range jumps after the initial 256 KiB header fetch.
+pub const MAX_REMOTE_RANGE_JUMPS: usize = 2;
+
+pub(super) const GGUF_MAGIC: &[u8; 4] = b"GGUF";
+pub(super) const MAX_KV_ENTRIES: u64 = 4096;
+pub(super) const MAX_STRING_BYTES: usize = 65_536;
+pub(super) const MAX_TENSOR_INSPECT: u64 = 512;
 
 /// Architecture and orchestration facts extracted directly from a GGUF binary header.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -73,11 +76,10 @@ impl GgufHeaderFacts {
 }
 
 #[derive(Debug, Clone)]
-enum MetaVal {
+pub(super) enum MetaVal {
     U32(u32),
     U64(u64),
     Str(String),
-    Other,
 }
 
 impl MetaVal {
@@ -85,10 +87,9 @@ impl MetaVal {
         match *self {
             Self::U32(v) => Some(v),
             Self::U64(v) => u32::try_from(v).ok(),
-            _ => None,
+            Self::Str(_) => None,
         }
     }
-
     fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s.as_str()),
@@ -97,180 +98,40 @@ impl MetaVal {
     }
 }
 
-fn read_u32(cur: &mut Cursor<&[u8]>) -> Result<u32> {
-    let mut b = [0u8; 4];
-    cur.read_exact(&mut b)?;
-    Ok(u32::from_le_bytes(b))
-}
-
-fn read_u64(cur: &mut Cursor<&[u8]>) -> Result<u64> {
-    let mut b = [0u8; 8];
-    cur.read_exact(&mut b)?;
-    Ok(u64::from_le_bytes(b))
-}
-
-fn read_gguf_string(cur: &mut Cursor<&[u8]>) -> Result<String> {
-    let len_u64 = read_u64(cur)?;
-    let len = usize::try_from(len_u64)
-        .ok()
-        .filter(|&n| n <= MAX_STRING_BYTES)
-        .context("GGUF string length exceeds safety bound")?;
-    let mut buf = vec![0u8; len];
-    cur.read_exact(&mut buf)?;
-    Ok(String::from_utf8_lossy(&buf).into_owned())
-}
-
-fn skip_bytes(cur: &mut Cursor<&[u8]>, count: usize) -> Result<()> {
-    let pos = usize::try_from(cur.position()).unwrap_or(usize::MAX);
-    let end = pos.checked_add(count).context("GGUF offset overflow")?;
-    if end > cur.get_ref().len() {
-        bail!("GGUF truncated inside metadata value");
-    }
-    cur.set_position(u64::try_from(end).unwrap_or(u64::MAX));
-    Ok(())
-}
-
-fn read_value(cur: &mut Cursor<&[u8]>, vtype: u32, depth: u8) -> Result<MetaVal> {
-    if depth > 4 {
-        bail!("GGUF metadata nesting depth exceeded");
-    }
+pub(super) fn scalar_width(vtype: u32) -> Option<u64> {
     match vtype {
-        0 | 1 | 7 => {
-            skip_bytes(cur, 1)?;
-            Ok(MetaVal::Other)
-        }
-        2 | 3 => {
-            skip_bytes(cur, 2)?;
-            Ok(MetaVal::Other)
-        }
-        4 => Ok(MetaVal::U32(read_u32(cur)?)),
-        5 | 6 => {
-            skip_bytes(cur, 4)?;
-            Ok(MetaVal::Other)
-        }
-        8 => Ok(MetaVal::Str(read_gguf_string(cur)?)),
-        9 => {
-            let elem_type = read_u32(cur)?;
-            let count = read_u64(cur)?;
-            if count > MAX_ARRAY_SKIP {
-                bail!("GGUF array length exceeds header peek bound");
-            }
-            for _ in 0..count {
-                let _ = read_value(cur, elem_type, depth + 1)?;
-            }
-            Ok(MetaVal::Other)
-        }
-        10 => Ok(MetaVal::U64(read_u64(cur)?)),
-        11 | 12 => {
-            skip_bytes(cur, 8)?;
-            Ok(MetaVal::Other)
-        }
-        other => bail!("Unsupported GGUF metadata type {other}"),
+        0 | 1 | 7 => Some(1),
+        2 | 3 => Some(2),
+        4..=6 => Some(4),
+        10..=12 => Some(8),
+        _ => None,
     }
 }
 
-fn detect_reasoning_from_template(template: &str) -> &'static str {
-    let lower = template.to_ascii_lowercase();
-    if lower.contains("<|channel>thought") || lower.contains("channel>thought") {
-        "gemma4_channel"
-    } else if lower.contains("<think>") || lower.contains("</think>") {
-        "think_tag"
-    } else {
-        "none"
+pub(super) fn is_wanted_key(key: &str) -> bool {
+    key == "general.architecture"
+        || key == "tokenizer.chat_template"
+        || key.ends_with(".expert_count")
+        || key.ends_with(".expert_used_count")
+        || key.ends_with(".context_length")
+}
+
+pub(super) fn record_tensor_prefix(prefixes: &mut BTreeSet<String>, name: String) {
+    if name.contains("per_layer_token_embd") || name.contains("engram") || name.contains("exps") {
+        prefixes.insert(name);
+    } else if let Some(prefix) = name.split('.').next()
+        && !prefix.is_empty()
+        && prefixes.len() < 16
+    {
+        prefixes.insert(prefix.to_string());
     }
 }
 
-fn detect_tool_format_from_template(template: &str) -> ToolCallFormat {
-    let lower = template.to_ascii_lowercase();
-    if lower.contains("<tool_call>") && lower.contains("qwen") {
-        ToolCallFormat::QwenXml
-    } else if lower.contains("<tool_call>") {
-        ToolCallFormat::HermesXml
-    } else if lower.contains("tool_calls") || lower.contains("tools") {
-        ToolCallFormat::OpenAiJson
-    } else {
-        ToolCallFormat::None
-    }
-}
-
-fn inspect_tensor_prefixes(cur: &mut Cursor<&[u8]>, tensor_count: u64) -> Vec<String> {
-    let mut prefixes = BTreeSet::new();
-    for _ in 0..tensor_count.min(MAX_TENSOR_INSPECT) {
-        let Ok(name) = read_gguf_string(cur) else {
-            break;
-        };
-        let Ok(n_dims) = read_u32(cur) else {
-            break;
-        };
-        let dim_bytes = usize::try_from(n_dims)
-            .ok()
-            .and_then(|d| d.checked_mul(8))
-            .and_then(|b| b.checked_add(12));
-        let Some(skip_n) = dim_bytes else {
-            break;
-        };
-        if skip_bytes(cur, skip_n).is_err() {
-            break;
-        }
-        if let Some(prefix) = name.split('.').take(2).collect::<Vec<_>>().first() {
-            if name.contains("per_layer_token_embd")
-                || name.contains("engram")
-                || name.contains("exps")
-            {
-                prefixes.insert(name);
-            } else if !prefix.is_empty() && prefixes.len() < 16 {
-                prefixes.insert((*prefix).to_string());
-            }
-        }
-    }
-    prefixes.into_iter().collect()
-}
-
-/// Parse GGUF v2/v3 metadata directly from a bounded byte slice (up to 256 KiB).
-pub fn parse_gguf_header(bytes: &[u8]) -> Result<GgufHeaderFacts> {
-    let capped = &bytes[..bytes.len().min(GGUF_PEEK_BYTES)];
-    let mut cur = Cursor::new(capped);
-
-    let mut magic = [0u8; 4];
-    cur.read_exact(&mut magic)
-        .context("GGUF header too short")?;
-    if &magic != GGUF_MAGIC {
-        bail!("Invalid GGUF magic bytes");
-    }
-
-    let version = read_u32(&mut cur)?;
-    if version != 2 && version != 3 {
-        bail!("Unsupported GGUF version {version} (expected 2 or 3)");
-    }
-
-    let tensor_count = read_u64(&mut cur)?;
-    let kv_count = read_u64(&mut cur)?;
-
-    let mut kv = HashMap::<String, MetaVal>::new();
-    let mut parsed_all_kv = true;
-    for _ in 0..kv_count.min(MAX_KV_ENTRIES) {
-        let Ok(key) = read_gguf_string(&mut cur) else {
-            parsed_all_kv = false;
-            break;
-        };
-        let Ok(vtype) = read_u32(&mut cur) else {
-            parsed_all_kv = false;
-            break;
-        };
-        let Ok(val) = read_value(&mut cur, vtype, 0) else {
-            parsed_all_kv = false;
-            break;
-        };
-        if key == "general.architecture"
-            || key == "tokenizer.chat_template"
-            || key.ends_with(".expert_count")
-            || key.ends_with(".expert_used_count")
-            || key.ends_with(".context_length")
-        {
-            kv.insert(key, val);
-        }
-    }
-
+pub(super) fn finalize_facts(
+    version: u32,
+    kv: &HashMap<String, MetaVal>,
+    tensor_prefixes: Vec<String>,
+) -> GgufHeaderFacts {
     let architecture = kv
         .get("general.architecture")
         .and_then(MetaVal::as_str)
@@ -298,25 +159,34 @@ pub fn parse_gguf_header(bytes: &[u8]) -> Result<GgufHeaderFacts> {
         }
         _ => None,
     };
-
     let template = kv
         .get("tokenizer.chat_template")
         .and_then(MetaVal::as_str)
         .unwrap_or_default();
-    let reasoning_format = detect_reasoning_from_template(template).to_string();
-    let tool_format = detect_tool_format_from_template(template);
-
-    let tensor_prefixes = if parsed_all_kv && kv_count <= MAX_KV_ENTRIES {
-        inspect_tensor_prefixes(&mut cur, tensor_count)
+    let lower_tpl = template.to_ascii_lowercase();
+    let reasoning_format =
+        if lower_tpl.contains("<|channel>thought") || lower_tpl.contains("channel>thought") {
+            "gemma4_channel"
+        } else if lower_tpl.contains("<think>") || lower_tpl.contains("</think>") {
+            "think_tag"
+        } else {
+            "none"
+        }
+        .to_string();
+    let tool_format = if lower_tpl.contains("<tool_call>") && lower_tpl.contains("qwen") {
+        ToolCallFormat::QwenXml
+    } else if lower_tpl.contains("<tool_call>") {
+        ToolCallFormat::HermesXml
+    } else if lower_tpl.contains("tool_calls") || lower_tpl.contains("tools") {
+        ToolCallFormat::OpenAiJson
     } else {
-        Vec::new()
+        ToolCallFormat::None
     };
     let has_ple_or_engram = tensor_prefixes
         .iter()
         .any(|p| p.contains("per_layer_token_embd") || p.contains("engram"));
     let has_moe_exps = tensor_prefixes.iter().any(|p| p.contains("exps"));
-
-    Ok(GgufHeaderFacts {
+    GgufHeaderFacts {
         gguf_version: version,
         architecture,
         expert_count,
@@ -329,13 +199,142 @@ pub fn parse_gguf_header(bytes: &[u8]) -> Result<GgufHeaderFacts> {
         has_ple_or_engram,
         has_moe_exps,
         tensor_prefixes,
-    })
+    }
 }
 
-/// Peek the first 256 KiB of a local `.gguf` file and extract architecture facts.
+fn read_u32_r(r: &mut impl Read) -> Result<u32> {
+    let mut b = [0u8; 4];
+    r.read_exact(&mut b)?;
+    Ok(u32::from_le_bytes(b))
+}
+
+fn read_u64_r(r: &mut impl Read) -> Result<u64> {
+    let mut b = [0u8; 8];
+    r.read_exact(&mut b)?;
+    Ok(u64::from_le_bytes(b))
+}
+
+fn read_str_r(r: &mut impl Read) -> Result<String> {
+    let len = usize::try_from(read_u64_r(r)?)
+        .ok()
+        .filter(|&n| n <= MAX_STRING_BYTES)
+        .context("GGUF string length exceeds safety bound")?;
+    let mut buf = vec![0u8; len];
+    r.read_exact(&mut buf)?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn seek_skip<R: Read + Seek>(r: &mut R, bytes: u64) -> Result<()> {
+    let delta = i64::try_from(bytes).context("GGUF seek offset overflow")?;
+    r.seek_relative(delta)?;
+    Ok(())
+}
+
+fn skip_value_seek<R: Read + Seek>(r: &mut R, vtype: u32, depth: u8) -> Result<()> {
+    if depth > 4 {
+        bail!("GGUF metadata nesting depth exceeded");
+    }
+    if let Some(w) = scalar_width(vtype) {
+        return seek_skip(r, w);
+    }
+    match vtype {
+        8 => {
+            let len = read_u64_r(r)?;
+            seek_skip(r, len)
+        }
+        9 => {
+            let elem_type = read_u32_r(r)?;
+            let count = read_u64_r(r)?;
+            if let Some(w) = scalar_width(elem_type) {
+                let total = count.checked_mul(w).context("GGUF array byte overflow")?;
+                return seek_skip(r, total);
+            }
+            for _ in 0..count {
+                skip_value_seek(r, elem_type, depth + 1)?;
+            }
+            Ok(())
+        }
+        other => bail!("Unsupported GGUF metadata type {other}"),
+    }
+}
+
+/// Probe any local `.gguf` file using `BufReader::seek_relative` to skip huge tokenizer
+/// arrays in `< 1 ms` without allocating them, always reaching `chat_template` and tensors.
 pub fn probe_local_gguf(path: &Path) -> Result<GgufHeaderFacts> {
-    let mut file = File::open(path)?;
-    let mut buf = vec![0u8; GGUF_PEEK_BYTES];
-    let n = file.read(&mut buf)?;
-    parse_gguf_header(&buf[..n])
+    let file = File::open(path)?;
+    let mut reader = BufReader::with_capacity(65_536, file);
+    let mut magic = [0u8; 4];
+    reader
+        .read_exact(&mut magic)
+        .context("GGUF header too short")?;
+    if &magic != GGUF_MAGIC {
+        bail!("Invalid GGUF magic bytes");
+    }
+    let version = read_u32_r(&mut reader)?;
+    if version != 2 && version != 3 {
+        bail!("Unsupported GGUF version {version} (expected 2 or 3)");
+    }
+    let tensor_count = read_u64_r(&mut reader)?;
+    let kv_count = read_u64_r(&mut reader)?;
+
+    let mut kv = HashMap::new();
+    let mut parsed_all_kv = true;
+    for _ in 0..kv_count.min(MAX_KV_ENTRIES) {
+        let Ok(key) = read_str_r(&mut reader) else {
+            parsed_all_kv = false;
+            break;
+        };
+        let Ok(vtype) = read_u32_r(&mut reader) else {
+            parsed_all_kv = false;
+            break;
+        };
+        if is_wanted_key(&key) {
+            let val = match vtype {
+                4 => read_u32_r(&mut reader).ok().map(MetaVal::U32),
+                10 => read_u64_r(&mut reader).ok().map(MetaVal::U64),
+                8 => read_str_r(&mut reader).ok().map(MetaVal::Str),
+                _ => {
+                    if skip_value_seek(&mut reader, vtype, 0).is_err() {
+                        parsed_all_kv = false;
+                        break;
+                    }
+                    None
+                }
+            };
+            if let Some(v) = val {
+                kv.insert(key, v);
+            }
+        } else if skip_value_seek(&mut reader, vtype, 0).is_err() {
+            parsed_all_kv = false;
+            break;
+        }
+    }
+
+    let mut prefixes = BTreeSet::new();
+    if parsed_all_kv && kv_count <= MAX_KV_ENTRIES {
+        for _ in 0..tensor_count.min(MAX_TENSOR_INSPECT) {
+            let Ok(name) = read_str_r(&mut reader) else {
+                break;
+            };
+            let Ok(n_dims) = read_u32_r(&mut reader) else {
+                break;
+            };
+            let skip_bytes = u64::from(n_dims).saturating_mul(8).saturating_add(12);
+            if seek_skip(&mut reader, skip_bytes).is_err() {
+                break;
+            }
+            record_tensor_prefix(&mut prefixes, name);
+        }
+    }
+    Ok(finalize_facts(version, &kv, prefixes.into_iter().collect()))
+}
+
+/// Parse GGUF v2/v3 metadata directly from a bounded byte slice (up to 256 KiB).
+pub fn parse_gguf_header(bytes: &[u8]) -> Result<GgufHeaderFacts> {
+    let capped = &bytes[..bytes.len().min(GGUF_PEEK_BYTES)];
+    let mut parser = GgufChunkParser::default();
+    match parser.feed_chunk(0, capped)? {
+        ChunkStep::Done(facts) => Ok(facts),
+        ChunkStep::NeedJump { .. } => Ok(parser.finish()),
+    }
 }

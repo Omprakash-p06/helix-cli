@@ -3,7 +3,9 @@
 pub mod catalog;
 mod catalog_meta;
 pub mod downloader;
+mod gguf_chunk;
 pub mod gguf_probe;
+pub mod gguf_remote;
 pub mod governor;
 pub mod hf_discovery;
 mod hf_parse;
@@ -40,9 +42,9 @@ pub use offload::{
 pub use offload_flags::LlamaFlagSupport;
 pub use profiler::{HardwareProfile, StorageClass, detect_hardware, detect_storage_class};
 pub use ranker::{
-    DISK_SAFETY_BUFFER_GB, FitMode, ModelCandidate, RankedModel, candidate_from_record,
-    classify_fit_mode, eligible_for_recommended, rank_catalog, rank_models,
-    recency_promotion_boost, select_quant,
+    DISK_SAFETY_BUFFER_GB, FitMode, ModelCandidate, RankedModel, SsdOffloadHint,
+    candidate_from_record, classify_fit_mode, classify_fit_mode_with_hint,
+    eligible_for_recommended, rank_catalog, rank_models, recency_promotion_boost, select_quant,
 };
 pub use remote_manifest::{
     DEFAULT_REMOTE_CATALOG_URL, MIN_VALID_MANIFEST_ENTRIES, ManifestSyncOutcome,
