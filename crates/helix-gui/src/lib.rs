@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod branding;
 pub mod bridge;
 mod jobs;
 pub mod kernel;
@@ -33,6 +34,7 @@ pub struct App {
     slots: StateSlots,
     catalog: Slot<Models>,
     jobs: Option<Jobs>,
+    branding: Option<branding::Branding>,
     pending: Vec<Event>,
     derived: tick::Derived,
     save: persist::Debounce,
@@ -63,6 +65,7 @@ impl App {
             model: Tracked::new("local".into()),
             endpoint: String::new(),
             jobs: None,
+            branding: None,
             pending: vec![],
             derived: Default::default(),
             save: Default::default(),
@@ -75,6 +78,7 @@ impl App {
         &self.filters
     }
     fn setup(&mut self, w: rune::Waker) {
+        self.branding = Some(branding::Branding::load(w.clone()));
         if std::env::args()
             .any(|v| matches!(v.as_str(), "--scene" | "--tree" | "--snap" | "--script"))
         {
@@ -128,6 +132,7 @@ pub fn run_native() -> Result<(), String> {
     }
     PIPE.set(pipeline)
         .map_err(|_| "Lifecycle already initialized".to_string())?;
+    branding::install_app_icon()?;
     let spec = AppSpec {
         fonts: &[],
         families: ("Inter", "IBM Plex Mono"),

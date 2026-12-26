@@ -26,6 +26,11 @@ pub fn view(s: &App, p: Pal) -> El {
                 .center()
                 .gap(10.)
                 .child(
+                    s.branding
+                        .as_ref()
+                        .map_or_else(|| el().size(48., 48.), |brand| brand.welcome()),
+                )
+                .child(
                     text("New thread")
                         .font(rune::TextStyle::new(22., 600.))
                         .color(p.text),

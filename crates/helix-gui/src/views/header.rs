@@ -20,6 +20,11 @@ pub fn view(s: &App, p: Pal, [left, right]: [bool; 2], rw: f32) -> El {
         .gap(5.)
         .child(action("rail", "Toggle sidebar", "◫", p, Action::Sidebar))
         .child(
+            s.branding
+                .as_ref()
+                .map_or_else(|| el().size(20., 20.), |brand| brand.header()),
+        )
+        .child(
             text("Helix")
                 .font(rune::TextStyle::new(15., 700.))
                 .color(p.text),
