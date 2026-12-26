@@ -64,9 +64,7 @@ enum SearchScope {
 
 fn load_catalog() -> Result<ModelCatalog> {
     let catalog = ModelCatalog::open()?;
-    if catalog.list_models()?.is_empty() {
-        catalog.seed_bundled()?;
-    }
+    catalog.ensure_seed_current()?;
     Ok(catalog)
 }
 

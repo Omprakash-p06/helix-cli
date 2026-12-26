@@ -64,66 +64,67 @@ fn is_gated(entry: &Value) -> bool {
     }
 }
 
+const EXCLUDED_NAME_PARTS: &[&str] = &[
+    "whisper",
+    "clip-",
+    "-clip",
+    "flux",
+    "sdxl",
+    "stable-diffusion",
+    "embed",
+    "rerank",
+    "bge-",
+    "e5-",
+    "tts",
+    "kokoro",
+    "orpheus",
+    "bark",
+];
+
 fn is_non_chat_or_vision_only(entry: &Value, repo_id: &str) -> bool {
     let lower = repo_id.to_ascii_lowercase();
-    const EXCLUDED_NAME_PARTS: &[&str] = &[
-        "whisper",
-        "clip-",
-        "-clip",
-        "flux",
-        "sdxl",
-        "stable-diffusion",
-        "embed",
-        "rerank",
-        "bge-",
-        "e5-",
-        "tts",
-        "kokoro",
-        "orpheus",
-        "bark",
-    ];
     if EXCLUDED_NAME_PARTS.iter().any(|p| lower.contains(p)) {
         return true;
     }
-    if let Some(tag) = entry.get("pipeline_tag").and_then(Value::as_str) {
-        let t = tag.to_ascii_lowercase();
-        if !matches!(
-            t.as_str(),
-            "text-generation" | "conversational" | "image-text-to-text" | ""
-        ) {
-            return true;
-        }
-    }
-    false
+    entry
+        .get("pipeline_tag")
+        .and_then(Value::as_str)
+        .is_some_and(|tag| {
+            !matches!(
+                tag.to_ascii_lowercase().as_str(),
+                "text-generation" | "conversational" | "image-text-to-text" | ""
+            )
+        })
 }
+
+const KNOWN_QUANTS: &[&str] = &[
+    "UD-Q4_K_XL",
+    "UD-Q4_K_M",
+    "UD-Q5_K_XL",
+    "UD-IQ3_S",
+    "UD-IQ2_XS",
+    "UD-IQ2_XXS",
+    "Q4_K_M",
+    "Q4_K_S",
+    "Q5_K_M",
+    "Q5_K_S",
+    "Q6_K",
+    "Q8_0",
+    "Q3_K_M",
+    "Q3_K_S",
+    "Q2_K",
+    "IQ4_XS",
+    "IQ4_NL",
+    "IQ3_M",
+    "IQ3_XS",
+    "IQ2_XS",
+];
 
 fn detect_quant_tag(filename: &str) -> Option<String> {
     let upper = filename.to_ascii_uppercase();
     if upper.contains("MMPROJ") || !upper.ends_with(".GGUF") {
         return None;
     }
-    const KNOWN_QUANTS: &[&str] = &[
-        "UD-Q4_K_XL",
-        "UD-Q4_K_M",
-        "UD-Q5_K_XL",
-        "UD-IQ3_S",
-        "UD-IQ2_XS",
-        "UD-IQ2_XXS",
-        "Q4_K_M",
-        "Q4_K_S",
-        "Q5_K_M",
-        "Q5_K_S",
-        "Q6_K",
-        "Q8_0",
-        "Q3_K_M",
-        "Q3_K_S",
-        "Q2_K",
-        "IQ4_XS",
-        "IQ4_NL",
-        "IQ3_M",
-        "IQ3_XS",
-        "IQ2_XS",
-    ];
     KNOWN_QUANTS
         .iter()
         .find(|q| upper.contains(*q))

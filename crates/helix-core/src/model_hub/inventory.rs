@@ -124,6 +124,7 @@ pub fn match_local_gguf(
 /// Load the ranked model inventory combining local GGUF files and the `redb` catalog.
 pub fn load() -> Result<Vec<ModelRow>, String> {
     let catalog = ModelCatalog::open().map_err(|e| e.to_string())?;
+    catalog.ensure_seed_current().map_err(|e| e.to_string())?;
     let hw = HardwareGovernor::probe().headroom();
     let records = catalog.list_models().map_err(|e| e.to_string())?;
     let models_dir = data_dir().join("models");

@@ -21,8 +21,10 @@ pub const LOCAL_PROBES: TableDefinition<&str, &str> = TableDefinition::new("loca
 pub const SPEC_TTL_SECS: u64 = 7 * 24 * 60 * 60;
 /// Live HF Hub discovery cache expires after 24 hours.
 pub const DISCOVERY_TTL_SECS: u64 = 24 * 60 * 60;
-/// Metadata table tracking last discovery sync timestamps.
+/// Metadata table tracking last discovery sync timestamps and seed version.
 pub const DISCOVERY_META: TableDefinition<&str, &str> = TableDefinition::new("discovery_meta");
+/// Bundled seed catalog version; bumping this automatically migrates existing `catalog.redb` files.
+pub const BUNDLED_SEED_VERSION: &str = "2026.2";
 
 const BUNDLED_CATALOG_JSON: &str = include_str!("../../data/model_catalog.json");
 
@@ -158,19 +160,50 @@ impl ModelCatalog {
         &self.path
     }
 
-    /// Insert every record from the bundled seed catalog.
+    /// Insert every record from the bundled seed catalog and record the bundled version.
+    /// Removes obsolete curated rows from older bundled versions while preserving HF-discovered entries.
     pub fn seed_bundled(&self) -> anyhow::Result<usize> {
         let records: Vec<ModelRecord> = serde_json::from_str(BUNDLED_CATALOG_JSON)?;
+        let bundled_ids: std::collections::HashSet<&str> =
+            records.iter().map(|r| r.repo_id.as_str()).collect();
+        let existing = self.list_models().unwrap_or_default();
         let write_txn = self.db.begin_write()?;
         {
             let mut table = write_txn.open_table(CATALOG_MODELS)?;
+            for old in &existing {
+                if old.source.as_deref() != Some("hf_discovery")
+                    && !bundled_ids.contains(old.repo_id.as_str())
+                {
+                    table.remove(old.repo_id.as_str())?;
+                }
+            }
             for record in &records {
                 let encoded = serde_json::to_string(record)?;
                 table.insert(record.repo_id.as_str(), encoded.as_str())?;
             }
+            let mut meta = write_txn.open_table(DISCOVERY_META)?;
+            meta.insert("seed_version", BUNDLED_SEED_VERSION)?;
         }
         write_txn.commit()?;
         Ok(records.len())
+    }
+
+    /// Ensure the bundled 2026 seed catalog is up-to-date in `catalog.redb`.
+    pub fn ensure_seed_current(&self) -> anyhow::Result<()> {
+        let current = {
+            let read_txn = self.db.begin_read()?;
+            match read_txn.open_table(DISCOVERY_META) {
+                Ok(table) => table
+                    .get("seed_version")?
+                    .is_some_and(|v| v.value() == BUNDLED_SEED_VERSION),
+                Err(redb::TableError::TableDoesNotExist(_)) => false,
+                Err(err) => return Err(err.into()),
+            }
+        };
+        if !current || self.list_models()?.is_empty() {
+            self.seed_bundled()?;
+        }
+        Ok(())
     }
 
     /// Upsert a single model record into `redb` (used for arbitrary HF repo pulls).
