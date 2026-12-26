@@ -11,9 +11,8 @@ use crate::network::CheckedRequest;
 use super::catalog::{ModelCatalog, ModelRecord};
 use super::downloader::{hf_base_url, hf_token};
 
-pub use super::hf_parse::{
-    ModelTopology, adoption_score, auto_select_quant, parse_hf_models_json, parse_single_hf_repo,
-};
+pub use super::hf_parse::{parse_hf_models_json, parse_single_hf_repo};
+pub use super::hf_quant::{ModelTopology, adoption_score, auto_select_quant};
 
 /// Trusted quantizer namespaces queried alongside global trending GGUF models.
 pub const TRUSTED_QUANTIZERS: &[&str] = &["unsloth", "ggml-org", "bartowski"];
@@ -148,4 +147,28 @@ pub async fn sync_catalog_with_discovery(
         total = catalog.merge_discovered(&discovered)?;
     }
     Ok(total)
+}
+
+/// Peek the first 256 KiB of a remote GGUF URL via a single HTTP `Range` request.
+pub async fn probe_remote_gguf(
+    url: &str,
+    token: Option<&str>,
+) -> Result<super::gguf_probe::GgufHeaderFacts> {
+    anyhow::ensure!(
+        !crate::network::offline(),
+        "Offline mode: remote GGUF header peek disabled"
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let mut req = client.get(url).header(
+        reqwest::header::RANGE,
+        format!("bytes=0-{}", super::gguf_probe::GGUF_PEEK_BYTES - 1),
+    );
+    if let Some(tok) = token {
+        req = req.bearer_auth(tok);
+    }
+    let resp = req.send_checked().await?.error_for_status()?;
+    let bytes = resp.bytes().await?;
+    super::gguf_probe::parse_gguf_header(&bytes)
 }

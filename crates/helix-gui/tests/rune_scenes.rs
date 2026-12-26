@@ -149,6 +149,9 @@ fn workstation_geometry_and_interactions() -> Result<()> {
             }
             "model_tray" => {
                 assert!(content.contains("Low Disk") && content.contains("SSD Engram"));
+                assert!(content.contains("Synced 2h ago"));
+                assert!(content.contains("Active / Local Servers"));
+                assert!(content.contains("MoE 32x2 · 262K"));
                 assert!(rect(&after, "model-0").is_null());
                 assert!(!rect(&after, "model-4").is_null())
             }

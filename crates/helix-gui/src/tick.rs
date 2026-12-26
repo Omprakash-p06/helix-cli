@@ -71,7 +71,7 @@ fn derive(s: &mut App, _: &mut Tx) -> bool {
                     derived.status = Some(RuntimeStatus::Ready(rate));
                 }
             }
-            Event::Probe(_, urls) if !matches!(*s.status, RuntimeStatus::Starting(_)) => {
+            Event::Probe(_, urls, _) if !matches!(*s.status, RuntimeStatus::Starting(_)) => {
                 let selected = s
                     .jobs
                     .as_ref()
@@ -135,10 +135,11 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
                     *s.repo = Arc::new(repo)
                 }
             }
-            Event::Probe(hw, urls) => {
+            Event::Probe(hw, urls, local_models) => {
                 if let Some(m) = s.slots.get_mut(&s.catalog) {
                     m.hardware = Some(hw);
-                    m.endpoints = urls
+                    m.endpoints = urls;
+                    m.local_models = local_models;
                 }
             }
             Event::Chat(e) => {
@@ -215,8 +216,9 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
             other => {
                 if let Some(m) = s.slots.get_mut(&s.catalog) {
                     match other {
-                        Event::Catalog(rows) => {
+                        Event::Catalog(rows, label) => {
                             m.rows = rows;
+                            m.synced_label = label;
                             m.busy = None
                         }
                         Event::Progress(v) => m.busy = Some(v),

@@ -15,6 +15,7 @@ pub struct ModelRow {
     pub size: f32,
     pub fit: &'static str,
     pub fit_mode: FitMode,
+    pub arch_badge: Option<String>,
     pub speed: f64,
     pub measured: bool,
     pub code: f32,
@@ -62,6 +63,7 @@ impl ModelRow {
             size,
             fit,
             fit_mode,
+            arch_badge: None,
             speed: f64::from(candidate.est_tok_per_sec),
             measured: false,
             code: r.coding_score,
@@ -152,6 +154,32 @@ pub fn load() -> Result<Vec<ModelRow>, String> {
                 (q, s, Cache::Remote, None)
             };
             let mut row = ModelRow::from_record(r, &hw, quant, size, cache);
+            if let Some(ref path) = local_path {
+                let fname = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                let facts = catalog
+                    .get_gguf_facts(&m.repo_id, fname)
+                    .ok()
+                    .flatten()
+                    .or_else(|| {
+                        let probed = super::gguf_probe::probe_local_gguf(path).ok()?;
+                        drop(catalog.store_gguf_facts(&m.repo_id, fname, &probed));
+                        Some(probed)
+                    });
+                if let Some(f) = facts {
+                    let b = f.badge();
+                    if !b.is_empty() {
+                        row.arch_badge = Some(b);
+                    }
+                }
+            } else if let Some(facts) = catalog.find_gguf_facts_for_repo(&m.repo_id) {
+                let b = facts.badge();
+                if !b.is_empty() {
+                    row.arch_badge = Some(b);
+                }
+            }
             row.local_path = local_path;
             if let Ok(Some(probe)) = catalog.get_probe(&m.repo_id)
                 && let Some(speed) = probe["tok_per_sec"].as_f64()
@@ -175,19 +203,32 @@ pub fn load() -> Result<Vec<ModelRow>, String> {
         } else {
             FitMode::HybridRam
         };
+        let full_path = models_dir.join(filename);
+        let arch_badge = catalog
+            .get_gguf_facts(stem, filename)
+            .ok()
+            .flatten()
+            .or_else(|| {
+                let probed = super::gguf_probe::probe_local_gguf(&full_path).ok()?;
+                drop(catalog.store_gguf_facts(stem, filename, &probed));
+                Some(probed)
+            })
+            .map(|f| f.badge())
+            .filter(|b| !b.is_empty());
         rows.push(ModelRow {
             name: stem.to_owned(),
             quant: "local".to_owned(),
             size: *file_gb,
             fit: fit_mode.badge(),
             fit_mode,
+            arch_badge,
             speed: 0.0,
             measured: false,
             code: 0.0,
             math: 0.0,
             trending: false,
             action: "Use",
-            local_path: Some(models_dir.join(filename)),
+            local_path: Some(full_path),
         });
     }
     rows.sort_by_key(|r| r.action != "Use");

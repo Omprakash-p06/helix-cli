@@ -2,7 +2,8 @@ use crate::bridge::{Request, research::ResearchBanner};
 use helix_core::{
     context::workspace::ChangedFile,
     model_hub::{
-        OffloadConfig, OffloadPlan, StorageClass, governor::HardwareGovernor, inventory::ModelRow,
+        LocalServerModel, OffloadConfig, OffloadPlan, StorageClass, governor::HardwareGovernor,
+        inventory::ModelRow,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -111,6 +112,8 @@ pub struct OffloadUiState {
 pub struct Models {
     pub rows: Vec<ModelRow>,
     pub endpoints: Vec<String>,
+    pub local_models: Vec<LocalServerModel>,
+    pub synced_label: Option<String>,
     pub hardware: Option<HardwareGovernor>,
     pub busy: Option<String>,
     pub error: String,

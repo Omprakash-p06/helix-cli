@@ -157,6 +157,12 @@ fn models(s: &mut App) {
         .push((kernel::overlays::Overlay::ModelTray, "composer".into()));
     if let Some(m) = s.slots.get_mut(&s.catalog) {
         m.endpoints = vec!["http://127.0.0.1:8080".into()];
+        m.synced_label = Some("Synced 2h ago".into());
+        m.local_models = vec![helix_core::model_hub::LocalServerModel {
+            server_name: "llama-server".into(),
+            endpoint: "http://127.0.0.1:8080".into(),
+            model_id: "Qwen4-35B-A3B-UD-IQ2_XS".into(),
+        }];
         let hw = HardwareProfile {
             free_disk_gb: 11.,
             ram_gb: 2.,
@@ -188,13 +194,10 @@ fn models(s: &mut App) {
                 ));
             }
             if let Some(qwen4) = records.iter().find(|r| r.repo_id.contains("Qwen4-35B-A3B")) {
-                m.rows.push(ModelRow::from_record(
-                    qwen4,
-                    &hw,
-                    "UD-IQ2_XS".into(),
-                    13.4,
-                    Cache::Remote,
-                ));
+                let mut row =
+                    ModelRow::from_record(qwen4, &hw, "UD-IQ2_XS".into(), 13.4, Cache::Remote);
+                row.arch_badge = Some("MoE 32x2 · 262K".into());
+                m.rows.push(row);
             }
         }
     }

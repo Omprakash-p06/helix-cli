@@ -69,6 +69,8 @@ pub struct ModelRecord {
     #[serde(default)]
     pub trending_score: Option<f64>,
     #[serde(default)]
+    pub last_modified_epoch: Option<u64>,
+    #[serde(default)]
     pub source: Option<String>,
 }
 
@@ -128,7 +130,7 @@ struct StoredSpec {
 
 /// Handle to the cached catalog database.
 pub struct ModelCatalog {
-    db: Database,
+    pub(super) db: Database,
     path: PathBuf,
 }
 
@@ -218,19 +220,24 @@ impl ModelCatalog {
         Ok(())
     }
 
-    /// Merge live HF-discovered records without overwriting curated seed metadata.
+    /// Current Unix timestamp in seconds.
+    pub(super) fn now_epoch_secs() -> u64 {
+        now_secs()
+    }
+
+    /// Merge live HF-discovered records without overwriting curated or remote-manifest metadata.
     pub fn merge_discovered(&self, discovered: &[ModelRecord]) -> anyhow::Result<usize> {
         let existing = self.list_models()?;
-        let curated_ids: std::collections::HashSet<String> = existing
+        let protected_ids: std::collections::HashSet<String> = existing
             .iter()
-            .filter(|r| r.source.as_deref() == Some("curated"))
+            .filter(|r| matches!(r.source.as_deref(), Some("curated" | "remote_manifest")))
             .map(|r| r.repo_id.clone())
             .collect();
         let write_txn = self.db.begin_write()?;
         {
             let mut table = write_txn.open_table(CATALOG_MODELS)?;
             for rec in discovered {
-                if curated_ids.contains(&rec.repo_id) {
+                if protected_ids.contains(&rec.repo_id) {
                     continue;
                 }
                 let encoded = serde_json::to_string(rec)?;
@@ -239,6 +246,7 @@ impl ModelCatalog {
             let mut meta = write_txn.open_table(DISCOVERY_META)?;
             let now = now_secs().to_string();
             meta.insert("last_sync_secs", now.as_str())?;
+            meta.insert("last_synced_epoch:hf_trending", now.as_str())?;
         }
         write_txn.commit()?;
         Ok(self.list_models()?.len())
@@ -444,6 +452,7 @@ mod tests {
             min_vram_gb: 0.0,
             tags: Vec::new(),
             trending_score: None,
+            last_modified_epoch: None,
             source: None,
         }
     }

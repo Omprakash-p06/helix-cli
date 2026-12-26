@@ -1,26 +1,37 @@
 //! Hardware-aware model discovery: profiling, spec reading, caching, ranking.
 
 pub mod catalog;
+mod catalog_meta;
 pub mod downloader;
+pub mod gguf_probe;
 pub mod governor;
 pub mod hf_discovery;
 mod hf_parse;
+mod hf_quant;
 pub mod inventory;
+pub mod local_discovery;
 pub mod offload;
 pub mod offload_flags;
 mod offload_types;
 pub mod profiler;
 pub mod ranker;
+pub mod remote_manifest;
 pub mod spec_reader;
 
 pub use catalog::{ModelCatalog, ModelRecord, RecommendedSampling};
+pub use catalog_meta::{read_curated_seed_file, write_seed_manifest_file};
 pub use downloader::{
     DownloadOutcome, DownloadProgress, DownloadRequest, RemoteFile, download_model, hf_base_url,
     hf_token, list_gguf_files, models_dir, select_gguf_files,
 };
+pub use gguf_probe::{GgufHeaderFacts, parse_gguf_header, probe_local_gguf};
 pub use hf_discovery::{
-    ForceSync, adoption_score, fetch_arbitrary_repo, fetch_trending_models, search_remote_models,
-    sync_catalog_with_discovery,
+    ForceSync, adoption_score, fetch_arbitrary_repo, fetch_trending_models, probe_remote_gguf,
+    search_remote_models, sync_catalog_with_discovery,
+};
+pub use local_discovery::{
+    LOCAL_SERVER_ENDPOINTS, LocalServerModel, discover_local_models,
+    discover_models_from_endpoints, parse_v1_models_response,
 };
 pub use offload::{
     BackendPreference, KvQuant, LoadMode, MagnitudeAvailability, ModelSpec, MoeOffloadMode,
@@ -30,7 +41,12 @@ pub use offload_flags::LlamaFlagSupport;
 pub use profiler::{HardwareProfile, StorageClass, detect_hardware, detect_storage_class};
 pub use ranker::{
     DISK_SAFETY_BUFFER_GB, FitMode, ModelCandidate, RankedModel, candidate_from_record,
-    classify_fit_mode, rank_catalog, rank_models, select_quant,
+    classify_fit_mode, eligible_for_recommended, rank_catalog, rank_models,
+    recency_promotion_boost, select_quant,
+};
+pub use remote_manifest::{
+    DEFAULT_REMOTE_CATALOG_URL, MIN_VALID_MANIFEST_ENTRIES, ManifestSyncOutcome,
+    remote_catalog_url, revalidate_if_stale, sync_remote_manifest, validate_remote_manifest,
 };
 pub use spec_reader::{
     OrchestrationProfile, ToolCallFormat, fetch_orchestration_spec, parse_orchestration_profile,

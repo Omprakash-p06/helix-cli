@@ -131,6 +131,15 @@ pub enum ModelsAction {
         #[arg(long, default_value = "auto")]
         preset: String,
     },
+    /// Generate an updated `model_catalog.json` seed manifest from live HF Hub discovery.
+    GenerateSeed {
+        /// Output JSON file path.
+        #[arg(long, default_value = "crates/helix-core/data/model_catalog.json")]
+        out: std::path::PathBuf,
+        /// Minimum verified GGUF models required before writing the manifest.
+        #[arg(long, default_value_t = 10)]
+        min_models: usize,
+    },
     /// Measure live tokens/second against the local runtime.
     Bench {
         /// Model name/id served by the local runtime.

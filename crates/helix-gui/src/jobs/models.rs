@@ -1,6 +1,7 @@
 use super::*;
 use helix_core::model_hub::{
-    ForceSync, fetch_arbitrary_repo, select_quant, sync_catalog_with_discovery,
+    ForceSync, fetch_arbitrary_repo, remote_catalog_url, revalidate_if_stale, select_quant,
+    sync_catalog_with_discovery, sync_remote_manifest,
 };
 
 impl App {
@@ -18,8 +19,20 @@ impl App {
                     .await
                     .map_err(|e| e.to_string())
                     .and_then(|r| r);
-                bus.send(list.map_or_else(Event::Failure, Event::Catalog))
-                    .await;
+                bus.send(
+                    list.map_or_else(Event::Failure, |(rows, label)| Event::Catalog(rows, label)),
+                )
+                .await;
+                // Stale-while-revalidate silently in background without blocking UI render.
+                if !helix_core::network::offline()
+                    && let Ok(Ok(db)) = tokio::task::spawn_blocking(ModelCatalog::open).await
+                    && let Ok(true) = revalidate_if_stale(&db).await
+                {
+                    drop(db);
+                    if let Ok(Ok((rows, label))) = tokio::task::spawn_blocking(catalog).await {
+                        bus.send(Event::Catalog(rows, label)).await;
+                    }
+                }
             });
         }
     }
@@ -29,27 +42,31 @@ impl App {
             && self.models().is_some_and(|m| m.busy.is_none())
         {
             if let Some(m) = self.slots.get_mut(&self.catalog) {
-                m.busy = Some("Syncing Hugging Face Hub…".into());
+                m.busy = Some("Syncing remote manifest & HF Hub…".into());
                 m.error.clear();
             }
             let bus = j.bus.clone();
             j.rt.spawn(async move {
-                let synced: Result<Vec<ModelRow>, String> = async {
+                let synced: Result<(Vec<ModelRow>, Option<String>), String> = async {
                     let db = tokio::task::spawn_blocking(ModelCatalog::open)
                         .await
                         .map_err(|e| e.to_string())?
                         .map_err(|e| e.to_string())?;
+                    let url = remote_catalog_url();
+                    drop(sync_remote_manifest(&db, &url).await);
                     sync_catalog_with_discovery(&db, ForceSync::ForceNow)
                         .await
                         .map_err(|e| e.to_string())?;
                     drop(db);
-                    tokio::task::spawn_blocking(inventory::load)
+                    tokio::task::spawn_blocking(catalog)
                         .await
                         .map_err(|e| e.to_string())?
                 }
                 .await;
-                bus.send(synced.map_or_else(Event::Failure, Event::Catalog))
-                    .await;
+                bus.send(
+                    synced.map_or_else(Event::Failure, |(rows, label)| Event::Catalog(rows, label)),
+                )
+                .await;
             });
         }
     }

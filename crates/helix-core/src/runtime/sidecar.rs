@@ -39,11 +39,12 @@ const LLAMA_CPP_RELEASES: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5";
 
 /// OpenAI-compatible endpoints helix reuses when they are already serving:
-/// Magnitude, llama-server or LM Studio, then Ollama.
+/// Magnitude, llama-server, Ollama, then LM Studio.
 pub const KNOWN_ENDPOINTS: &[&str] = &[
     "http://127.0.0.1:10100",
     "http://127.0.0.1:8080",
     "http://127.0.0.1:11434",
+    "http://127.0.0.1:1234",
 ];
 
 /// Directory holding managed sidecar binaries: `<data_dir>/bin`.
@@ -133,13 +134,14 @@ pub async fn first_ready(endpoints: &[&str]) -> Option<String> {
 
 /// Probe local servers concurrently, preserving preference order.
 pub async fn live_endpoints() -> Vec<String> {
-    let (oktin, magnitude, llama, ollama) = tokio::join!(
+    let (oktin, magnitude, llama, ollama, lmstudio) = tokio::join!(
         super::oktin::existing(),
         first_ready(&KNOWN_ENDPOINTS[..1]),
         first_ready(&KNOWN_ENDPOINTS[1..2]),
-        first_ready(&KNOWN_ENDPOINTS[2..])
+        first_ready(&KNOWN_ENDPOINTS[2..3]),
+        first_ready(&KNOWN_ENDPOINTS[3..])
     );
-    [oktin, magnitude, llama, ollama]
+    [oktin, magnitude, llama, ollama, lmstudio]
         .into_iter()
         .flatten()
         .collect()

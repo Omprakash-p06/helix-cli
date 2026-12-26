@@ -1,68 +1,12 @@
-//! Pure parsing and quant selection helpers for Hugging Face Hub discovery.
+//! Pure JSON parsing helpers for Hugging Face Hub discovery payloads.
 
 use std::collections::{BTreeMap, HashMap};
 
+use chrono::DateTime;
 use serde_json::Value;
 
 use super::catalog::ModelRecord;
-use super::profiler::HardwareProfile;
-
-const QUANT_PRIORITY_STANDARD: &[&str] = &[
-    "UD-Q4_K_XL",
-    "Q4_K_M",
-    "UD-Q4_K_M",
-    "Q5_K_M",
-    "UD-IQ3_S",
-    "Q4_K_S",
-    "IQ4_XS",
-    "Q3_K_M",
-    "UD-IQ2_XS",
-    "Q8_0",
-];
-
-const QUANT_PRIORITY_TIGHT_MOE: &[&str] = &[
-    "UD-IQ3_S",
-    "UD-IQ2_XS",
-    "IQ3_M",
-    "Q3_K_M",
-    "UD-Q4_K_M",
-    "Q4_K_M",
-    "UD-Q4_K_XL",
-];
-
-/// Architecture shape for hardware-aware quantization selection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelTopology {
-    Dense,
-    Moe,
-}
-
-/// Compute deterministic adoption score:
-/// `ln(1 + max(trending_score, 0)) * 18.0 + log10(downloads + 1) * 12.0 + log10(likes + 1) * 15.0`.
-pub fn adoption_score(trending_score: f64, downloads: u64, likes: u64) -> f64 {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Adoption score uses logarithmic display metrics where f64 precision is exact enough"
-    )]
-    let dl = downloads as f64;
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Adoption score uses logarithmic display metrics where f64 precision is exact enough"
-    )]
-    let lk = likes as f64;
-    (1.0 + trending_score.max(0.0)).ln() * 18.0
-        + (dl + 1.0).log10() * 12.0
-        + (lk + 1.0).log10() * 15.0
-}
-
-fn is_gated(entry: &Value) -> bool {
-    match entry.get("gated") {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-        Some(Value::Bool(true)) => true,
-        Some(Value::String(s)) => !s.is_empty() && !s.eq_ignore_ascii_case("false"),
-        _ => true,
-    }
-}
+use super::hf_quant::{adoption_score, detect_quant_tag, estimate_quant_gb};
 
 const EXCLUDED_NAME_PARTS: &[&str] = &[
     "whisper",
@@ -81,6 +25,15 @@ const EXCLUDED_NAME_PARTS: &[&str] = &[
     "bark",
 ];
 
+fn is_gated(entry: &Value) -> bool {
+    match entry.get("gated") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(Value::String(s)) => !s.is_empty() && !s.eq_ignore_ascii_case("false"),
+        _ => true,
+    }
+}
+
 fn is_non_chat_or_vision_only(entry: &Value, repo_id: &str) -> bool {
     let lower = repo_id.to_ascii_lowercase();
     if EXCLUDED_NAME_PARTS.iter().any(|p| lower.contains(p)) {
@@ -95,40 +48,6 @@ fn is_non_chat_or_vision_only(entry: &Value, repo_id: &str) -> bool {
                 "text-generation" | "conversational" | "image-text-to-text" | ""
             )
         })
-}
-
-const KNOWN_QUANTS: &[&str] = &[
-    "UD-Q4_K_XL",
-    "UD-Q4_K_M",
-    "UD-Q5_K_XL",
-    "UD-IQ3_S",
-    "UD-IQ2_XS",
-    "UD-IQ2_XXS",
-    "Q4_K_M",
-    "Q4_K_S",
-    "Q5_K_M",
-    "Q5_K_S",
-    "Q6_K",
-    "Q8_0",
-    "Q3_K_M",
-    "Q3_K_S",
-    "Q2_K",
-    "IQ4_XS",
-    "IQ4_NL",
-    "IQ3_M",
-    "IQ3_XS",
-    "IQ2_XS",
-];
-
-fn detect_quant_tag(filename: &str) -> Option<String> {
-    let upper = filename.to_ascii_uppercase();
-    if upper.contains("MMPROJ") || !upper.ends_with(".GGUF") {
-        return None;
-    }
-    KNOWN_QUANTS
-        .iter()
-        .find(|q| upper.contains(*q))
-        .map(|q| (*q).to_string())
 }
 
 fn infer_moe_from_name(repo_id: &str) -> (Option<f32>, bool) {
@@ -178,6 +97,25 @@ fn infer_param_count_b(entry: &Value, repo_id: &str) -> (f32, Option<f32>, bool)
 }
 
 fn infer_family_and_reasoning(entry: &Value, repo_id: &str) -> (String, String) {
+    if let Some(arch) = entry
+        .pointer("/gguf/architecture")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        let lower = arch.to_ascii_lowercase();
+        let fmt = if lower.contains("gemma4") || lower.contains("gemma5") {
+            "gemma4_channel"
+        } else if lower.contains("qwen")
+            || repo_id.to_ascii_lowercase().contains("r1")
+            || repo_id.to_ascii_lowercase().contains("think")
+        {
+            "think_tag"
+        } else {
+            "none"
+        };
+        return (lower, fmt.to_string());
+    }
+
     let lower = repo_id.to_ascii_lowercase();
     if lower.contains("gemma-4") || lower.contains("gemma4") {
         return ("gemma4".to_string(), "gemma4_channel".to_string());
@@ -191,34 +129,12 @@ fn infer_family_and_reasoning(entry: &Value, repo_id: &str) -> (String, String) 
     if lower.contains("qwen3.5") || lower.contains("qwen3") {
         return ("qwen3.5".to_string(), "think_tag".to_string());
     }
-    let arch = entry
-        .pointer("/gguf/architecture")
-        .and_then(Value::as_str)
-        .unwrap_or("gguf")
-        .to_ascii_lowercase();
     let fmt = if lower.contains("r1") || lower.contains("think") || lower.contains("qwq") {
         "think_tag"
     } else {
         "none"
     };
-    (arch, fmt.to_string())
-}
-
-fn estimate_quant_gb(param_count_b: f32, quant: &str) -> f32 {
-    let bpw = if quant.contains("IQ2") || quant.contains("Q2") {
-        2.9
-    } else if quant.contains("IQ3") || quant.contains("Q3") {
-        3.7
-    } else if quant.contains("Q5") {
-        5.6
-    } else if quant.contains("Q6") {
-        6.6
-    } else if quant.contains("Q8") {
-        8.5
-    } else {
-        4.8
-    };
-    ((param_count_b * bpw) / 8.0 * 1.08).max(0.1)
+    ("gguf".to_string(), fmt.to_string())
 }
 
 fn parse_quant_map(entry: &Value, param_count_b: f32) -> BTreeMap<String, f32> {
@@ -258,30 +174,10 @@ fn parse_quant_map(entry: &Value, param_count_b: f32) -> BTreeMap<String, f32> {
     quants
 }
 
-/// Auto-select the best quantization from `quants` for `hw`.
-pub fn auto_select_quant(
-    quants: &BTreeMap<String, f32>,
-    hw: &HardwareProfile,
-    topology: ModelTopology,
-) -> Option<(String, f32)> {
-    let tight_ram = topology == ModelTopology::Moe && (hw.vram_gb + hw.ram_gb) < 28.0;
-    let priority = if tight_ram {
-        QUANT_PRIORITY_TIGHT_MOE
-    } else {
-        QUANT_PRIORITY_STANDARD
-    };
-    for &wanted in priority {
-        if let Some((k, &size)) = quants.iter().find(|(k, _)| k.eq_ignore_ascii_case(wanted))
-            && size + super::ranker::DISK_SAFETY_BUFFER_GB <= hw.free_disk_gb
-        {
-            return Some((k.clone(), size));
-        }
-    }
-    quants
-        .iter()
-        .filter(|(_, size)| **size + super::ranker::DISK_SAFETY_BUFFER_GB <= hw.free_disk_gb)
-        .min_by(|a, b| a.1.total_cmp(b.1))
-        .map(|(k, v)| (k.clone(), *v))
+fn parse_last_modified_epoch(entry: &Value) -> Option<u64> {
+    let raw = entry.get("lastModified").and_then(Value::as_str)?;
+    let dt = DateTime::parse_from_rfc3339(raw).ok()?;
+    u64::try_from(dt.timestamp()).ok()
 }
 
 /// Parse one HF Hub API model JSON object into a `ModelRecord`.
@@ -321,9 +217,9 @@ pub fn parse_single_hf_repo(entry: &Value) -> Option<ModelRecord> {
 
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "Heuristic benchmark score is bounded in 45..=90"
+        reason = "Heuristic benchmark score is bounded in 55..=90"
     )]
-    let base_quality = (55.0 + (adopt / 6.0).min(30.0)) as f32;
+    let base_quality = (55.0 + (adopt / 6.0).min(35.0)) as f32;
 
     Some(ModelRecord {
         repo_id: repo_id.to_string(),
@@ -343,6 +239,7 @@ pub fn parse_single_hf_repo(entry: &Value) -> Option<ModelRecord> {
         min_vram_gb: active_gb,
         tags: vec!["trending".to_string()],
         trending_score: Some(adopt),
+        last_modified_epoch: parse_last_modified_epoch(entry),
         source: Some("hf_discovery".to_string()),
     })
 }

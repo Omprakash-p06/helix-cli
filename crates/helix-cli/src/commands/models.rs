@@ -6,10 +6,12 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use helix_core::model_hub::ranker::rank_catalog;
 use helix_core::model_hub::{
-    DownloadRequest, ForceSync, MagnitudeAvailability, ModelCatalog, ModelSpec, OffloadPreset,
-    OffloadStore, compute_offload_plan, detect_storage_class, download_model, fetch_arbitrary_repo,
-    fetch_orchestration_spec, governor::HardwareGovernor, hf_token, models_dir,
-    search_remote_models, select_quant, sync_catalog_with_discovery,
+    DownloadRequest, ForceSync, MagnitudeAvailability, ModelCatalog, ModelRecord, ModelSpec,
+    OffloadPreset, OffloadStore, compute_offload_plan, detect_storage_class, download_model,
+    fetch_arbitrary_repo, fetch_orchestration_spec, fetch_trending_models,
+    governor::HardwareGovernor, hf_token, models_dir, read_curated_seed_file, remote_catalog_url,
+    search_remote_models, select_quant, sync_catalog_with_discovery, sync_remote_manifest,
+    write_seed_manifest_file,
 };
 use serde_json::{Value, json};
 
@@ -52,6 +54,9 @@ pub async fn run(args: ModelsArgs) -> Result<()> {
         ModelsAction::Inspect { repo_id } => inspect(&repo_id, output).await,
         ModelsAction::Pull { repo_id, quant } => pull(&repo_id, quant.as_deref(), output).await,
         ModelsAction::Plan { model, preset } => plan_model(&model, &preset, output),
+        ModelsAction::GenerateSeed { out, min_models } => {
+            generate_seed(&out, min_models, output).await
+        }
         ModelsAction::Bench { repo_id } => bench(&repo_id, output).await,
     }
 }
@@ -116,6 +121,10 @@ fn list(output: Output) -> Result<()> {
 
 async fn sync(output: Output) -> Result<()> {
     let catalog = ModelCatalog::open()?;
+    let remote_url = remote_catalog_url();
+    if let Err(err) = sync_remote_manifest(&catalog, &remote_url).await {
+        eprintln!("[models] Remote manifest sync skipped ({err}); continuing with local/HF sync.");
+    }
     let count = sync_catalog_with_discovery(&catalog, ForceSync::ForceNow).await?;
     if output.is_json() {
         println!(
@@ -123,6 +132,7 @@ async fn sync(output: Output) -> Result<()> {
             serde_json::to_string_pretty(&json!({
                 "synced": count,
                 "catalog": catalog.path(),
+                "remote_url": remote_url,
             }))?
         );
     } else {
@@ -130,6 +140,40 @@ async fn sync(output: Output) -> Result<()> {
             "Synced {count} catalog models into {}",
             catalog.path().display()
         );
+    }
+    Ok(())
+}
+
+async fn generate_seed(out: &std::path::Path, min_models: usize, output: Output) -> Result<()> {
+    let out_read = out.to_path_buf();
+    let curated = tokio::task::spawn_blocking(move || read_curated_seed_file(&out_read)).await?;
+    let mut merged = std::collections::BTreeMap::<String, ModelRecord>::new();
+    for rec in curated {
+        merged.insert(rec.repo_id.clone(), rec);
+    }
+    let discovered = fetch_trending_models().await?;
+    for rec in discovered.into_iter().take(24) {
+        merged.entry(rec.repo_id.clone()).or_insert(rec);
+    }
+    let records: Vec<ModelRecord> = merged.into_values().collect();
+    anyhow::ensure!(
+        records.len() >= min_models,
+        "Refusing to overwrite seed manifest: only {} verified models found (minimum {min_models})",
+        records.len()
+    );
+    let out_write = out.to_path_buf();
+    let count = records.len();
+    tokio::task::spawn_blocking(move || write_seed_manifest_file(&out_write, &records)).await??;
+    if output.is_json() {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "written": count,
+                "path": out,
+            }))?
+        );
+    } else {
+        println!("Wrote {count} verified GGUF models to {}", out.display());
     }
     Ok(())
 }

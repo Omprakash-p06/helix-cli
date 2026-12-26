@@ -103,8 +103,10 @@ impl App {
                     .await
                     .map_err(|e| e.to_string())
                     .and_then(|r| r);
-                bus.send(list.map_or_else(Event::Failure, Event::Catalog))
-                    .await;
+                bus.send(
+                    list.map_or_else(Event::Failure, |(rows, label)| Event::Catalog(rows, label)),
+                )
+                .await;
             }
         });
     }

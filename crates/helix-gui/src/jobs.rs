@@ -6,9 +6,10 @@ use crate::{
 use helix_core::{
     context::workspace::*,
     model_hub::{
-        DownloadRequest, ModelCatalog, download_model,
+        DownloadRequest, LocalServerModel, ModelCatalog, discover_local_models, download_model,
         governor::HardwareGovernor,
         inventory::{self, ModelRow},
+        revalidate_if_stale,
     },
     runtime::{self, LlamaServer},
 };
@@ -21,9 +22,9 @@ use tokio::{runtime::Runtime, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 pub enum Event {
     Chat(RuntimeUiEvent),
-    Probe(HardwareGovernor, Vec<String>),
+    Probe(HardwareGovernor, Vec<String>, Vec<LocalServerModel>),
     Repo(WorkspaceRepo),
-    Catalog(Vec<ModelRow>),
+    Catalog(Vec<ModelRow>, Option<String>),
     Opened(String, Result<Document, String>),
     Started(String, LlamaServer),
     Failure(String),
@@ -56,9 +57,10 @@ impl Jobs {
         let probes = bus.clone();
         rt.spawn(async move {
             loop {
-                let (hw, mut urls) = tokio::join!(
+                let (hw, mut urls, local_models) = tokio::join!(
                     tokio::task::spawn_blocking(HardwareGovernor::probe),
-                    runtime::sidecar::live_endpoints()
+                    runtime::sidecar::live_endpoints(),
+                    discover_local_models()
                 );
                 if std::env::var_os("HELIX_RUNTIME_URL").is_some()
                     && let Some(url) = runtime::detect_existing_endpoint().await
@@ -67,9 +69,23 @@ impl Jobs {
                     urls.insert(0, url)
                 }
                 if let Ok(hw) = hw {
-                    probes.send(Event::Probe(hw, urls)).await
+                    probes.send(Event::Probe(hw, urls, local_models)).await
                 }
                 tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+        let swr_bus = bus.clone();
+        rt.spawn(async move {
+            if helix_core::network::offline() {
+                return;
+            }
+            if let Ok(Ok(db)) = tokio::task::spawn_blocking(ModelCatalog::open).await
+                && let Ok(true) = revalidate_if_stale(&db).await
+            {
+                drop(db);
+                if let Ok(Ok((rows, label))) = tokio::task::spawn_blocking(catalog).await {
+                    swr_bus.send(Event::Catalog(rows, label)).await;
+                }
             }
         });
         let files = bus.clone();
@@ -123,14 +139,13 @@ fn scan_workspace_repo(path: PathBuf) -> std::io::Result<WorkspaceRepo> {
         ..Default::default()
     })
 }
-fn catalog() -> Result<Vec<ModelRow>, String> {
-    {
+fn catalog() -> Result<(Vec<ModelRow>, Option<String>), String> {
+    let label = {
         let db = ModelCatalog::open().map_err(|e| e.to_string())?;
-        if db.list_models().map_err(|e| e.to_string())?.is_empty() {
-            db.seed_bundled().map_err(|e| e.to_string())?;
-        }
-    }
-    inventory::load()
+        db.ensure_seed_current().map_err(|e| e.to_string())?;
+        db.last_synced_age_label()
+    };
+    inventory::load().map(|rows| (rows, label))
 }
 async fn fetch(row: ModelRow, bus: Bus) -> Result<Event, String> {
     if let Some(path) = row.local_path {
@@ -174,7 +189,7 @@ async fn fetch(row: ModelRow, bus: Bus) -> Result<Event, String> {
     tokio::task::spawn_blocking(catalog)
         .await
         .map_err(|e| e.to_string())?
-        .map(Event::Catalog)
+        .map(|(rows, label)| Event::Catalog(rows, label))
 }
 mod actions;
 mod models;

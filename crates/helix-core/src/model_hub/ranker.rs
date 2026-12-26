@@ -174,6 +174,50 @@ pub fn candidate_from_record(
     ))
 }
 
+/// Check whether a live-discovered model qualifies for promotion into `Recommended`.
+pub fn eligible_for_recommended(record: &ModelRecord) -> bool {
+    if record.is_smoke_test() {
+        return false;
+    }
+    if record.source.as_deref() != Some("hf_discovery") {
+        return true;
+    }
+    let trusted_org = super::hf_discovery::TRUSTED_QUANTIZERS
+        .iter()
+        .any(|org| record.repo_id.starts_with(&format!("{org}/")));
+    let strong_adoption = record.trending_score.unwrap_or(0.0) >= 60.0;
+    trusted_org || strong_adoption
+}
+
+/// Compute a bounded recency & adoption boost (`0.0..=15.0`) so fresh, popular
+/// 2027 releases naturally rise into `Recommended` alongside older seeds.
+pub fn recency_promotion_boost(record: &ModelRecord) -> f32 {
+    if !eligible_for_recommended(record) {
+        return 0.0;
+    }
+    let mut boost = 0.0_f32;
+    if let Some(adopt) = record.trending_score
+        && adopt > 60.0
+    {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Adoption boost is clamped to 0.0..=10.0"
+        )]
+        let adopt_bonus = ((adopt - 60.0) / 14.0).clamp(0.0, 10.0) as f32;
+        boost += adopt_bonus;
+    }
+    if let Some(modified) = record.last_modified_epoch {
+        // 2026-07-01T00:00:00Z baseline; newer releases get up to +5.0 recency boost.
+        const BASELINE_2026_MID: u64 = 1_782_864_000;
+        if modified > BASELINE_2026_MID {
+            let days = (modified - BASELINE_2026_MID) / 86_400;
+            let day_bonus = f32::from(u16::try_from(days.min(365)).unwrap_or(365)) / 73.0;
+            boost += day_bonus.min(5.0);
+        }
+    }
+    boost.min(15.0)
+}
+
 impl ModelCandidate {
     /// Build a candidate directly from a record and explicit weight size.
     pub fn for_size(record: &ModelRecord, hw: &HardwareProfile, size_gb: f32) -> Self {
@@ -200,13 +244,13 @@ impl ModelCandidate {
     }
 }
 
-/// Rank every non-smoke-test catalog record that can be sized for this host.
+/// Rank every eligible catalog record (curated, remote manifest, and promoted HF discoveries).
 pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<RankedModel> {
     let mut eligible: Vec<ModelCandidate> = Vec::new();
     let mut sized: Vec<RankedModel> = Vec::new();
 
     for record in records {
-        if record.is_smoke_test() {
+        if !eligible_for_recommended(record) {
             continue;
         }
         let Some((candidate, quant, fit_mode)) = candidate_from_record(record, hw) else {
@@ -245,7 +289,11 @@ pub fn rank_catalog(hw: &HardwareProfile, records: &[ModelRecord]) -> Vec<Ranked
     let scores = rank_models(hw, &eligible);
     for ranked in &mut sized {
         if let Some((_, score)) = scores.iter().find(|(repo, _)| *repo == ranked.repo_id) {
-            ranked.score = *score;
+            let boost = records
+                .iter()
+                .find(|r| r.repo_id == ranked.repo_id)
+                .map_or(0.0, recency_promotion_boost);
+            ranked.score = *score + boost;
         }
     }
 
