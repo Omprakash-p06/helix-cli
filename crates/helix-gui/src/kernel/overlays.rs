@@ -3,6 +3,7 @@ use rune::Tx;
 pub enum Overlay {
     ModelTray,
     TelemetryPopover,
+    OffloadPopover,
     CommandPalette,
     ShortcutsSheet,
 }
@@ -12,6 +13,7 @@ impl Overlay {
             Self::ModelTray => "filter",
             Self::CommandPalette => "commands",
             Self::TelemetryPopover => "telemetry",
+            Self::OffloadPopover => "offload",
             Self::ShortcutsSheet => "shortcuts",
         }
     }

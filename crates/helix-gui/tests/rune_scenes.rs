@@ -65,6 +65,10 @@ fn workstation_geometry_and_interactions() -> Result<()> {
             "git_and_web_tools",
             json!([{"t":0.1,"type":"key","name":"Escape"}]),
         ),
+        (
+            "offload_panel",
+            json!([{"t":0.1,"type":"key","name":"Escape"}]),
+        ),
     ] {
         let first = capture(&dir, name, None)?;
         let after = capture(&dir, name, Some(events))?;
@@ -156,6 +160,19 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                 assert!(!rect(&first, "approve").is_null());
                 assert!(!rect(&first, "file-0").is_null());
                 assert!(after.to_string().contains("Denied"));
+            }
+            "offload_panel" => {
+                assert!(content.contains("3-Tier Offload Control"));
+                assert!(content.contains("VRAM 3.4 GB"));
+                assert!(content.contains("RAM 14.2 GB"));
+                assert!(content.contains("SSD 7.8 GB"));
+                assert!(content.contains("--moe-cache-fit"));
+                let panel = rect(&first, "offload-panel");
+                assert!(!panel.is_null());
+                assert!(panel[0].as_f64().unwrap_or(-1.) >= 0.);
+                assert!(panel[0].as_f64().unwrap_or(0.) + panel[2].as_f64().unwrap_or(0.) <= 1280.);
+                assert!(panel[1].as_f64().unwrap_or(0.) + panel[3].as_f64().unwrap_or(0.) <= 800.);
+                assert!(rect(&after, "offload-panel").is_null());
             }
             _ => unreachable!(),
         }

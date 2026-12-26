@@ -8,6 +8,7 @@ mod hf_parse;
 pub mod inventory;
 pub mod offload;
 pub mod offload_flags;
+mod offload_types;
 pub mod profiler;
 pub mod ranker;
 pub mod spec_reader;

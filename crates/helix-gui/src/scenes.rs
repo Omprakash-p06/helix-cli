@@ -16,6 +16,7 @@ pub const SCENES: &[Scene] = &[
     ("diff_heavy", diff),
     ("model_tray", models),
     ("git_and_web_tools", git_and_web),
+    ("offload_panel", offload_scene),
 ];
 fn empty(s: &mut App) {
     *s.repo = Arc::new(WorkspaceRepo {
@@ -255,6 +256,52 @@ fn git_and_web(s: &mut App) {
             status: status.into(),
             added,
             removed,
+        });
+    }
+}
+
+fn offload_scene(s: &mut App) {
+    empty(s);
+    *s.model = "unsloth/Qwen4-35B-A3B-GGUF".into();
+    *s.status = RuntimeStatus::Ready(18.4);
+    s.endpoint = "http://127.0.0.1:8080".into();
+    s.overlays
+        .0
+        .push((kernel::overlays::Overlay::OffloadPopover, "composer".into()));
+    if let Some(m) = s.slots.get_mut(&s.catalog) {
+        m.offload.advanced_open = true;
+        m.offload.preview_open = true;
+        m.offload.storage = helix_core::model_hub::StorageClass::NvmePcie4Plus;
+        m.offload.config = helix_core::model_hub::OffloadConfig {
+            preset: helix_core::model_hub::OffloadPreset::GpuRamSsd,
+            kv_cache_quant: helix_core::model_hub::KvQuant::Q8_0,
+            load_mode: helix_core::model_hub::LoadMode::DirectIo,
+            ..Default::default()
+        };
+        m.offload.override_plan = Some(helix_core::model_hub::OffloadPlan {
+            vram_mib: 3482,
+            ram_mib: 14541,
+            ssd_mib: 7987,
+            active_backend: helix_core::model_hub::BackendPreference::LlamaCpp,
+            effective_preset: helix_core::model_hub::OffloadPreset::GpuRamSsd,
+            storage_class: helix_core::model_hub::StorageClass::NvmePcie4Plus,
+            estimated_tok_s: 18.4,
+            warnings: vec![],
+            cli_args: vec![
+                "-fa".into(),
+                "on".into(),
+                "-ctk".into(),
+                "q8_0".into(),
+                "-ctv".into(),
+                "q8_0".into(),
+                "-ngl".into(),
+                "99".into(),
+                "-cmoe".into(),
+                "--moe-cache-fit".into(),
+                "-lm".into(),
+                "dio".into(),
+            ],
+            preview_command: "llama-server -fa on -ctk q8_0 -ctv q8_0 -ngl 99 -ot per_layer_token_embd=CPU -cmoe --moe-cache-fit -lm dio -cram 4096 -cdisk ~/.local/share/helix/kv_cache --cache-disk-min-tokens 1024".into(),
         });
     }
 }

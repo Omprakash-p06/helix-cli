@@ -1,7 +1,9 @@
 use crate::bridge::{Request, research::ResearchBanner};
 use helix_core::{
     context::workspace::ChangedFile,
-    model_hub::{governor::HardwareGovernor, inventory::ModelRow},
+    model_hub::{
+        OffloadConfig, OffloadPlan, StorageClass, governor::HardwareGovernor, inventory::ModelRow,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Instant};
@@ -96,6 +98,15 @@ pub enum ModelTab {
     Installed,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct OffloadUiState {
+    pub config: OffloadConfig,
+    pub storage: StorageClass,
+    pub advanced_open: bool,
+    pub preview_open: bool,
+    pub override_plan: Option<OffloadPlan>,
+}
+
 #[derive(Debug, Default)]
 pub struct Models {
     pub rows: Vec<ModelRow>,
@@ -104,6 +115,7 @@ pub struct Models {
     pub busy: Option<String>,
     pub error: String,
     pub tab: ModelTab,
+    pub offload: OffloadUiState,
 }
 #[derive(Default, PartialEq, Debug, Clone)]
 pub enum RuntimeStatus {

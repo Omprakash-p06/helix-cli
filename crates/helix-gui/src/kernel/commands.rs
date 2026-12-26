@@ -14,6 +14,7 @@ pub enum Action {
     Escape,
     New,
     Hardware,
+    Offload,
     Help,
     Wrap,
     Settle,
@@ -32,6 +33,7 @@ pub const COMMANDS: &[(Action, &str, &str)] = &[
     (Escape, "dismiss", "Esc"),
     (New, "new", "Ctrl+N"),
     (Hardware, "hardware", "Ctrl+H"),
+    (Offload, "offload", "Ctrl+O"),
     (Help, "shortcuts", "Ctrl+/"),
     (Wrap, "wrap", "Ctrl+W"),
     (Settle, "settle", "Ctrl+Shift+S"),
@@ -72,6 +74,12 @@ impl App {
                 }
             }
             Hardware => self.overlays.toggle(TelemetryPopover, tx),
+            Offload => {
+                self.overlays.toggle(OffloadPopover, tx);
+                if self.overlays.top() == Some(OffloadPopover) {
+                    self.load_offload_config();
+                }
+            }
             Help => self.overlays.toggle(ShortcutsSheet, tx),
             Sidebar => self.panes.hide_left = !self.panes.hide_left,
             Diff => {

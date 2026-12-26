@@ -116,6 +116,7 @@ fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
                 | Action::Palette
                 | Action::Models
                 | Action::Hardware
+                | Action::Offload
                 | Action::Help
                 | Action::Abort
         )
