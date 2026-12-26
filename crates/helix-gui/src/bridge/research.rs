@@ -106,28 +106,34 @@ pub(super) fn has_file_reference(prompt: &str) -> bool {
         .any(|part| part.starts_with('@') && part.len() > 1)
 }
 
-fn should_search(mode: WebMode, prompt: &str) -> Result<bool, String> {
+pub(super) fn is_casual_greeting(prompt: &str) -> bool {
     let lower = prompt.trim().to_lowercase();
     let words = lower.trim_matches(|c: char| !c.is_alphanumeric());
-    if mode == WebMode::Off
-        || has_file_reference(prompt)
-        || matches!(
-            words,
-            "" | "hi"
-                | "hey"
-                | "hello"
-                | "hey there"
-                | "hi there"
-                | "hello there"
-                | "thanks"
-                | "thank you"
-                | "ok"
-                | "okay"
-                | "bye"
-                | "good morning"
-                | "good evening"
-        )
-    {
+    matches!(
+        words,
+        "" | "hi"
+            | "hey"
+            | "yo"
+            | "sup"
+            | "hiya"
+            | "howdy"
+            | "hello"
+            | "hey there"
+            | "hi there"
+            | "hello there"
+            | "thanks"
+            | "thank you"
+            | "ok"
+            | "okay"
+            | "bye"
+            | "good morning"
+            | "good evening"
+    )
+}
+
+fn should_search(mode: WebMode, prompt: &str) -> Result<bool, String> {
+    let lower = prompt.trim().to_lowercase();
+    if mode == WebMode::Off || has_file_reference(prompt) || is_casual_greeting(prompt) {
         return Ok(false);
     }
     if mode == WebMode::On
@@ -155,6 +161,9 @@ mod tests {
         for prompt in [
             "Check @Dockerfile",
             "hey",
+            "yo",
+            "  Yo! ",
+            "sup",
             "  Hey! ",
             "Hello there.",
             "thanks!",

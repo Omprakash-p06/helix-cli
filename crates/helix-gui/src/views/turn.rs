@@ -1,10 +1,33 @@
 use super::*;
+
+fn format_inline_md(line: &str) -> String {
+    let trimmed = line.trim_end().trim_end_matches("```").trim_end();
+    let without_bullet = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .map(|rest| format!("• {rest}"))
+        .unwrap_or_else(|| trimmed.to_string());
+    let mut out = String::with_capacity(without_bullet.len());
+    let mut chars = without_bullet.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '*' && chars.peek() == Some(&'*') {
+            chars.next();
+            continue;
+        }
+        if ch == '`' {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
 fn markdown(t: &TurnRecord, p: Pal, index: usize) -> El {
     let mut content = col().w_full().gap(7.);
     let mut table = false;
     let mut code = false;
     for (n, l) in t.text.lines().enumerate() {
-        if l.starts_with("```") {
+        if l.trim_start().starts_with("```") {
             code = !code;
             continue;
         }
@@ -46,14 +69,30 @@ fn markdown(t: &TurnRecord, p: Pal, index: usize) -> El {
             );
             continue;
         }
-        if !l.is_empty() {
-            content = content.child(
-                text(l.trim_start_matches("# ").to_owned())
-                    .font(if code { MONO } else { BODY.lh(22.) })
-                    .color(p.text)
-                    .w_full()
-                    .wrap_anywhere(),
-            )
+        if !l.trim().is_empty() {
+            let (is_heading, display) = if code {
+                (false, l.to_owned())
+            } else if let Some(rest) = l.trim_start().strip_prefix('#') {
+                let heading = rest.trim_start_matches('#').trim_start();
+                (true, format_inline_md(heading))
+            } else {
+                (false, format_inline_md(l))
+            };
+            if !display.is_empty() {
+                content = content.child(
+                    text(display)
+                        .font(if code {
+                            MONO
+                        } else if is_heading {
+                            BOLD
+                        } else {
+                            BODY.lh(22.)
+                        })
+                        .color(p.text)
+                        .w_full()
+                        .wrap_anywhere(),
+                )
+            }
         }
     }
     content

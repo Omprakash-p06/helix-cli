@@ -50,6 +50,12 @@ pub struct Derived {
     status: Option<RuntimeStatus>,
     endpoint: Option<String>,
 }
+impl Derived {
+    pub fn reset_stream(&mut self) {
+        self.parser = Parser::default();
+        self.delta = TurnRecord::default();
+    }
+}
 fn derive(s: &mut App, _: &mut Tx) -> bool {
     let derived = &mut s.derived;
     for event in &s.pending {
@@ -115,14 +121,28 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
         && let Some(turn) = s.session.active()
     {
         let delta = std::mem::take(&mut derived.delta);
-        if turn.thought.is_empty() && !delta.thought.is_empty() {
-            turn.expanded = true
+        if !delta.thought.is_empty() {
+            if turn.thought.is_empty() {
+                let trimmed = delta.thought.trim_start();
+                if !trimmed.is_empty() {
+                    turn.expanded = true;
+                    turn.thought.push_str(trimmed);
+                }
+            } else {
+                turn.thought.push_str(&delta.thought);
+            }
         }
-        turn.thought.push_str(&delta.thought);
-        if turn.text.is_empty() && !delta.text.is_empty() {
-            turn.expanded = false
+        if !delta.text.is_empty() {
+            if turn.text.is_empty() {
+                let trimmed = delta.text.trim_start();
+                if !trimmed.is_empty() {
+                    turn.expanded = false;
+                    turn.text.push_str(trimmed);
+                }
+            } else {
+                turn.text.push_str(&delta.text);
+            }
         }
-        turn.text.push_str(&delta.text);
     }
     for event in s.pending.drain(..) {
         match event {
@@ -193,9 +213,6 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
                         session.pending = None;
                         session.cancel = None;
                     }
-                }
-                if !session.detached {
-                    tx.scroll_to_instant("feed", 0., 1_000_000.)
                 }
             }
             Event::Opened(path, result) => {

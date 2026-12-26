@@ -162,12 +162,10 @@ impl Parser {
                     turn.thought.push_str(&text);
                 }
                 helix_core::stream::SplitChunk::Answer(text) => {
-                    if turn.text.is_empty() && !text.trim().is_empty() {
+                    if !text.trim().is_empty() {
                         turn.expanded = false;
                     }
-                    if !turn.text.is_empty() || !text.trim().is_empty() {
-                        turn.text.push_str(&text);
-                    }
+                    turn.text.push_str(&text);
                 }
             }
         }
@@ -197,5 +195,17 @@ mod tests {
         assert_eq!(t.thought, "ok");
         assert_eq!(t.text, "Hi");
         assert!(!t.expanded);
+    }
+
+    #[test]
+    fn preserves_standalone_space_and_newline_tokens_across_frames() {
+        let mut p = Parser::default();
+        let mut full = String::new();
+        for token in ["November", " ", "19,", " ", "2026", "\n", "- next"] {
+            let mut frame_delta = TurnRecord::default();
+            p.push(token, &mut frame_delta);
+            full.push_str(&frame_delta.text);
+        }
+        assert_eq!(full, "November 19, 2026\n- next");
     }
 }

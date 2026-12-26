@@ -73,6 +73,7 @@ impl App {
             role: "assistant".into(),
             ..Default::default()
         });
+        self.derived.reset_stream();
         let token = CancellationToken::new();
         s.cancel = Some(token.clone());
         s.started = Some(Instant::now());
