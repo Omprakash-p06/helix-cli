@@ -1,6 +1,7 @@
 mod approval;
 mod coalescer;
 pub mod research;
+mod sampling;
 mod tools;
 
 use crate::state::{TurnRecord, WorkspaceRepo};
@@ -13,8 +14,15 @@ use helix_core::{
     types::PermissionResponse,
 };
 use research::{ResearchBanner, WebMode};
+use sampling::{ThinkingGuard, ThinkingPolicy, ToolScope};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -108,6 +116,7 @@ pub fn should_attach_tools(mode: ToolsMode, prompt: &str) -> bool {
 pub(crate) enum RuntimeUiEvent {
     TokenDelta(String),
     ThinkingDelta(String),
+    ResetTurnDraft,
     ToolCallRequested(Request),
     ToolResult(bool, String),
     ResearchProgress(ResearchBanner),
@@ -141,14 +150,8 @@ pub(crate) fn start(turn: Turn, cancel: CancellationToken) -> mpsc::Receiver<Run
     events
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ToolAttachment {
-    Attached,
-    Detached,
-}
-
-fn system_prompt(turn: &Turn, tools: ToolAttachment) -> String {
-    if tools == ToolAttachment::Detached {
+fn system_prompt(turn: &Turn, tools: ToolScope) -> String {
+    if tools == ToolScope::Detached {
         return "You are Helix, a helpful and concise local AI assistant. Reply naturally and directly."
             .to_string();
     }
@@ -172,9 +175,9 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
         .unwrap_or_default();
     let evidence = research::research(turn.web, prompt, tx).await?;
     let attach_tools = if should_attach_tools(turn.tools, prompt) {
-        ToolAttachment::Attached
+        ToolScope::Attached
     } else {
-        ToolAttachment::Detached
+        ToolScope::Detached
     };
 
     let mut messages: Vec<Value> = Vec::with_capacity(turn.messages.len() + 2);
@@ -190,7 +193,7 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
 
     // Only attach volatile Git repo status when the prompt actually involves workspace/code/git;
     // injecting repo metadata into casual chat ("yo", "hello") causes tiny local models to echo it.
-    let git_tail = if attach_tools == ToolAttachment::Attached {
+    let git_tail = if attach_tools == ToolScope::Attached {
         let root = turn.repo.root.clone();
         tokio::task::spawn_blocking(move || volatile_git_context_tail(&root))
             .await
@@ -221,7 +224,7 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
 
     let runtime = MagnitudeRuntime::with_endpoint(&turn.endpoint);
     let registry = Arc::new(create_default_registry());
-    let tools_payload = if attach_tools == ToolAttachment::Attached {
+    let tools_payload = if attach_tools == ToolScope::Attached {
         let mut compact = registry.build_compact_local_tools_payload(SchemaMode::Standard);
         let model = turn.model.clone();
         let spec = tokio::task::spawn_blocking(move || cached_profile(&model))
@@ -233,9 +236,8 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
         None
     };
 
-    let disable_thinking = attach_tools == ToolAttachment::Detached
-        && evidence.is_empty()
-        && research::is_casual_greeting(prompt);
+    let mut thinking_policy = ThinkingPolicy::select(attach_tools, prompt);
+    let mut retried_without_thinking = false;
     let mut loop_guard = ToolLoopGuard::default();
 
     for _ in 0..=loop_guard.max_steps() {
@@ -243,14 +245,8 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
             "stream": true,
             "model": turn.model,
             "messages": messages,
-            "temperature": 0.4,
         });
-        if disable_thinking && let Some(obj) = request.as_object_mut() {
-            obj.insert(
-                "chat_template_kwargs".into(),
-                json!({"enable_thinking": false}),
-            );
-        }
+        thinking_policy.apply_to_request(&mut request);
         if let Some(tools_json) = &tools_payload
             && let Some(obj) = request.as_object_mut()
         {
@@ -258,14 +254,25 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
         }
         let mut calls = BTreeMap::<u64, (String, String, String)>::new();
         let mut answer = String::new();
-        runtime
-            .stream_into(&request, cancel.child_token(), |event| {
+        let mut think_guard = ThinkingGuard::default();
+        let stream_cancel = cancel.child_token();
+        let tripped_flag = Arc::new(AtomicBool::new(false));
+        let stream_result = runtime
+            .stream_into(&request, stream_cancel.clone(), |event| {
                 let next = match event {
                     ChatStreamEvent::Content(text) => {
                         answer.push_str(&text);
                         Some(TokenDelta(text))
                     }
-                    ChatStreamEvent::Reasoning(text) => Some(ThinkingDelta(text)),
+                    ChatStreamEvent::Reasoning(text) => {
+                        if answer.is_empty() && think_guard.observe(&text) {
+                            tripped_flag.store(true, Ordering::Release);
+                            stream_cancel.cancel();
+                            None
+                        } else {
+                            Some(ThinkingDelta(text))
+                        }
+                    }
                     ChatStreamEvent::ToolCall(v) => {
                         let entry = calls
                             .entry(v["index"].as_u64().unwrap_or_default())
@@ -289,8 +296,18 @@ async fn run(turn: Turn, tx: &Sender, cancel: &CancellationToken) -> Result<(), 
                     }
                 }
             })
-            .await
-            .map_err(|e| e.to_string())?;
+            .await;
+
+        if tripped_flag.load(Ordering::Acquire)
+            && !cancel.is_cancelled()
+            && !retried_without_thinking
+        {
+            retried_without_thinking = true;
+            thinking_policy = ThinkingPolicy::Disabled;
+            drop(tx.send(ResetTurnDraft).await);
+            continue;
+        }
+        stream_result.map_err(|e| e.to_string())?;
         if calls.is_empty() {
             return Ok(());
         }

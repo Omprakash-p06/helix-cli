@@ -62,6 +62,7 @@ fn derive(s: &mut App, _: &mut Tx) -> bool {
         match event {
             Event::Chat(TokenDelta(t)) => derived.parser.push(t, &mut derived.delta),
             Event::Chat(ThinkingDelta(t)) => derived.delta.thought.push_str(t),
+            Event::Chat(ResetTurnDraft) => derived.reset_stream(),
             Event::Chat(TurnFinalized(_)) => {
                 derived.parser.finish(&mut derived.delta);
                 if let Some(start) = s.session.started
@@ -171,6 +172,11 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
                 };
                 match e {
                     TokenDelta(_) | ThinkingDelta(_) => {}
+                    ResetTurnDraft => {
+                        turn.thought.clear();
+                        turn.text.clear();
+                        turn.expanded = false;
+                    }
                     ResearchProgress(r) => turn.research = r,
                     RepoChanged => {
                         if let Some(j) = &s.jobs {
