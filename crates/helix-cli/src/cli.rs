@@ -102,13 +102,19 @@ pub enum ModelsAction {
     List,
     /// Sync bundled manifest and live trending Hugging Face GGUF models.
     Sync,
-    /// Search local catalog or remote Hugging Face GGUF repositories.
+    /// Search Hugging Face GGUF repositories live (or cached local catalog with `--local-only`).
     Search {
-        /// Search query string (e.g. `qwen4`, `gemma-4`).
+        /// Search query string (e.g. `qwen4`, `gemma 4`).
         query: String,
-        /// Query the live Hugging Face Hub API instead of only the local catalog.
+        /// Search only the local cached catalog (no Hugging Face API requests).
+        #[arg(long)]
+        local_only: bool,
+        /// Query the live Hugging Face Hub API (default when online; kept for compatibility).
         #[arg(long)]
         remote: bool,
+        /// Pick a numbered search result interactively and download it immediately.
+        #[arg(short = 'p', long)]
+        pull: bool,
     },
     /// Show the Hugging Face orchestration spec for a model.
     Inspect {

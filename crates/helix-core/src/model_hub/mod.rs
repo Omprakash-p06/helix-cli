@@ -29,8 +29,9 @@ pub use downloader::{
 };
 pub use gguf_probe::{GgufHeaderFacts, parse_gguf_header, probe_local_gguf};
 pub use hf_discovery::{
-    ForceSync, adoption_score, fetch_arbitrary_repo, fetch_trending_models, probe_remote_gguf,
-    search_remote_models, sync_catalog_with_discovery,
+    ForceSync, adoption_score, fetch_arbitrary_repo, fetch_trending_models,
+    get_following_redirects_safe, probe_remote_gguf, resolve_repo_ggufs_from_tree,
+    search_remote_gguf, search_remote_models, sync_catalog_with_discovery,
 };
 pub use local_discovery::{
     LOCAL_SERVER_ENDPOINTS, LocalServerModel, discover_local_models,

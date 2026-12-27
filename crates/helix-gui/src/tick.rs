@@ -144,6 +144,7 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
             }
         }
     }
+    let mut auto_activate: Option<String> = None;
     for event in s.pending.drain(..) {
         match event {
             Event::Repo(repo) => {
@@ -236,12 +237,30 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
                         Event::Catalog(rows, label) => {
                             m.rows = rows;
                             m.synced_label = label;
-                            m.busy = None
-                        }
-                        Event::Progress(v) => m.busy = Some(v),
-                        Event::Failure(e) => {
-                            m.error = e;
                             m.busy = None;
+                            m.active_pull = None;
+                            m.pull_cancel = None;
+                        }
+                        Event::RemoteSearch(seq, res) => {
+                            m.apply_remote_results(seq, res);
+                        }
+                        Event::PullProgress(p) => {
+                            m.apply_pull_progress(&p);
+                        }
+                        Event::Pulled(repo_id, rows, label) => {
+                            m.rows = rows;
+                            m.synced_label = label;
+                            m.busy = None;
+                            m.active_pull = None;
+                            m.pull_cancel = None;
+                            m.tab = ModelTab::Installed;
+                            m.remote
+                                .results
+                                .retain(|r| !r.name.eq_ignore_ascii_case(&repo_id));
+                            auto_activate = Some(repo_id);
+                        }
+                        Event::Failure(e) => {
+                            m.apply_pull_error(e);
                             if matches!(*s.status, RuntimeStatus::Starting(_)) {
                                 *s.status = RuntimeStatus::Offline;
                                 s.endpoint.clear()
@@ -255,6 +274,8 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
                             *s.model = name;
                             *s.status = RuntimeStatus::Ready(0.);
                             m.busy = None;
+                            m.active_pull = None;
+                            m.pull_cancel = None;
                         }
                         _ => {}
                     }
@@ -262,9 +283,35 @@ fn react(s: &mut App, tx: &mut Tx) -> bool {
             }
         }
     }
+    if let Some(repo_id) = auto_activate {
+        s.activate_downloaded_model(&repo_id);
+    }
     true
 }
 fn persist(s: &mut App, tx: &mut Tx) -> bool {
+    if s.overlays.top() == Some(crate::kernel::overlays::Overlay::ModelTray) {
+        let query = s.filters.models.text.clone();
+        let now = s.save.now;
+        let net = if helix_core::network::offline() {
+            NetworkMode::Offline
+        } else {
+            NetworkMode::Online
+        };
+        let (schedule_wake, due) = match s.slots.get_mut(&s.catalog) {
+            Some(m) => {
+                let w = m.on_search_input(&query, now, net);
+                let d = m.take_due_search(now);
+                (w, d)
+            }
+            None => (false, None),
+        };
+        if schedule_wake {
+            tx.wake_after(std::time::Duration::from_millis(310));
+        }
+        if let Some((seq, q)) = due {
+            s.dispatch_remote_search(seq, q);
+        }
+    }
     let Some(j) = &s.jobs else { return false };
     if s.panes.draft != s.filters.draft.text {
         s.panes.draft.clone_from(&s.filters.draft.text);

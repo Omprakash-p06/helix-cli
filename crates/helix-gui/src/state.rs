@@ -1,13 +1,11 @@
 use crate::bridge::{Request, research::ResearchBanner};
-use helix_core::{
-    context::workspace::ChangedFile,
-    model_hub::{
-        LocalServerModel, OffloadConfig, OffloadPlan, StorageClass, governor::HardwareGovernor,
-        inventory::ModelRow,
-    },
-};
+use helix_core::context::workspace::ChangedFile;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Instant};
+
+pub use crate::state_models::{
+    ModelTab, Models, NetworkMode, OffloadUiState, PullStatus, RemoteSearch,
+};
 #[derive(Debug, Default, PartialEq, Clone, Serialize, Deserialize)]
 pub struct Panes {
     pub draft: String,
@@ -90,35 +88,6 @@ impl Session {
             }
         }
     }
-}
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ModelTab {
-    #[default]
-    Recommended,
-    Trending,
-    Installed,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct OffloadUiState {
-    pub config: OffloadConfig,
-    pub storage: StorageClass,
-    pub advanced_open: bool,
-    pub preview_open: bool,
-    pub override_plan: Option<OffloadPlan>,
-}
-
-#[derive(Debug, Default)]
-pub struct Models {
-    pub rows: Vec<ModelRow>,
-    pub endpoints: Vec<String>,
-    pub local_models: Vec<LocalServerModel>,
-    pub synced_label: Option<String>,
-    pub hardware: Option<HardwareGovernor>,
-    pub busy: Option<String>,
-    pub error: String,
-    pub tab: ModelTab,
-    pub offload: OffloadUiState,
 }
 #[derive(Default, PartialEq, Debug, Clone)]
 pub enum RuntimeStatus {

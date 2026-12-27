@@ -1,4 +1,4 @@
-//! Anchored `ModelTray` overlay view with tabs, live HF sync, local servers, and custom repo pull.
+//! Anchored `ModelTray` overlay view with tabs, live debounced HF search, and one-click pull.
 
 use super::*;
 
@@ -31,14 +31,19 @@ pub fn view(
     mut panel: El,
     width: f32,
 ) -> (El, (f32, f32)) {
-    let rows = s.models().map_or(0, |m| m.rows.len().min(6));
+    let rows = s
+        .models()
+        .map_or(0, |m| (m.rows.len() + m.remote.results.len()).min(6));
     let extra = s.models().map_or(0, |m| {
         let servers = if m.local_models.is_empty() {
             m.endpoints.len()
         } else {
             m.local_models.len().min(4) + 2
         };
-        servers + usize::from(m.busy.is_some()) + usize::from(!m.error.is_empty())
+        servers
+            + usize::from(m.busy.is_some())
+            + usize::from(!m.error.is_empty() || !m.remote.error.is_empty()) * 2
+            + usize::from(m.remote.in_flight.is_some() || !m.remote.results.is_empty())
     });
     let max_h = overlays::max_overlay_height(h);
     let desired_h = 96.
@@ -120,11 +125,12 @@ pub fn view(
         text_input(&s.filters.models, BODY)
             .key("filter")
             .label("Filter models")
-            .placeholder("Search models or paste org/repo[:quant]", p.muted)
+            .placeholder("Search Hugging Face or paste org/repo[:quant]", p.muted)
             .color(p.text)
             .w_full()
             .h(30.)
-            .on_edit(|s: &mut App| &mut s.filters.models),
+            .on_edit(|s: &mut App| &mut s.filters.models)
+            .on_submit(|s: &mut App, _| s.trigger_remote_search_now()),
     );
     if let Some(m) = s.models() {
         if !m.local_models.is_empty() {
@@ -188,109 +194,14 @@ pub fn view(
         if let Some(job) = &m.busy {
             panel = panel.child(label(job.to_owned(), p.secondary));
         }
-        if !m.error.is_empty() {
-            panel = panel.child(label(m.error.to_owned(), p.red).wrap());
+        if let Some(banner) = model_tray_rows::error_banner(m, p) {
+            panel = panel.child(banner);
         }
-        let raw_query = s.filters.models.text.trim().to_owned();
-        let query = raw_query.to_lowercase();
-        let mut list = col()
-            .w_full()
-            .growth(rune::GrowthSpec::default())
-            .key("model-rows")
-            .virtualize(48.);
-        let mut count = 0;
-        for (i, r) in m.rows.iter().enumerate().filter(|(_, r)| {
-            let tab_match = match m.tab {
-                ModelTab::Recommended => true,
-                ModelTab::Trending => r.trending,
-                ModelTab::Installed => r.local_path.is_some() || r.action == "Use",
-            };
-            tab_match
-                && format!(
-                    "{} {} {} {}",
-                    r.name,
-                    r.quant,
-                    r.fit,
-                    r.arch_badge.as_deref().unwrap_or_default()
-                )
-                .to_lowercase()
-                .contains(&query)
-        }) {
-            count += 1;
-            let low = r.action == "Low Disk";
-            let muted = low || m.busy.is_some();
-            let subtitle = match &r.arch_badge {
-                Some(badge) => format!(
-                    "{:.1} GB · {} · {} · {:.0} tok/s",
-                    r.size, r.fit, badge, r.speed
-                ),
-                None => format!("{:.1} GB · {} · {:.0} tok/s", r.size, r.fit, r.speed),
-            };
-            list = list.child(
-                row()
-                    .key(format!("model-{i}"))
-                    .label(r.name.to_owned())
-                    .role("button")
-                    .disabled(muted)
-                    .h(48.)
-                    .px(8.)
-                    .w_full()
-                    .center_y()
-                    .radius(6.)
-                    .hover(p.hover)
-                    .child(
-                        col()
-                            .grow(1.)
-                            .shrink()
-                            .gap(3.)
-                            .child(
-                                text(format!("{} · {}", composer::readable(&r.name), r.quant))
-                                    .font(BOLD)
-                                    .color(p.text)
-                                    .w_full()
-                                    .truncate_fade(),
-                            )
-                            .child(label(subtitle, p.secondary).truncate_fade()),
-                    )
-                    .child(label(r.action, if low { p.red } else { p.text }))
-                    .on_press(move |s: &mut App| {
-                        if !muted {
-                            s.select_model(i)
-                        }
-                    }),
-            );
+        let (rows_scroll, custom_or_empty) = model_tray_rows::build_rows_section(s, m, p);
+        if let Some(extra_el) = custom_or_empty {
+            panel = panel.child(extra_el);
         }
-        let looks_like_repo = raw_query.contains('/')
-            && !raw_query.contains(' ')
-            && raw_query.split('/').count() == 2;
-        if looks_like_repo && count == 0 {
-            let spec = raw_query;
-            let disabled = m.busy.is_some();
-            panel = panel.child(
-                row()
-                    .key("pull-custom-repo")
-                    .role("button")
-                    .disabled(disabled)
-                    .w_full()
-                    .h(36.)
-                    .px(8.)
-                    .radius(6.)
-                    .center_y()
-                    .fill(p.card)
-                    .hover(p.hover)
-                    .child(label(format!("Pull {spec}"), p.text))
-                    .child(spacer())
-                    .child(label("Hugging Face", p.link))
-                    .on_press(move |s: &mut App| {
-                        if !disabled {
-                            s.pull_custom_repo(spec.clone());
-                        }
-                    }),
-            );
-        } else if count == 0 {
-            panel = panel.child(label("No matching models", p.secondary));
-        }
-        panel = panel.child(line(p)).child(scroll("ranked").child(list));
+        panel = panel.child(line(p)).child(rows_scroll);
     }
     (panel, pos)
 }

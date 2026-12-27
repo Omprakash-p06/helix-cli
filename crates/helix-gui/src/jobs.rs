@@ -6,7 +6,8 @@ use crate::{
 use helix_core::{
     context::workspace::*,
     model_hub::{
-        DownloadRequest, LocalServerModel, ModelCatalog, discover_local_models, download_model,
+        DownloadProgress, DownloadRequest, LocalServerModel, ModelCatalog, discover_local_models,
+        download_model,
         governor::HardwareGovernor,
         inventory::{self, ModelRow},
         revalidate_if_stale,
@@ -56,10 +57,12 @@ pub enum Event {
     Probe(HardwareGovernor, Vec<String>, Vec<LocalServerModel>),
     Repo(WorkspaceRepo),
     Catalog(Vec<ModelRow>, Option<String>),
+    RemoteSearch(u64, Result<Vec<ModelRow>, String>),
+    PullProgress(DownloadProgress),
+    Pulled(String, Vec<ModelRow>, Option<String>),
     Opened(String, Result<Document, String>),
     Started(String, LlamaServer),
     Failure(String),
-    Progress(String),
     SavedError(String),
 }
 #[derive(Clone)]
@@ -187,7 +190,7 @@ fn catalog() -> Result<(Vec<ModelRow>, Option<String>), String> {
     };
     inventory::load().map(|rows| (rows, label))
 }
-async fn fetch(row: ModelRow, bus: Bus) -> Result<Event, String> {
+async fn fetch(row: ModelRow, bus: Bus, cancel: CancellationToken) -> Result<Event, String> {
     if let Some(path) = row.local_path {
         if runtime::find_runtime_binary(runtime::LLAMA_SERVER_BIN).is_none() {
             runtime::install_llama_server()
@@ -198,38 +201,32 @@ async fn fetch(row: ModelRow, bus: Bus) -> Result<Event, String> {
         server.ensure_running().await.map_err(|e| e.to_string())?;
         return Ok(Event::Started(row.name, server));
     }
-    let request = tokio::task::spawn_blocking(move || {
-        let db = ModelCatalog::open()?;
-        match db.get_model(&row.name)? {
-            Some(r) => DownloadRequest::from_record(&r, &row.quant),
+    let repo_id = row.name.clone();
+    let request = tokio::task::spawn_blocking(move || -> Result<DownloadRequest, String> {
+        let db = ModelCatalog::open().map_err(|e| e.to_string())?;
+        match db.get_model(&row.name).map_err(|e| e.to_string())? {
+            Some(r) => Ok(DownloadRequest::from_record(&r, &row.quant)
+                .unwrap_or_else(|_| DownloadRequest::new(row.name, row.quant, row.size))),
             None => Ok(DownloadRequest::new(row.name, row.quant, row.size)),
         }
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())??;
     download_model(
         request,
         move |p| {
-            if bus
-                .0
-                .try_send(Event::Progress(format!(
-                    "Downloading {:.0}%",
-                    100. * p.fraction()
-                )))
-                .is_ok()
-            {
+            if bus.0.try_send(Event::PullProgress(p)).is_ok() {
                 (bus.1)()
             }
         },
-        CancellationToken::new(),
+        cancel,
     )
     .await
     .map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(catalog)
         .await
         .map_err(|e| e.to_string())?
-        .map(|(rows, label)| Event::Catalog(rows, label))
+        .map(|(rows, label)| Event::Pulled(repo_id, rows, label))
 }
 mod actions;
 mod models;

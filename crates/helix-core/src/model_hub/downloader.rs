@@ -3,7 +3,6 @@
 //! Both the CLI (`helix models pull`) and the desktop GUI share this module so
 //! downloads work without an external `helix-agent` binary on `PATH`.
 
-use crate::network::CheckedRequest;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -147,41 +146,46 @@ pub async fn list_gguf_files(
     quant: &str,
 ) -> Result<Vec<RemoteFile>> {
     let url = format!("{base_url}/api/models/{repo_id}/tree/main?recursive=true");
-    let mut request = client.get(url);
-    if let Some(token) = token {
-        request = request.bearer_auth(token);
-    }
-    let tree: Value = request
-        .send_checked()
+    let tree: Value = super::hf_discovery::get_following_redirects_safe(client, &url, token)
         .await?
-        .error_for_status()?
         .json()
         .await
         .context("Hugging Face repository tree is not valid JSON")?;
 
     let quant_marker = quant.to_lowercase();
-    let files = tree
+    let all_main: Vec<RemoteFile> = tree
         .as_array()
         .map(|entries| {
             entries
                 .iter()
                 .filter_map(|entry| {
                     let path = entry["path"].as_str()?;
-                    let lower = path.to_lowercase();
-                    if super::hf_quant::is_auxiliary_gguf_filename(path)
-                        || !lower.contains(&quant_marker)
-                    {
+                    if super::hf_quant::is_auxiliary_gguf_filename(path) {
                         return None;
                     }
                     Some(RemoteFile {
                         path: path.to_string(),
-                        size: entry["size"].as_u64().unwrap_or(0),
+                        size: entry["size"]
+                            .as_u64()
+                            .or_else(|| entry.pointer("/lfs/size").and_then(Value::as_u64))
+                            .unwrap_or(0),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default();
-    Ok(files)
+
+    let exact: Vec<RemoteFile> = all_main
+        .iter()
+        .filter(|f| f.path.to_lowercase().contains(&quant_marker))
+        .cloned()
+        .collect();
+    if !exact.is_empty() {
+        return Ok(exact);
+    }
+    // Fallback when search payload lacked siblings and default quant name wasn't present:
+    // pick the best available main GGUF file in the repo instead of failing.
+    Ok(all_main)
 }
 
 /// Download one quantization of a model into the local models directory.
@@ -221,7 +225,9 @@ where
         Err(err) => return Err(err),
     }
     let base_url = hf_base_url();
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
     let mut errors = Vec::new();
     let mut found: Option<(String, Vec<RemoteFile>)> = None;
     for candidate in &request.candidates {
@@ -399,15 +405,10 @@ where
     F: FnMut(u64),
 {
     let url = format!("{base_url}/{repo_id}/resolve/main/{remote_path}");
-    let mut request = client.get(url);
-    if let Some(token) = token {
-        request = request.bearer_auth(token);
-    }
     let response = tokio::select! {
         () = cancel.cancelled() => bail!("Download cancelled"),
-        response = request.send_checked() => response?,
+        response = super::hf_discovery::get_following_redirects_safe(client, &url, token) => response?,
     };
-    let response = response.error_for_status()?;
     let mut file = tokio::fs::File::create(temp)
         .await
         .with_context(|| format!("could not create {}", temp.display()))?;

@@ -5,6 +5,7 @@ mod jobs;
 pub mod kernel;
 mod persist;
 pub mod state;
+mod state_models;
 pub mod theme;
 mod tick;
 use crate::{

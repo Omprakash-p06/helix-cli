@@ -15,6 +15,7 @@ mod header;
 mod icons;
 mod inspector;
 mod model_tray;
+mod model_tray_rows;
 mod offload_advanced;
 mod offload_panel;
 use icons::icon;

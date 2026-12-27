@@ -28,13 +28,17 @@ const EXCLUDED_NAME_PARTS: &[&str] = &[
     "bark",
 ];
 
-fn is_gated(entry: &Value) -> bool {
+pub(crate) fn is_gated_entry(entry: &Value) -> bool {
     match entry.get("gated") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => false,
         Some(Value::Bool(true)) => true,
         Some(Value::String(s)) => !s.is_empty() && !s.eq_ignore_ascii_case("false"),
         _ => true,
     }
+}
+
+fn is_gated(entry: &Value) -> bool {
+    is_gated_entry(entry)
 }
 
 fn is_non_chat_or_vision_only(entry: &Value, repo_id: &str) -> bool {
