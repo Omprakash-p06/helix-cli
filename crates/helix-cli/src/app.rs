@@ -280,6 +280,10 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
                 commands::daemon::run(args).await?;
                 return Ok(());
             }
+            cli::Command::McpServe(args) => {
+                commands::mcp::run(args).await?;
+                return Ok(());
+            }
             cli::Command::Review(args) => {
                 let exit_code = commands::review::run(args).await?;
                 if exit_code != 0 {

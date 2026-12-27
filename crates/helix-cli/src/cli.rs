@@ -2,7 +2,7 @@
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::cli_parity_args::{DaemonArgs, OffloadArgs, RuntimeArgs};
+use crate::cli_parity_args::{DaemonArgs, McpServeArgs, OffloadArgs, RuntimeArgs};
 use crate::tui::api::TuiLayoutMode;
 
 /// Helix CLI: a local-first AI agent orchestrator.
@@ -50,6 +50,8 @@ pub enum Command {
     Runtime(RuntimeArgs),
     /// Run the local OpenAI-compatible proxy daemon (`127.0.0.1:10101`).
     Daemon(DaemonArgs),
+    /// Run a stdio JSON-RPC 2.0 MCP server exposing repo, web, and Git tools.
+    McpServe(McpServeArgs),
     /// Diagnose hardware, catalog, and runtime health.
     Doctor(DoctorArgs),
     /// Review the diff between two refs and optionally post it to a PR.

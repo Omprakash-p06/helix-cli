@@ -6,6 +6,7 @@ pub mod config;
 pub mod context;
 pub mod daemon;
 pub mod eval;
+pub mod mcp;
 pub mod model_hub;
 pub mod network;
 pub mod runtime;

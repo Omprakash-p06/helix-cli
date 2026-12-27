@@ -134,6 +134,15 @@ pub struct DaemonArgs {
     pub admin_token: Option<String>,
 }
 
+/// Arguments for `helix-agent mcp-serve`.
+#[derive(Debug, Args)]
+pub struct McpServeArgs {
+    /// Allow mutating Git tools (`git_commit_flow`, `git_branch_flow`, `git_remote_and_reset`).
+    /// Denied by default for fail-closed safety.
+    #[arg(long)]
+    pub allow_mutating: bool,
+}
+
 /// Parse an `on`/`off` CLI toggle string.
 pub fn parse_on_off(raw: &str) -> Option<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {
