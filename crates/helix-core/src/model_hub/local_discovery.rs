@@ -9,6 +9,7 @@ use crate::network::CheckedRequest;
 
 /// Well-known local OpenAI-compatible inference server endpoints.
 pub const LOCAL_SERVER_ENDPOINTS: &[(&str, &str)] = &[
+    ("helix-daemon", "http://127.0.0.1:10101"),
     ("Magnitude", "http://127.0.0.1:10100"),
     ("llama-server", "http://127.0.0.1:8080"),
     ("Ollama", "http://127.0.0.1:11434"),
@@ -98,15 +99,27 @@ pub async fn discover_models_from_endpoints(endpoints: &[(&str, &str)]) -> Vec<L
     out
 }
 
-/// Concurrently discover live models across Magnitude, llama-server, Ollama, and LM Studio.
+/// Concurrently discover live models across helix-daemon, Magnitude, llama-server, Ollama, and LM Studio.
 pub async fn discover_local_models() -> Vec<LocalServerModel> {
+    discover_local_models_excluding(None).await
+}
+
+/// Discover live local models while skipping `exclude_endpoint` (prevents `helix daemon` self-discovery).
+pub async fn discover_local_models_excluding(
+    exclude_endpoint: Option<&str>,
+) -> Vec<LocalServerModel> {
+    let excluded = exclude_endpoint.map(|e| e.trim().trim_end_matches('/'));
     let mut endpoints: Vec<(&str, String)> = LOCAL_SERVER_ENDPOINTS
         .iter()
+        .filter(|(_, url)| excluded != Some(url.trim_end_matches('/')))
         .map(|&(name, url)| (name, url.to_string()))
         .collect();
     if let Ok(custom) = std::env::var("HELIX_RUNTIME_URL") {
         let trimmed = custom.trim().trim_end_matches('/').to_string();
-        if !trimmed.is_empty() && !endpoints.iter().any(|(_, u)| u == &trimmed) {
+        if !trimmed.is_empty()
+            && excluded != Some(trimmed.as_str())
+            && !endpoints.iter().any(|(_, u)| u == &trimmed)
+        {
             endpoints.insert(0, ("Custom", trimmed));
         }
     }

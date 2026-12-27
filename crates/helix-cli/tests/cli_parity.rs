@@ -24,7 +24,6 @@ fn sample_hw() -> HardwareProfile {
         vram_gb: 4.0,
         free_disk_gb: 80.0,
         on_battery: false,
-        gpu_name: Some("RTX 3050 4GB".to_string()),
     }
 }
 
@@ -47,12 +46,7 @@ fn parse_tree_quants_handles_standard_ternary_and_skips_mmproj() {
         .iter()
         .find(|e| e.quant == "TQ1_G")
         .expect("TQ1_G row");
-    assert!(
-        tq1.compat_note
-            .as_deref()
-            .unwrap_or("")
-            .contains("ternary")
-    );
+    assert!(tq1.compat_note.as_deref().unwrap_or("").contains("ternary"));
     assert_eq!(
         tq1.pull_command,
         "helix-agent models pull unsloth/Qwen3.5-4B-GGUF:TQ1_G"
@@ -64,10 +58,18 @@ fn parse_tree_quants_handles_standard_ternary_and_skips_mmproj() {
         .expect("Q4_K_M row");
     assert_eq!(q4.fit_mode, FitMode::FullGpu);
 
-    let with_aux =
-        parse_tree_quants("unsloth/Qwen3.5-4B-GGUF", &tree, &hw, IncludeAux::IncludeAll);
+    let with_aux = parse_tree_quants(
+        "unsloth/Qwen3.5-4B-GGUF",
+        &tree,
+        &hw,
+        IncludeAux::IncludeAll,
+    );
     assert_eq!(with_aux.len(), 4);
-    assert!(with_aux.iter().any(|e| e.is_auxiliary && e.filename.contains("mmproj")));
+    assert!(
+        with_aux
+            .iter()
+            .any(|e| e.is_auxiliary && e.filename.contains("mmproj"))
+    );
 }
 
 #[test]

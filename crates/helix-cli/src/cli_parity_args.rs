@@ -105,6 +105,35 @@ pub enum RuntimeAction {
     },
 }
 
+/// Arguments for `helix-agent daemon`.
+#[derive(Debug, Args)]
+pub struct DaemonArgs {
+    /// Loopback bind host (default: `127.0.0.1`).
+    #[arg(long, default_value = "127.0.0.1")]
+    pub host: String,
+    /// Bind port (defaults to `HELIX_DAEMON_PORT` or `10101`).
+    #[arg(long)]
+    pub port: Option<u16>,
+    /// Explicit upstream OpenAI-compatible base URL (e.g. `http://127.0.0.1:8080`).
+    #[arg(long)]
+    pub upstream: Option<String>,
+    /// Enable strict byte-transparent `--eval-gateway` mode with scoped trial keys and JSONL logging.
+    #[arg(long)]
+    pub eval_gateway: bool,
+    /// Path to append verbatim `transactions.jsonl` records in eval-gateway mode.
+    #[arg(long)]
+    pub transactions_log: Option<std::path::PathBuf>,
+    /// Default per-key total token budget cap in eval-gateway mode.
+    #[arg(long)]
+    pub max_tokens_per_key: Option<u64>,
+    /// Default per-key USD budget cap in eval-gateway mode.
+    #[arg(long)]
+    pub max_usd_per_key: Option<f64>,
+    /// Admin bearer token protecting `POST /admin/keys` (or set `HELIX_DAEMON_ADMIN_TOKEN`).
+    #[arg(long)]
+    pub admin_token: Option<String>,
+}
+
 /// Parse an `on`/`off` CLI toggle string.
 pub fn parse_on_off(raw: &str) -> Option<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {

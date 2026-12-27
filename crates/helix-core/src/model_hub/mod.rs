@@ -40,7 +40,7 @@ pub use hf_quants_list::{
 };
 pub use local_discovery::{
     LOCAL_SERVER_ENDPOINTS, LocalServerModel, discover_local_models,
-    discover_models_from_endpoints, parse_v1_models_response,
+    discover_local_models_excluding, discover_models_from_endpoints, parse_v1_models_response,
 };
 pub use offload::{
     BackendPreference, KvQuant, LoadMode, MagnitudeAvailability, ModelSpec, MoeOffloadMode,

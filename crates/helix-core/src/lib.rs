@@ -4,6 +4,7 @@ pub mod agent_core;
 pub mod audit;
 pub mod config;
 pub mod context;
+pub mod daemon;
 pub mod eval;
 pub mod model_hub;
 pub mod network;

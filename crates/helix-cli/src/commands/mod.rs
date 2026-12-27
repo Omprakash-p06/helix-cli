@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod chat;
+pub mod daemon;
 pub mod doctor;
 pub mod models;
 pub mod models_offload;
