@@ -1,13 +1,12 @@
 //! Minimal HTTP/1.1 + SSE proxy server for `helix daemon`.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
@@ -17,17 +16,8 @@ use crate::network::CheckedRequest;
 use super::eval_gateway::{
     GatewayRejection, TransactionRecord, append_transaction, extract_usage_tokens,
 };
+use super::http::{HttpRequest, extract_bearer, read_http_request, write_json};
 use super::{DaemonMode, DaemonState};
-
-const MAX_HEADER_BYTES: usize = 16 * 1024;
-const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
-
-struct HttpRequest {
-    method: String,
-    path: String,
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
-}
 
 pub(super) async fn accept_loop(
     listener: TcpListener,
@@ -321,13 +311,6 @@ async fn resolve_upstream(state: &DaemonState) -> Option<String> {
         .map(|m| m.endpoint)
 }
 
-fn extract_bearer(headers: &HashMap<String, String>) -> Option<&str> {
-    let auth = headers.get("authorization")?;
-    auth.strip_prefix("Bearer ")
-        .or_else(|| auth.strip_prefix("bearer "))
-        .map(str::trim)
-}
-
 fn transport_tag(status: u16) -> Option<String> {
     if status == 429 {
         Some("rate_limited_429".to_string())
@@ -340,64 +323,4 @@ fn transport_tag(status: u16) -> Option<String> {
 
 fn millis_u64(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
-async fn write_json(stream: &mut TcpStream, status: u16, reason: &str, body: &Value) {
-    let payload = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
-    let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
-    );
-    drop(stream.write_all(head.as_bytes()).await);
-    drop(stream.write_all(&payload).await);
-}
-
-async fn read_http_request(stream: &mut TcpStream) -> Option<HttpRequest> {
-    let mut buf = Vec::with_capacity(1024);
-    let mut tmp = [0u8; 2048];
-    let header_end = loop {
-        let n = stream.read(&mut tmp).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos + 4;
-        }
-        if buf.len() > MAX_HEADER_BYTES {
-            return None;
-        }
-    };
-    let head_str = std::str::from_utf8(&buf[..header_end]).ok()?;
-    let mut lines = head_str.split("\r\n");
-    let first = lines.next()?;
-    let mut parts = first.split_whitespace();
-    let method = parts.next()?.to_string();
-    let path = parts.next()?.to_string();
-    let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        }
-    }
-    let content_len = headers
-        .get("content-length")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(MAX_BODY_BYTES);
-    let mut body = buf[header_end..].to_vec();
-    while body.len() < content_len {
-        let n = stream.read(&mut tmp).await.ok()?;
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&tmp[..n]);
-    }
-    body.truncate(content_len);
-    Some(HttpRequest {
-        method,
-        path,
-        headers,
-        body,
-    })
 }

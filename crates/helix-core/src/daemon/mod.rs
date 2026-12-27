@@ -1,6 +1,7 @@
 //! Local proxy daemon (`127.0.0.1:10101`) with VRAM runtime lock and `--eval-gateway` passthrough.
 
 pub mod eval_gateway;
+mod http;
 mod server;
 
 use std::net::SocketAddr;
