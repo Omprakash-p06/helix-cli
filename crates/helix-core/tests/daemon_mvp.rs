@@ -46,7 +46,13 @@ async fn spawn_mock_upstream() -> (String, Arc<Mutex<Vec<String>>>, tokio::task:
                 } else {
                     let payload = json!({
                         "id": "chatcmpl-test",
-                        "choices": [{ "message": { "role": "assistant", "content": "pong" } }],
+                        "choices": [{
+                            "message": {
+                                "role": "assistant",
+                                "reasoning_content": "thinking step",
+                                "content": "pong"
+                            }
+                        }],
                         "usage": { "prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30 }
                     })
                     .to_string();
@@ -212,6 +218,10 @@ async fn daemon_eval_gateway_enforces_trial_keys_budget_429_log_and_byte_passthr
     assert_eq!(rec["http_status"], 200);
     assert_eq!(rec["total_tokens"], 30);
     assert_eq!(rec["request"]["custom_flag"], 123);
+    assert_eq!(
+        rec["response"]["choices"][0]["message"]["reasoning_content"],
+        "thinking step"
+    );
 
     daemon.shutdown().await.expect("shutdown");
     mock_task.abort();

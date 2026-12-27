@@ -218,6 +218,54 @@ fn estimate_tok_s(fit: FitMode, size_gb: f32) -> f32 {
     base.min(160.0)
 }
 
+const DEFAULT_PULL_PRIORITY: &[&str] = &[
+    "Q4_K_M",
+    "UD-Q4_K_XL",
+    "UD-Q4_K_M",
+    "Q5_K_M",
+    "Q4_K_S",
+    "IQ4_XS",
+    "Q3_K_M",
+    "Q6_K",
+    "Q8_0",
+];
+
+/// Pick the recommended default `Pull command:` entry.
+///
+/// Prefers the best-fitting standard quantization (without a patched/custom-runtime
+/// compatibility warning such as `TQ1_G`) while falling back to the first non-auxiliary
+/// file if every quantization carries a warning.
+pub fn recommended_pull_entry(entries: &[QuantFileEntry]) -> Option<&QuantFileEntry> {
+    let standard: Vec<&QuantFileEntry> = entries
+        .iter()
+        .filter(|e| !e.is_auxiliary && e.compat_note.is_none())
+        .collect();
+    let pool = if standard.is_empty() {
+        entries
+            .iter()
+            .filter(|e| !e.is_auxiliary)
+            .collect::<Vec<_>>()
+    } else {
+        standard
+    };
+    let fitting: Vec<&QuantFileEntry> = pool
+        .iter()
+        .copied()
+        .filter(|e| e.fit_mode != FitMode::TooLarge)
+        .collect();
+    let candidates = if fitting.is_empty() { pool } else { fitting };
+    for &wanted in DEFAULT_PULL_PRIORITY {
+        if let Some(found) = candidates
+            .iter()
+            .copied()
+            .find(|e| e.quant.eq_ignore_ascii_case(wanted))
+        {
+            return Some(found);
+        }
+    }
+    candidates.into_iter().next()
+}
+
 /// Fetch `/api/models/<repo_id>/tree/main?recursive=true` from Hugging Face and classify each `.gguf`.
 pub async fn fetch_repo_quant_files(
     repo_id: &str,

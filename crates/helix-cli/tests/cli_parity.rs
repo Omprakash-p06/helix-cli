@@ -11,7 +11,7 @@ use helix_cli::commands::models_search::{
 use helix_cli::commands::runtime::wait_for_loopback_health;
 use helix_core::model_hub::{
     BackendPreference, FitMode, HardwareProfile, IncludeAux, KvQuant, LoadMode, MoeOffloadMode,
-    OffloadConfig, OffloadPreset, OffloadStore, parse_tree_quants,
+    OffloadConfig, OffloadPreset, OffloadStore, parse_tree_quants, recommended_pull_entry,
 };
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -69,6 +69,34 @@ fn parse_tree_quants_handles_standard_ternary_and_skips_mmproj() {
         with_aux
             .iter()
             .any(|e| e.is_auxiliary && e.filename.contains("mmproj"))
+    );
+
+    // Loyal-Puli with smaller TQ1_G (patched-runtime warning) + Q4_K_M:
+    // TQ1_G stays listed at the top with its compatibility note, but default pull recommends Q4_K_M.
+    let puli_tree = json!([
+        { "path": "Loyal-Puli-1.5-30B-TQ1_G.gguf", "size": 6_200_000_000_u64 },
+        { "path": "Loyal-Puli-1.5-30B-Q4_K_M.gguf", "size": 17_800_000_000_u64 },
+        { "path": "Loyal-Puli-1.5-30B-Q8_0.gguf", "size": 31_000_000_000_u64 }
+    ]);
+    let puli = parse_tree_quants(
+        "user/Loyal-Puli-1.5-30B-GGUF",
+        &puli_tree,
+        &hw,
+        IncludeAux::MainOnly,
+    );
+    assert_eq!(puli[0].quant, "TQ1_G");
+    assert!(
+        puli[0]
+            .compat_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("ternary")
+    );
+    let rec = recommended_pull_entry(&puli).expect("recommended pull");
+    assert_eq!(rec.quant, "Q4_K_M");
+    assert_eq!(
+        rec.pull_command,
+        "helix-agent models pull user/Loyal-Puli-1.5-30B-GGUF:Q4_K_M"
     );
 }
 

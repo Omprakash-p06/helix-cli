@@ -83,3 +83,35 @@ async fn mcp_stdio_initialize_list_git_inspect_and_fail_closed_mutation() {
         .unwrap_or("");
     assert!(err_text.contains("--allow-mutating"));
 }
+
+#[tokio::test]
+async fn mcp_stdio_strips_utf8_bom_and_skips_blank_lines() {
+    let server = McpServer::new(McpServerConfig::default());
+    let (mut client_in, server_in) = tokio::io::duplex(4096);
+    let (server_out, mut client_out) = tokio::io::duplex(8192);
+
+    let srv_task =
+        tokio::spawn(
+            async move { serve_stdio(&server, BufReader::new(server_in), server_out).await },
+        );
+
+    // Simulate PowerShell UTF-8 BOM + CRLF + keepalive blank lines.
+    let raw = "\u{FEFF}{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\r\n\r\n   \r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\r\n";
+    client_in.write_all(raw.as_bytes()).await.expect("write");
+    drop(client_in);
+
+    let mut raw_out = String::new();
+    client_out.read_to_string(&mut raw_out).await.expect("read");
+    srv_task.await.expect("join").expect("serve_stdio");
+
+    let responses: Vec<Value> = raw_out
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).expect("valid json-rpc"))
+        .collect();
+    assert_eq!(responses.len(), 2);
+    assert_eq!(responses[0]["id"], 1);
+    assert!(responses[0].get("error").is_none());
+    assert_eq!(responses[0]["result"]["serverInfo"]["name"], "helix-mcp");
+    assert_eq!(responses[1]["id"], 2);
+    assert_eq!(responses[1]["result"], json!({}));
+}

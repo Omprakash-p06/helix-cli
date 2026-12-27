@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use helix_core::model_hub::governor::HardwareGovernor;
-use helix_core::model_hub::{IncludeAux, fetch_repo_quant_files};
+use helix_core::model_hub::{IncludeAux, fetch_repo_quant_files, recommended_pull_entry};
 use serde_json::json;
 
 use super::models::Output;
@@ -44,7 +44,7 @@ pub(super) async fn quants(repo_id: &str, include_aux: IncludeAux, output: Outpu
             note,
         );
     }
-    if let Some(best) = entries.iter().find(|e| !e.is_auxiliary) {
+    if let Some(best) = recommended_pull_entry(&entries) {
         println!("\nPull command: {}", best.pull_command);
     }
     Ok(())

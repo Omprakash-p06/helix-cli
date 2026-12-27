@@ -36,7 +36,7 @@ pub use hf_discovery::{
 };
 pub use hf_quants_list::{
     IncludeAux, QuantFileEntry, detect_any_quant_tag, fetch_repo_quant_files, parse_tree_quants,
-    quant_compat_note,
+    quant_compat_note, recommended_pull_entry,
 };
 pub use local_discovery::{
     LOCAL_SERVER_ENDPOINTS, LocalServerModel, discover_local_models,

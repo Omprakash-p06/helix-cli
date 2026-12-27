@@ -82,7 +82,8 @@ impl McpServer {
 
     /// Process one line-delimited JSON-RPC 2.0 request frame. Returns `None` for notifications.
     pub async fn handle_line(&self, line: &str) -> Option<Value> {
-        let trimmed = line.trim();
+        let without_bom = line.strip_prefix('\u{FEFF}').unwrap_or(line);
+        let trimmed = without_bom.trim();
         if trimmed.is_empty() {
             return None;
         }

@@ -184,8 +184,23 @@ impl MagnitudeRuntime {
             _=cancel.cancelled()=>{emit(ChatStreamEvent::Done).await;return Ok(())},
             r=self.client.post(url).json(request).send_checked()=>r?.error_for_status()?,
         };
-        let mut stream = response.bytes_stream().eventsource();
+        let is_json = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.contains("application/json"));
         let mut batch = Vec::new();
+        if is_json {
+            parse_chat_payload(&response.text().await?, &mut batch);
+            for ev in batch.drain(..) {
+                if !emit(ev).await {
+                    return Ok(());
+                }
+            }
+            emit(ChatStreamEvent::Done).await;
+            return Ok(());
+        }
+        let mut stream = response.bytes_stream().eventsource();
         loop {
             let event = tokio::select! {
                 _=cancel.cancelled()=>break,
@@ -195,7 +210,7 @@ impl MagnitudeRuntime {
             if event.data.trim() == "[DONE]" {
                 break;
             }
-            parse_stream_event(&event.data, &mut batch);
+            parse_chat_payload(&event.data, &mut batch);
             for event in batch.drain(..) {
                 if !emit(event).await {
                     return Ok(());
@@ -213,7 +228,9 @@ impl Default for MagnitudeRuntime {
     }
 }
 
-fn parse_stream_event(data: &str, events: &mut Vec<ChatStreamEvent>) {
+/// Parse an OpenAI-compatible SSE chunk (`choices[0].delta`) or non-streaming completion
+/// (`choices[0].message`), routing `reasoning_content` / `reasoning` to [`ChatStreamEvent::Reasoning`].
+pub fn parse_chat_payload(data: &str, events: &mut Vec<ChatStreamEvent>) {
     let Ok(payload) = serde_json::from_str::<Value>(data) else {
         return;
     };
@@ -225,18 +242,21 @@ fn parse_stream_event(data: &str, events: &mut Vec<ChatStreamEvent>) {
         return;
     };
 
-    if let Some(delta) = choice.get("delta") {
-        if let Some(content) = delta.get("content").and_then(Value::as_str)
-            && !content.is_empty()
-        {
-            events.push(ChatStreamEvent::Content(content.to_string()));
-        }
-        if let Some(reasoning) = delta.get("reasoning_content").and_then(Value::as_str)
+    if let Some(obj) = choice.get("delta").or_else(|| choice.get("message")) {
+        if let Some(reasoning) = obj
+            .get("reasoning_content")
+            .or_else(|| obj.get("reasoning"))
+            .and_then(Value::as_str)
             && !reasoning.is_empty()
         {
             events.push(ChatStreamEvent::Reasoning(reasoning.to_string()));
         }
-        if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
+        if let Some(content) = obj.get("content").and_then(Value::as_str)
+            && !content.is_empty()
+        {
+            events.push(ChatStreamEvent::Content(content.to_string()));
+        }
+        if let Some(tool_calls) = obj.get("tool_calls").and_then(Value::as_array) {
             for tool_call in tool_calls {
                 events.push(ChatStreamEvent::ToolCall(tool_call.clone()));
             }

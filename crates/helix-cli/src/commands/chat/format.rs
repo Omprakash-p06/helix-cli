@@ -207,6 +207,17 @@ pub(crate) async fn recover_non_stream(
             .and_then(Value::as_array)
             .and_then(|choices| choices.first())
     {
+        if let Some(reasoning) = choice
+            .get("message")
+            .and_then(|m| m.get("reasoning_content").or_else(|| m.get("reasoning")))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            content.push_str("<think>");
+            content.push_str(reasoning);
+            content.push_str("</think>\n");
+            parsed_any = true;
+        }
         if let Some(message_content) = choice
             .get("message")
             .and_then(|message| message.get("content"))

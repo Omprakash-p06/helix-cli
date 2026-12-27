@@ -33,3 +33,34 @@ async fn oktin_requires_identified_loopback_gateway() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn captures_streaming_and_non_streaming_reasoning_content() {
+    use helix_core::runtime::magnitude::{ChatStreamEvent, parse_chat_payload};
+
+    let mut streamed = Vec::new();
+    parse_chat_payload(
+        r#"{"choices":[{"delta":{"reasoning_content":"step 1","content":"answer"}}]}"#,
+        &mut streamed,
+    );
+    assert_eq!(
+        streamed,
+        vec![
+            ChatStreamEvent::Reasoning("step 1".to_string()),
+            ChatStreamEvent::Content("answer".to_string()),
+        ]
+    );
+
+    let mut non_streamed = Vec::new();
+    parse_chat_payload(
+        r#"{"choices":[{"message":{"reasoning_content":"deep thought","content":"final"}}]}"#,
+        &mut non_streamed,
+    );
+    assert_eq!(
+        non_streamed,
+        vec![
+            ChatStreamEvent::Reasoning("deep thought".to_string()),
+            ChatStreamEvent::Content("final".to_string()),
+        ]
+    );
+}
