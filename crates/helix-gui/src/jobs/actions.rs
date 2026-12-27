@@ -18,6 +18,28 @@ impl App {
             });
         }
     }
+    pub fn rollback_snapshot(&mut self, snapshot_id: String) {
+        let Some(j) = &self.jobs else { return };
+        let bus = j.bus.clone();
+        j.rt.spawn(async move {
+            let snap = snapshot_id.to_owned();
+            let res = tokio::task::spawn_blocking(move || {
+                bridge::snapshot_store::restore_file_snapshot(&snap)
+            })
+            .await;
+            match res {
+                Ok(Ok(_)) => {
+                    bus.send(Event::Chat(RuntimeUiEvent::RepoChanged)).await;
+                }
+                Ok(Err(err)) => {
+                    bus.send(Event::Failure(err)).await;
+                }
+                Err(err) => {
+                    bus.send(Event::Failure(err.to_string())).await;
+                }
+            }
+        });
+    }
     pub fn submit(&mut self, tx: &mut rune::Tx) {
         let prompt = self.filters.draft.text.trim().to_owned();
         if self.overlays.top().is_some() {

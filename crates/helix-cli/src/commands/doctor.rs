@@ -1,10 +1,10 @@
 //! `helix doctor`: environment, catalog, and runtime health checks.
 
 use anyhow::Result;
-use helix_core::model_hub::{ModelCatalog, governor::HardwareGovernor};
+use helix_core::model_hub::{LlamaFlagSupport, ModelCatalog, governor::HardwareGovernor};
 use helix_core::runtime::{
-    LLAMA_SERVER_BIN, MagnitudeRuntime, ProbeReport, ToolCalling, detect_existing_endpoint,
-    find_runtime_binary, install_llama_server, verify_tool_calling,
+    LLAMA_SERVER_BIN, MAGNITUDE_BIN, MagnitudeRuntime, ProbeReport, ToolCalling,
+    detect_existing_endpoint, find_runtime_binary, install_llama_server, verify_tool_calling,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -130,6 +130,12 @@ pub async fn run(args: DoctorArgs) -> Result<i32> {
         }
     }
 
+    if let Some(target_rt) = args.runtime.as_deref() {
+        checks.push(check_runtime_backend(target_rt).await);
+    } else if let Some(llama_path) = find_runtime_binary(LLAMA_SERVER_BIN) {
+        checks.push(check_llama_modern_flags(&llama_path).await);
+    }
+
     checks.push(Check::new(
         "runtime",
         if healthy { Status::Ok } else { Status::Fail },
@@ -215,4 +221,85 @@ fn overall_exit_code(checks: &[Check]) -> i32 {
 
 fn model_name_hint() -> String {
     std::env::var("HELIX_MODEL_NAME").unwrap_or_else(|_| "local-model".to_string())
+}
+
+async fn check_llama_modern_flags(llama_path: &std::path::Path) -> Check {
+    let help = tokio::process::Command::new(llama_path)
+        .arg("--help")
+        .output()
+        .await
+        .ok()
+        .map(|o| {
+            format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            )
+        })
+        .unwrap_or_default();
+    let flags = LlamaFlagSupport::from_help_text(&help);
+    if flags.moe_cache_fit && flags.load_mode_dio && flags.cache_disk {
+        Check::new(
+            "llama_flags",
+            Status::Ok,
+            format!(
+                "{} supports modern 3-tier offload flags (--moe-cache-fit, -lm dio, -cdisk)",
+                llama_path.display()
+            ),
+        )
+    } else {
+        Check::new(
+            "llama_flags",
+            Status::Warn,
+            format!(
+                "{} is missing modern 3-tier flags (--moe-cache-fit / -lm dio / -cdisk); upgrade llama.cpp to >= b13563 via `helix-agent doctor --install-runtime`",
+                llama_path.display()
+            ),
+        )
+    }
+}
+
+async fn check_runtime_backend(target: &str) -> Check {
+    match target {
+        "llamacpp" => match find_runtime_binary(LLAMA_SERVER_BIN) {
+            Some(p) => check_llama_modern_flags(&p).await,
+            None => Check::new(
+                "backend",
+                Status::Warn,
+                "llama-server not found; run `helix-agent doctor --install-runtime` (requires modern >= b13563 for --moe-cache-fit, -lm dio, -cdisk) or set HELIX_LLAMA_SERVER",
+            ),
+        },
+        "magnitude" => match find_runtime_binary(MAGNITUDE_BIN) {
+            Some(p) => Check::new(
+                "backend",
+                Status::Ok,
+                format!(
+                    "magnitude found at {} (default endpoint :10100)",
+                    p.display()
+                ),
+            ),
+            None => Check::new(
+                "backend",
+                Status::Warn,
+                "magnitude not found on PATH; install magnitude or set HELIX_MAGNITUDE_BIN (serves on :10100)",
+            ),
+        },
+        "oktin" => match find_runtime_binary("oktin") {
+            Some(p) => Check::new(
+                "backend",
+                Status::Ok,
+                format!("oktin found at {}", p.display()),
+            ),
+            None => Check::new(
+                "backend",
+                Status::Warn,
+                "oktin not found on PATH; install oktin or set HELIX_OKTIN_BIN",
+            ),
+        },
+        other => Check::new(
+            "backend",
+            Status::Warn,
+            format!("unknown runtime '{other}'"),
+        ),
+    }
 }

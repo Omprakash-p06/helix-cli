@@ -207,6 +207,22 @@ fn models(s: &mut App) {
                 m.rows.push(row);
             }
         }
+        m.remote.results.push(ModelRow {
+            name: "unsloth/Gemma-4-9B-GGUF".into(),
+            quant: "Q4_K_M".into(),
+            size: 5.4,
+            fit: "Hybrid",
+            fit_mode: helix_core::model_hub::FitMode::HybridRam,
+            arch_badge: Some("128K".into()),
+            speed: 24.0,
+            measured: false,
+            code: 0.85,
+            math: 0.80,
+            trending: true,
+            action: "Pull",
+            local_path: None,
+        });
+        m.error = "403 Gated repo — set HF_TOKEN".into();
     }
 }
 
@@ -237,6 +253,13 @@ fn git_and_web(s: &mut App) {
         unavailable: false,
         quality: Some("Fit Markdown · Q 0.94".into()),
     };
+    t.cards.push(Card {
+        name: "write_file".into(),
+        target: "crates/helix-core/src/tools/git/commit.rs".into(),
+        snapshot_id: Some("file-snap-1766760001".into()),
+        state: "Completed",
+        output: "Wrote 215 lines".into(),
+    });
     t.cards.push(Card {
         name: "git_commit_flow".into(),
         target: "commit  feat(git): add 6-tool local-LLM Git suite".into(),

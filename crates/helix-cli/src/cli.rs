@@ -90,6 +90,10 @@ pub struct DoctorArgs {
     #[arg(long)]
     pub install_runtime: bool,
 
+    /// Check path detection and verified setup guidance for a specific runtime backend.
+    #[arg(long, value_name = "BACKEND", value_parser = ["llamacpp", "magnitude", "oktin"])]
+    pub runtime: Option<String>,
+
     /// Emit machine-readable JSON.
     #[arg(long)]
     pub json: bool,

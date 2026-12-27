@@ -152,6 +152,8 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                 assert!(content.contains("Synced 2h ago"));
                 assert!(content.contains("Active / Local Servers"));
                 assert!(content.contains("MoE 32x2 · 262K"));
+                assert!(content.contains("Hugging Face Results"));
+                assert!(content.contains("HF_TOKEN"));
                 assert!(!content.contains("Too Large"));
                 let panel = rect(&first, "filter-panel");
                 assert!(!panel.is_null(), "missing model tray panel");
@@ -173,6 +175,8 @@ fn workstation_geometry_and_interactions() -> Result<()> {
             "git_and_web_tools" => {
                 assert!(content.contains("git_commit_flow"));
                 assert!(content.contains("git-snap-dceb31f-1766760000"));
+                assert!(content.contains("Rollback Snapshot"));
+                assert!(!rect(&first, "rollback-1-0").is_null());
                 assert!(content.contains("Fit Markdown"));
                 assert!(content.contains("rfc-editor.org"));
                 assert!(!rect(&first, "approve").is_null());

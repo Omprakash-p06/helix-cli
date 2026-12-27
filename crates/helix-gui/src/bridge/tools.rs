@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) const ACTIVE_GUI_TOOLS: &[&str] = &[
     "read_file",
     "write_file",
+    "run_terminal_command",
     "git_inspect",
     "git_diff",
     "git_search",
@@ -81,7 +82,16 @@ pub(super) async fn execute_gui_tool(
     }
 
     let mutating_git = is_mutating_git_tool(&name, &args);
-    let snapshot_id = if mutating_git || name == "write_file" {
+    let snapshot_id = if name == "write_file" {
+        let root = repo_root.to_path_buf();
+        let args_copy = args.clone();
+        tokio::task::spawn_blocking(move || {
+            super::snapshot_store::capture_file_snapshot(&root, &args_copy)
+                .unwrap_or_else(|| capture_pre_snapshot(&root))
+        })
+        .await
+        .ok()
+    } else if mutating_git || name == "run_terminal_command" {
         let root = repo_root.to_path_buf();
         tokio::task::spawn_blocking(move || capture_pre_snapshot(&root))
             .await
@@ -165,7 +175,7 @@ pub(super) async fn execute_gui_tool(
         drop(tx.send(RuntimeUiEvent::ResearchProgress(banner)).await);
     }
 
-    if result.success && mutating_git {
+    if result.success && (mutating_git || name == "write_file" || name == "run_terminal_command") {
         drop(tx.send(RuntimeUiEvent::RepoChanged).await);
     }
 

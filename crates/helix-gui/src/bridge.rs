@@ -2,6 +2,7 @@ mod approval;
 mod coalescer;
 pub mod research;
 mod sampling;
+pub mod snapshot_store;
 mod tools;
 
 use crate::state::{TurnRecord, WorkspaceRepo};

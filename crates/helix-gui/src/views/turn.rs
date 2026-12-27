@@ -253,6 +253,24 @@ pub fn view(s: &App, p: Pal, i: usize, t: &TurnRecord) -> El {
                 label("View diff", p.link)
                     .on_press(move |s: &mut App| s.open_file(target.to_owned())),
             )
+        } else if card.state == "Completed"
+            && let Some(snap) = &card.snapshot_id
+        {
+            let snap_id = snap.to_owned();
+            tool = tool.child(
+                row().gap(10.).child(
+                    el().key(format!("rollback-{i}-{j}"))
+                        .role("button")
+                        .label("Rollback Snapshot")
+                        .fill(p.card)
+                        .border(1., p.border)
+                        .radius(6.)
+                        .px(9.)
+                        .py(4.)
+                        .child(label("Rollback Snapshot", p.amber))
+                        .on_press(move |s: &mut App| s.rollback_snapshot(snap_id.to_owned())),
+                ),
+            )
         } else if !card.output.is_empty() {
             tool = tool.child(
                 label(
