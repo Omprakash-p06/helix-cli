@@ -5,9 +5,10 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use helix_core::model_hub::ranker::rank_catalog;
 use helix_core::model_hub::{
-    ForceSync, ModelCatalog, ModelRecord, fetch_orchestration_spec, fetch_trending_models,
-    governor::HardwareGovernor, hf_token, read_curated_seed_file, remote_catalog_url,
-    sync_catalog_with_discovery, sync_remote_manifest, write_seed_manifest_file,
+    ForceSync, IncludeAux, ModelCatalog, ModelRecord, fetch_orchestration_spec,
+    fetch_trending_models, governor::HardwareGovernor, hf_token, read_curated_seed_file,
+    remote_catalog_url, sync_catalog_with_discovery, sync_remote_manifest,
+    write_seed_manifest_file,
 };
 use helix_core::network::CheckedRequest;
 use serde_json::{Value, json};
@@ -21,7 +22,7 @@ const DEFAULT_RUNTIME_URL: &str = "http://127.0.0.1:10100";
 
 /// Output format for a `helix models` command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Output {
+pub enum Output {
     Human,
     Json,
 }
@@ -61,6 +62,18 @@ pub async fn run(args: ModelsArgs) -> Result<()> {
             search(&query, locality, pull_opt, output).await
         }
         ModelsAction::Inspect { repo_id } => inspect(&repo_id, output).await,
+        ModelsAction::Quants {
+            repo_id,
+            include_aux,
+        } => {
+            let aux = if include_aux {
+                IncludeAux::IncludeAll
+            } else {
+                IncludeAux::MainOnly
+            };
+            super::models_quants::quants(&repo_id, aux, output).await
+        }
+        ModelsAction::Offload(offload_args) => super::models_offload::run(offload_args, output),
         ModelsAction::Pull { repo_id, quant } => pull(&repo_id, quant.as_deref(), output).await,
         ModelsAction::Plan { model, preset } => plan_model(&model, &preset, output),
         ModelsAction::GenerateSeed { out, min_models } => {

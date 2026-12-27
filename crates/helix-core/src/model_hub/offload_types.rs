@@ -50,6 +50,17 @@ pub enum BackendPreference {
 }
 
 impl BackendPreference {
+    /// Parse CLI backend token (`auto`, `llamacpp`, `magnitude`, `oktin`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "llamacpp" | "llama" | "llama-server" | "llama_cpp" => Some(Self::LlamaCpp),
+            "magnitude" => Some(Self::Magnitude),
+            "oktin" => Some(Self::Oktin),
+            _ => None,
+        }
+    }
+
     /// Display name for UI and CLI output.
     pub fn label(self) -> &'static str {
         match self {
@@ -72,6 +83,22 @@ pub enum MoeOffloadMode {
     Disabled,
 }
 
+impl MoeOffloadMode {
+    /// Parse CLI MoE offload token (`autofit`, `cmoe`, `layers:N`, `off`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        let lower = raw.trim().to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("layers:") {
+            return rest.parse::<u32>().ok().map(Self::CpuMoeLayers);
+        }
+        match lower.as_str() {
+            "autofit" | "auto" | "auto_fit" => Some(Self::AutoFit),
+            "cmoe" | "all" | "all_cpu_moe" => Some(Self::AllCpuMoe),
+            "off" | "disabled" | "none" => Some(Self::Disabled),
+            _ => None,
+        }
+    }
+}
+
 /// Model file loading / memory-mapping mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -85,6 +112,18 @@ pub enum LoadMode {
 }
 
 impl LoadMode {
+    /// Parse CLI load-mode token (`auto`, `mmap`, `dio`, `mlock`, `none`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "mmap" => Some(Self::Mmap),
+            "dio" | "direct" | "direct_io" => Some(Self::DirectIo),
+            "mlock" => Some(Self::Mlock),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+
     /// Display label.
     pub fn label(self) -> &'static str {
         match self {
@@ -108,6 +147,16 @@ pub enum KvQuant {
 }
 
 impl KvQuant {
+    /// Parse CLI KV-quant token (`q8_0`, `q4_0`, `f16`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "q8_0" | "q8" => Some(Self::Q8_0),
+            "q4_0" | "q4" => Some(Self::Q4_0),
+            "f16" | "fp16" => Some(Self::F16),
+            _ => None,
+        }
+    }
+
     /// CLI token for `llama-server -ctk/-ctv`.
     pub fn as_flag(self) -> &'static str {
         match self {

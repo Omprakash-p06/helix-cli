@@ -1,9 +1,11 @@
 //! Chat command handlers: the ratatui TUI loop and the plain terminal REPL.
 
 mod format;
+pub mod output_hygiene;
 mod session_loop;
 mod tool_dispatch;
 
+pub use output_hygiene::ShowThinking;
 pub use session_loop::{run_terminal, run_tui};
 
 use std::io::Write;

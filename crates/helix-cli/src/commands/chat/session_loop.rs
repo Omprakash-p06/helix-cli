@@ -11,6 +11,7 @@ use super::format::{
     StreamStatus, compose_assistant_turn, finalize_tool_calls, merge_tool_call_delta,
     parse_sse_choice, recover_non_stream,
 };
+use super::output_hygiene::{ShowThinking, emit_thinking_to_stderr, split_thinking_and_answer};
 use super::tool_dispatch::{RouteOutcome, execute_tool_calls, route_input, run_tui_turn};
 use super::{
     TurnContext, flush_stdout, handle_system_command, send_context_snapshot, send_event,
@@ -116,6 +117,7 @@ pub async fn run_terminal(
     app: &mut App,
     mut initial_prompt: Option<String>,
     session_mode: SessionMode,
+    show_thinking: ShowThinking,
 ) -> anyhow::Result<()> {
     let mut messages = Vec::new();
     sync_system_prompt_message(&mut messages, &app.system_prompt);
@@ -170,15 +172,15 @@ pub async fn run_terminal(
 
         match route_input(app, &user_input).await {
             RouteOutcome::Deterministic { tool_name, output } => {
-                println!(
+                eprintln!(
                     "\u{001b}[36m[Routing] Executing deterministic tool '{tool_name}' directly...\u{001b}[0m"
                 );
                 println!("{output}");
                 continue;
             }
             RouteOutcome::Offline { reason } => {
-                println!("\u{001b}[33m[Tool-Only Mode] {reason} (model offline).\u{001b}[0m");
-                println!(
+                eprintln!("\u{001b}[33m[Tool-Only Mode] {reason} (model offline).\u{001b}[0m");
+                eprintln!(
                     "[Fallback] Use deterministic slash-commands (/diagnose, /status, /tools) or start the model backend."
                 );
                 continue;
@@ -188,7 +190,7 @@ pub async fn run_terminal(
 
         messages.push(user_message(user_input));
         let mut ctx = TurnContext::new(app);
-        run_terminal_turn(&mut ctx, &mut messages, session_mode).await;
+        run_terminal_turn(&mut ctx, &mut messages, session_mode, show_thinking).await;
     }
 
     if let Some(ref mut editor) = rl {
@@ -225,6 +227,7 @@ async fn run_terminal_turn(
     ctx: &mut TurnContext<'_>,
     messages: &mut Vec<ChatMessage>,
     session_mode: SessionMode,
+    show_thinking: ShowThinking,
 ) {
     let base_temperature: f64 = if ctx.server_flavor == ServerFlavor::KoboldCpp {
         0.05
@@ -236,12 +239,12 @@ async fn run_terminal_turn(
 
     loop {
         if round_trip_counter >= 20 {
-            println!("\n[Rust Orchestrator] Safety exit: exceeded 20 action rounds.");
+            eprintln!("\n[Rust Orchestrator] Safety exit: exceeded 20 action rounds.");
             break;
         }
         round_trip_counter += 1;
         if session_mode.is_eval() {
-            println!("\n\u{001b}[2m[Round {round_trip_counter}/20]\u{001b}[0m");
+            eprintln!("\n\u{001b}[2m[Round {round_trip_counter}/20]\u{001b}[0m");
         }
 
         let current_tokens = ctx.token_counter.count_message_tokens(messages).await;
@@ -255,7 +258,7 @@ async fn run_terminal_turn(
         )
         .await
         {
-            println!("[Memory Alert] Compaction complete. History condensed.");
+            eprintln!("[Memory Alert] Compaction complete. History condensed.");
             *messages = compacted;
         }
 
@@ -273,12 +276,12 @@ async fn run_terminal_turn(
         {
             Ok(response) => response,
             Err(err) => {
-                println!("[Rust] HTTP Error: {err}");
-                println!(
+                eprintln!("[Rust] HTTP Error: {err}");
+                eprintln!(
                     "[Rust] Model server unreachable at {}. Run `helix doctor` to diagnose the local runtime.",
                     ctx.app_config.base_url
                 );
-                println!("[Rust] {}", read_gpu_layer_hint());
+                eprintln!("[Rust] {}", read_gpu_layer_hint());
                 break;
             }
         };
@@ -357,14 +360,20 @@ async fn run_terminal_turn(
             StreamStatus::Complete
         };
         let turn = compose_assistant_turn(&full_content, status, final_tool_calls, mode);
+        let separated = split_thinking_and_answer(&full_content);
+        emit_thinking_to_stderr(separated.thinking.as_deref(), show_thinking);
 
-        // Chat mode suppresses live token printing, so the finished turn has to be
-        // written once here; agentic mode already streamed it.
-        if mode.is_chat()
-            && let Some(content) = turn.content.as_deref().filter(|text| !text.is_empty())
-        {
-            print!("{content}");
-            flush_stdout();
+        // Chat mode suppresses live token printing, so write the clean final answer once to stdout.
+        if mode.is_chat() {
+            let clean = if !separated.answer.is_empty() {
+                separated.answer.as_str()
+            } else {
+                turn.content.as_deref().unwrap_or("")
+            };
+            if !clean.is_empty() {
+                print!("{clean}");
+                flush_stdout();
+            }
         }
 
         let tool_calls = turn.tool_calls.clone();
@@ -384,11 +393,11 @@ async fn run_terminal_turn(
         let mut critic_injections: Vec<ChatMessage> = Vec::new();
         for (id, tool_result, func_name) in results {
             if session_mode.is_eval() {
-                println!("➜ Tool: {func_name}");
+                eprintln!("➜ Tool: {func_name}");
             }
 
             if !tool_result.success && func_name == "run_terminal_command" {
-                println!("[Critic] Command failed — injecting retry directive.");
+                eprintln!("[Critic] Command failed — injecting retry directive.");
                 critic_injections.push(critic_message(
                     "The previous command failed. Analyze the error output above carefully. Correct your approach and retry now. Do NOT repeat the same command."
                 ));
@@ -400,7 +409,7 @@ async fn run_terminal_turn(
             }
 
             if tool_result.success && func_name == "write_file" {
-                println!("[Critic] WriteFile succeeded — injecting verify-back directive.");
+                eprintln!("[Critic] WriteFile succeeded — injecting verify-back directive.");
                 critic_injections.push(critic_message(
                     "File was written. You MUST now verify it is correct: use the read_file tool to read back the file you just wrote before continuing to the next step."
                 ));

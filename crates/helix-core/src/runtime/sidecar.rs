@@ -66,17 +66,19 @@ fn executable_name(name: &str) -> String {
 }
 
 fn env_override(name: &str) -> Option<PathBuf> {
-    let var = match name {
-        LLAMA_SERVER_BIN => LLAMA_SERVER_BIN_ENV,
-        MAGNITUDE_BIN => MAGNITUDE_BIN_ENV,
-        "oktin" => "HELIX_OKTIN_BIN",
-        "oktin-edge" => "HELIX_OKTIN_EDGE_BIN",
+    let vars: &[&str] = match name {
+        LLAMA_SERVER_BIN => &[LLAMA_SERVER_BIN_ENV, "HELIX_LLAMA_SERVER"],
+        MAGNITUDE_BIN => &[MAGNITUDE_BIN_ENV],
+        "oktin" => &["HELIX_OKTIN_BIN"],
+        "oktin-edge" => &["HELIX_OKTIN_EDGE_BIN"],
         _ => return None,
     };
-    std::env::var(var)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .map(PathBuf::from)
+    vars.iter().find_map(|var| {
+        std::env::var(var)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+    })
 }
 
 /// Locate a runtime binary: env override, sidecar directory, then `PATH`.

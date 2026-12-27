@@ -10,6 +10,7 @@ pub mod governor;
 pub mod hf_discovery;
 mod hf_parse;
 mod hf_quant;
+pub mod hf_quants_list;
 pub mod inventory;
 pub mod local_discovery;
 pub mod offload;
@@ -32,6 +33,10 @@ pub use hf_discovery::{
     ForceSync, adoption_score, fetch_arbitrary_repo, fetch_trending_models,
     get_following_redirects_safe, probe_remote_gguf, resolve_repo_ggufs_from_tree,
     search_remote_gguf, search_remote_models, sync_catalog_with_discovery,
+};
+pub use hf_quants_list::{
+    IncludeAux, QuantFileEntry, detect_any_quant_tag, fetch_repo_quant_files, parse_tree_quants,
+    quant_compat_note,
 };
 pub use local_discovery::{
     LOCAL_SERVER_ENDPOINTS, LocalServerModel, discover_local_models,

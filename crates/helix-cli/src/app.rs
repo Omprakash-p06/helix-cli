@@ -52,7 +52,7 @@ impl App {
     }
 
     async fn init() -> anyhow::Result<Self> {
-        println!("Loading configuration...");
+        eprintln!("Loading configuration...");
         let mut app_config = config::AppConfig::load().map_err(anyhow::Error::msg)?;
         let client = Client::builder().user_agent("HelixAgent/0.1.0").build()?;
 
@@ -62,7 +62,7 @@ impl App {
         }
         let probed_caps = config::probe_backend_capabilities(&app_config, &client).await;
         app_config.backend_capabilities = probed_caps;
-        println!(
+        eprintln!(
             "[Runtime] Backend capabilities probed: model={}, function_calling={}, context_window={}",
             app_config.backend_capabilities.model_id,
             app_config.backend_capabilities.function_calling,
@@ -84,7 +84,7 @@ impl App {
             runtime_profile::Acceleration::GpuAssisted
         };
         let runtime_profile = runtime_profile::select_runtime_profile(acceleration, cpu_cores);
-        println!(
+        eprintln!(
             "[Runtime] Selected profile: {} ({} CPU cores detected)",
             runtime_profile.as_str(),
             cpu_cores
@@ -144,7 +144,7 @@ impl App {
         let workspace_root = tools::get_allowed_dir();
         let helix_dir = workspace_root.join(".helix");
         let context_db_path = helix_dir.join("helix_context.db");
-        println!(
+        eprintln!(
             "\n[Context] Initializing symbol index... (incremental — only changed files re-indexed)"
         );
         let mut ctx_engine =
@@ -156,7 +156,7 @@ impl App {
             );
             helix_core::context::IndexStats::default()
         });
-        println!(
+        eprintln!(
             "  [✓] Index complete: {} files indexed, {} skipped, {} symbols found",
             ctx_stats.indexed, ctx_stats.skipped, ctx_stats.symbols_found
         );
@@ -180,7 +180,7 @@ impl App {
             }
             .await;
             match written {
-                Ok(()) => println!(
+                Ok(()) => eprintln!(
                     "  [✓] Architecture graph exported to {}",
                     dot_path.display()
                 ),
@@ -212,7 +212,7 @@ impl App {
         let spec = helix_core::context::prompt::cached_profile(&app_config.model_name);
         helix_core::context::prompt::constrain_tools(&mut tools_payload, spec.as_ref());
         if server_flavor == ServerFlavor::KoboldCpp {
-            println!(
+            eprintln!(
                 "[Runtime] Detected KoboldCPP endpoint. Stripping 'strict' tags for schema compatibility, but enforcing native GBNF grammar for 100% accuracy."
             );
         }
@@ -229,7 +229,7 @@ impl App {
             spec.as_ref(),
         );
         if !is_chat_mode && generated_grammar.is_empty() {
-            println!(
+            eprintln!(
                 "[Runtime] Tool grammar disabled for this backend; using native tool-calling."
             );
         }
@@ -272,6 +272,10 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
                 commands::models::run(args).await?;
                 return Ok(());
             }
+            cli::Command::Runtime(args) => {
+                commands::runtime::run(args).await?;
+                return Ok(());
+            }
             cli::Command::Review(args) => {
                 let exit_code = commands::review::run(args).await?;
                 if exit_code != 0 {
@@ -307,10 +311,15 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         SessionMode::Interactive
     };
 
+    let show_thinking = if cli.show_thinking {
+        commands::chat::ShowThinking::Show
+    } else {
+        commands::chat::ShowThinking::Collapsed
+    };
     if ui_mode == "tui" {
         commands::chat::run_tui(&mut app, cli.layout_mode(), initial_prompt, session_mode).await?;
     } else {
-        commands::chat::run_terminal(&mut app, initial_prompt, session_mode).await?;
+        commands::chat::run_terminal(&mut app, initial_prompt, session_mode, show_thinking).await?;
     }
 
     Ok(())

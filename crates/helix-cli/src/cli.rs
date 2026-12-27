@@ -2,6 +2,7 @@
 
 use clap::{Args, Parser, Subcommand};
 
+use crate::cli_parity_args::{OffloadArgs, RuntimeArgs};
 use crate::tui::api::TuiLayoutMode;
 
 /// Helix CLI: a local-first AI agent orchestrator.
@@ -15,6 +16,10 @@ pub struct Cli {
     /// Run a single prompt non-interactively (eval mode).
     #[arg(long, value_name = "PROMPT")]
     pub prompt: Option<String>,
+
+    /// Print model reasoning (`<think>` / `<|channel>thought`) to stderr instead of collapsing it.
+    #[arg(long)]
+    pub show_thinking: bool,
 
     /// Initial TUI layout.
     #[arg(
@@ -41,6 +46,8 @@ impl Cli {
 pub enum Command {
     /// Inspect, sync, and download local models.
     Models(ModelsArgs),
+    /// Manage the local inference runtime lifecycle (`status`, `start`, `stop`, `restart`).
+    Runtime(RuntimeArgs),
     /// Diagnose hardware, catalog, and runtime health.
     Doctor(DoctorArgs),
     /// Review the diff between two refs and optionally post it to a PR.
@@ -121,6 +128,16 @@ pub enum ModelsAction {
         /// Hugging Face repository id, e.g. `unsloth/Qwen3.5-4B-GGUF`.
         repo_id: String,
     },
+    /// List every `.gguf` quantization in a Hugging Face repo with fit and compatibility hints.
+    Quants {
+        /// Hugging Face repository id, e.g. `unsloth/Qwen3.5-4B-GGUF`.
+        repo_id: String,
+        /// Include auxiliary `.gguf` artifacts (`mmproj`, `vision`, `draft`, etc.).
+        #[arg(long)]
+        include_aux: bool,
+    },
+    /// Read, update, or reset 3-tier offload configuration (`offload_config.json`).
+    Offload(OffloadArgs),
     /// Download any Hugging Face GGUF repo (`<org>/<repo>[:quant]`) after disk-safety check.
     Pull {
         /// Hugging Face repository id, optionally with `:quant` suffix.
