@@ -163,6 +163,10 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                     "model_tray bottom={} exceeded viewport",
                     py + ph
                 );
+                assert!(
+                    !rect(&first, "model-0-del").is_null(),
+                    "installed row missing Delete button"
+                );
                 assert!(rect(&after, "model-0").is_null());
                 assert!(!rect(&after, "model-4").is_null())
             }

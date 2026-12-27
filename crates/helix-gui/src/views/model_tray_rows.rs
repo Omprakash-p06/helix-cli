@@ -50,13 +50,21 @@ fn render_model_row(r: &ModelRow, m: &Models, source: RowSource, p: Pal) -> El {
         .active_pull
         .as_ref()
         .is_some_and(|ap| ap.repo_id.eq_ignore_ascii_case(&r.name));
+    let confirming_delete = m
+        .confirm_delete
+        .as_deref()
+        .is_some_and(|n| n.eq_ignore_ascii_case(&r.name));
+    let can_delete =
+        matches!(source, RowSource::Local(_)) && r.local_path.is_some() && !pulling_this;
     let low = r.action == "Low Disk";
-    let disabled = !pulling_this && (low || m.busy.is_some());
+    let disabled = !pulling_this && !confirming_delete && (low || m.busy.is_some());
     let subtitle = if pulling_this {
         m.active_pull
             .as_ref()
             .map(PullStatus::label)
             .unwrap_or_else(|| "Downloading…".into())
+    } else if confirming_delete {
+        format!("Remove local file ({:.1} GB) from disk?", r.size)
     } else {
         match &r.arch_badge {
             Some(badge) => format!(
@@ -83,9 +91,120 @@ fn render_model_row(r: &ModelRow, m: &Models, source: RowSource, p: Pal) -> El {
             .hover(p.hover)
             .child(label("Cancel", p.red))
             .on_press(|s: &mut App| s.cancel_model_pull())
+    } else if let RowSource::Local(i) = source
+        && confirming_delete
+    {
+        row()
+            .gap(6.)
+            .center_y()
+            .child(
+                row()
+                    .key(format!("{key}-confirm-del"))
+                    .role("button")
+                    .label("Confirm delete model")
+                    .h(24.)
+                    .px(8.)
+                    .radius(5.)
+                    .center_y()
+                    .border(1., p.red)
+                    .hover(p.hover)
+                    .child(label("Delete?", p.red))
+                    .on_press(move |s: &mut App| s.confirm_delete_model(i)),
+            )
+            .child(
+                row()
+                    .key(format!("{key}-cancel-del"))
+                    .role("button")
+                    .label("Keep model")
+                    .h(24.)
+                    .px(7.)
+                    .radius(5.)
+                    .center_y()
+                    .border(1., p.border)
+                    .hover(p.hover)
+                    .child(label("Keep", p.secondary))
+                    .on_press(|s: &mut App| s.cancel_delete_model()),
+            )
+    } else if let RowSource::Local(i) = source
+        && can_delete
+    {
+        let busy = m.busy.is_some();
+        row()
+            .gap(6.)
+            .center_y()
+            .child(
+                row()
+                    .key(format!("{key}-use"))
+                    .role("button")
+                    .label(format!("Use {}", r.name))
+                    .disabled(busy)
+                    .h(24.)
+                    .px(8.)
+                    .radius(5.)
+                    .center_y()
+                    .fill(p.card)
+                    .hover(p.hover)
+                    .child(label(r.action, p.text))
+                    .on_press(move |s: &mut App| {
+                        if !busy {
+                            s.select_model(i);
+                        }
+                    }),
+            )
+            .child(
+                row()
+                    .key(format!("{key}-del"))
+                    .role("button")
+                    .label(format!("Delete {}", r.name))
+                    .disabled(busy)
+                    .h(24.)
+                    .px(7.)
+                    .radius(5.)
+                    .center_y()
+                    .border(1., p.border)
+                    .hover(p.hover)
+                    .child(label("Delete", p.secondary))
+                    .on_press(move |s: &mut App| {
+                        if !busy {
+                            s.arm_delete_model(i);
+                        }
+                    }),
+            )
     } else {
         label(r.action, if low { p.red } else { p.text })
     };
+
+    let mut info = col()
+        .grow(1.)
+        .shrink()
+        .gap(3.)
+        .child(
+            text(format!("{} · {}", composer::readable(&r.name), r.quant))
+                .font(BOLD)
+                .color(p.text)
+                .w_full()
+                .truncate_fade(),
+        )
+        .child(
+            label(
+                subtitle,
+                if pulling_this {
+                    p.link
+                } else if confirming_delete {
+                    p.amber
+                } else {
+                    p.secondary
+                },
+            )
+            .truncate_fade(),
+        );
+    if can_delete
+        && !confirming_delete
+        && !disabled
+        && let RowSource::Local(i) = source
+    {
+        info = info.on_press(move |s: &mut App| s.select_model(i));
+    }
 
     let mut item = row()
         .key(key)
@@ -95,29 +214,14 @@ fn render_model_row(r: &ModelRow, m: &Models, source: RowSource, p: Pal) -> El {
         .h(48.)
         .px(8.)
         .w_full()
+        .gap(8.)
         .center_y()
         .radius(6.)
         .hover(p.hover)
-        .child(
-            col()
-                .grow(1.)
-                .shrink()
-                .gap(3.)
-                .child(
-                    text(format!("{} · {}", composer::readable(&r.name), r.quant))
-                        .font(BOLD)
-                        .color(p.text)
-                        .w_full()
-                        .truncate_fade(),
-                )
-                .child(
-                    label(subtitle, if pulling_this { p.link } else { p.secondary })
-                        .truncate_fade(),
-                ),
-        )
+        .child(info)
         .child(action_el);
 
-    if !pulling_this && !disabled {
+    if !can_delete && !pulling_this && !confirming_delete && !disabled {
         item = match source {
             RowSource::Local(i) => item.on_press(move |s: &mut App| s.select_model(i)),
             RowSource::Remote(i) => item.on_press(move |s: &mut App| s.pull_remote_row(i)),

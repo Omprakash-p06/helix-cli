@@ -248,3 +248,101 @@ pub fn load() -> Result<Vec<ModelRow>, String> {
     rows.sort_by_key(|r| r.action != "Use");
     Ok(rows)
 }
+
+/// Safely delete a downloaded `.gguf` file (and any sibling `-0000X-of-NNNNN.gguf` shards)
+/// inside Helix's managed `models/` directory. Refuses paths outside `models/`.
+pub fn delete_local_model(path: &std::path::Path) -> Result<u64, String> {
+    let models_root = data_dir().join("models");
+    delete_local_model_in(&models_root, path)
+}
+
+/// Inner testable implementation validating that `path` resides inside `models_root`.
+pub fn delete_local_model_in(
+    models_root: &std::path::Path,
+    path: &std::path::Path,
+) -> Result<u64, String> {
+    let canon_root = models_root
+        .canonicalize()
+        .map_err(|e| format!("Models directory unavailable: {e}"))?;
+    let canon_file = path
+        .canonicalize()
+        .map_err(|e| format!("Model file not found: {e}"))?;
+    if !canon_file.starts_with(&canon_root) || canon_file == canon_root {
+        return Err("Refusing to delete file outside the managed Helix models directory".into());
+    }
+    let fname = canon_file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid model filename".to_string())?;
+    if !fname.to_ascii_lowercase().ends_with(".gguf") {
+        return Err("Refusing to delete non-GGUF file".into());
+    }
+
+    let mut targets = vec![canon_file.clone()];
+    if let Some((prefix, _)) = fname.split_once("-000")
+        && fname.contains("-of-")
+        && let Ok(entries) = std::fs::read_dir(&canon_root)
+    {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if let Some(name) = p.file_name().and_then(|n| n.to_str())
+                && name.starts_with(prefix)
+                && name.contains("-of-")
+                && name.to_ascii_lowercase().ends_with(".gguf")
+                && let Ok(cp) = p.canonicalize()
+                && cp.starts_with(&canon_root)
+                && !targets.contains(&cp)
+            {
+                targets.push(cp);
+            }
+        }
+    }
+
+    let mut reclaimed = 0u64;
+    for file in targets {
+        let len = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        std::fs::remove_file(&file).map_err(|e| {
+            format!(
+                "Could not delete {} (stop the model if currently loaded): {e}",
+                file.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("model.gguf")
+            )
+        })?;
+        reclaimed = reclaimed.saturating_add(len);
+    }
+    Ok(reclaimed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delete_local_model_removes_single_and_sharded_and_blocks_escape()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let models = dir.path().join("models");
+        std::fs::create_dir_all(&models)?;
+
+        let single = models.join("tiny-q4.gguf");
+        std::fs::write(&single, vec![1u8; 64])?;
+        let bytes = delete_local_model_in(&models, &single)?;
+        assert_eq!(bytes, 64);
+        assert!(!single.exists());
+
+        let s1 = models.join("big-q4-00001-of-00002.gguf");
+        let s2 = models.join("big-q4-00002-of-00002.gguf");
+        std::fs::write(&s1, vec![2u8; 100])?;
+        std::fs::write(&s2, vec![3u8; 50])?;
+        let sharded_bytes = delete_local_model_in(&models, &s1)?;
+        assert_eq!(sharded_bytes, 150);
+        assert!(!s1.exists() && !s2.exists());
+
+        let outside = dir.path().join("escape.gguf");
+        std::fs::write(&outside, vec![9u8; 16])?;
+        assert!(delete_local_model_in(&models, &outside).is_err());
+        assert!(outside.exists());
+        Ok(())
+    }
+}

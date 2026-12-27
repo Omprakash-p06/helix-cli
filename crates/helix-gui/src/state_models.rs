@@ -82,6 +82,7 @@ pub struct Models {
     pub remote: RemoteSearch,
     pub active_pull: Option<PullStatus>,
     pub pull_cancel: Option<CancellationToken>,
+    pub confirm_delete: Option<String>,
 }
 
 impl Models {
@@ -186,6 +187,14 @@ impl Models {
         self.error.clear();
         self.remote.error.clear();
     }
+
+    pub fn arm_delete(&mut self, repo_id: &str) {
+        self.confirm_delete = Some(repo_id.to_owned());
+    }
+
+    pub fn cancel_delete(&mut self) {
+        self.confirm_delete = None;
+    }
 }
 
 #[cfg(test)]
@@ -268,5 +277,11 @@ mod tests {
         assert!(m.error.contains("HF_TOKEN"));
         m.dismiss_error();
         assert!(m.error.is_empty());
+
+        // Two-step local model delete arm/cancel state
+        m.arm_delete("unsloth/Qwen3.5-2B-GGUF");
+        assert_eq!(m.confirm_delete.as_deref(), Some("unsloth/Qwen3.5-2B-GGUF"));
+        m.cancel_delete();
+        assert!(m.confirm_delete.is_none());
     }
 }

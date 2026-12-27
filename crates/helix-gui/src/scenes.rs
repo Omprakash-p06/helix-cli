@@ -173,7 +173,12 @@ fn models(s: &mut App) {
         if let Ok(records) = serde_json::from_str::<Vec<ModelRecord>>(include_str!(
             "../../helix-core/data/model_catalog.json"
         )) {
-            for record in records.iter().filter(|r| !r.is_smoke_test()).take(4) {
+            for (idx, record) in records
+                .iter()
+                .filter(|r| !r.is_smoke_test())
+                .take(4)
+                .enumerate()
+            {
                 let (quant, size) = helix_core::model_hub::select_quant(record, &hw)
                     .or_else(|| {
                         record
@@ -183,13 +188,16 @@ fn models(s: &mut App) {
                             .map(|(q, s)| (q.to_owned(), *s))
                     })
                     .unwrap_or_else(|| ("Q4_K_M".into(), 4.0));
-                m.rows.push(ModelRow::from_record(
-                    record,
-                    &hw,
-                    quant,
-                    size,
-                    Cache::Remote,
-                ));
+                let cache = if idx == 0 {
+                    Cache::Local
+                } else {
+                    Cache::Remote
+                };
+                let mut row = ModelRow::from_record(record, &hw, quant, size, cache);
+                if idx == 0 {
+                    row.local_path = Some(std::path::PathBuf::from("Qwen3.5-4B-UD-Q4_K_XL.gguf"));
+                }
+                m.rows.push(row);
             }
             if let Some(qwen4) = records.iter().find(|r| r.repo_id.contains("Qwen4-35B-A3B")) {
                 let size = qwen4.size_for_quant("UD-IQ2_XS").unwrap_or(13.4);
