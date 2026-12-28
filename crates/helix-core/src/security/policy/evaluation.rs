@@ -21,6 +21,11 @@ pub fn tier_allows_tool(tier: PermissionTier, tool_name: &str) -> bool {
                     | "get_service_status"
                     | "search_system_files"
                     | "get_system_logs"
+                    | "web_search"
+                    | "web_fetch"
+                    | "git_inspect"
+                    | "git_diff"
+                    | "git_search"
             )
         }
         PermissionTier::WorkspaceWrite => !matches!(
@@ -32,6 +37,21 @@ pub fn tier_allows_tool(tier: PermissionTier, tool_name: &str) -> bool {
 }
 
 pub fn evaluate_tool_call(tool_name: &str, args: &Value, ctx: &PolicyContext) -> PolicyDecision {
+    if is_prompt_injection_pattern(args) {
+        return PolicyDecision::Deny {
+            reason_code: "INJECTION_PATTERN".to_string(),
+            message: "Blocked suspicious instruction pattern.".to_string(),
+            remediation: "Rephrase intent without override/exfiltration directives.".to_string(),
+        };
+    }
+
+    if matches!(
+        tool_name,
+        "git_commit_flow" | "git_branch_flow" | "git_remote_and_reset"
+    ) {
+        return evaluate_git_tool_risk(tool_name, args, ctx);
+    }
+
     if !tier_allows_tool(ctx.permission_tier, tool_name) {
         return PolicyDecision::Deny {
             reason_code: "TIER_DENY".to_string(),
@@ -40,14 +60,6 @@ pub fn evaluate_tool_call(tool_name: &str, args: &Value, ctx: &PolicyContext) ->
                 tool_name
             ),
             remediation: "Switch to a higher tier or use an allowed tool.".to_string(),
-        };
-    }
-
-    if is_prompt_injection_pattern(args) {
-        return PolicyDecision::Deny {
-            reason_code: "INJECTION_PATTERN".to_string(),
-            message: "Blocked suspicious instruction pattern.".to_string(),
-            remediation: "Rephrase intent without override/exfiltration directives.".to_string(),
         };
     }
 
@@ -70,6 +82,87 @@ pub fn evaluate_tool_call(tool_name: &str, args: &Value, ctx: &PolicyContext) ->
     PolicyDecision::Allow
 }
 
+fn evaluate_git_tool_risk(tool_name: &str, args: &Value, ctx: &PolicyContext) -> PolicyDecision {
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    if tool_name == "git_remote_and_reset" && action == "fetch" {
+        return PolicyDecision::Allow;
+    }
+
+    if ctx.permission_tier == PermissionTier::ReadOnly {
+        return PolicyDecision::Deny {
+            reason_code: "TIER_DENY".to_string(),
+            message: format!(
+                "Mutating Git tool '{tool_name}' ({action}) is not allowed in ReadOnly tier."
+            ),
+            remediation: "Switch to WorkspaceWrite or FullExec permission tier.".to_string(),
+        };
+    }
+
+    if tool_name == "git_remote_and_reset" {
+        let force_lease = args
+            .get("force_with_lease")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let branch = args
+            .get("branch")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| {
+                crate::tools::git::inspect_repo_state(&ctx.workspace_root)
+                    .ok()
+                    .and_then(|s| s.branch)
+            });
+
+        if action == "push" && force_lease && matches!(branch.as_deref(), Some("main" | "master")) {
+            if !ctx.allows_protected_force_push() {
+                return PolicyDecision::Deny {
+                    reason_code: "PROTECTED_BRANCH_FORCE_PUSH".to_string(),
+                    message: "Force-push to protected branch 'main'/'master' is denied by policy."
+                        .to_string(),
+                    remediation: "Push to a feature branch or enable explicit protected override."
+                        .to_string(),
+                };
+            }
+            return PolicyDecision::RequireApproval {
+                reason_code: "CRITICAL_FORCE_PUSH_PROTECTED".to_string(),
+                message: "Critical: force-push to protected branch requires explicit approval."
+                    .to_string(),
+            };
+        }
+
+        if action == "reset_hard" || (action == "push" && force_lease) {
+            if ctx.trust_level.requires_approval(&RiskLevel::Critical) {
+                return PolicyDecision::RequireApproval {
+                    reason_code: "CRITICAL_GIT_ACTION".to_string(),
+                    message: format!(
+                        "Critical Git action '{tool_name}.{action}' requires explicit approval."
+                    ),
+                };
+            }
+            return PolicyDecision::Allow;
+        }
+    }
+
+    let (risk, reason_code) = match (tool_name, action) {
+        ("git_commit_flow", "amend" | "discard_file") => (RiskLevel::High, "HIGH_RISK_GIT_ACTION"),
+        ("git_commit_flow", _) => (RiskLevel::High, "GIT_MUTATION_APPROVAL"),
+        ("git_branch_flow", _) => (RiskLevel::High, "GIT_BRANCH_APPROVAL"),
+        _ => (RiskLevel::High, "GIT_REMOTE_APPROVAL"),
+    };
+
+    if ctx.trust_level.requires_approval(&risk) {
+        PolicyDecision::RequireApproval {
+            reason_code: reason_code.to_string(),
+            message: format!(
+                "Git action '{tool_name}.{action}' requires approval in {} mode.",
+                ctx.trust_level.as_str()
+            ),
+        }
+    } else {
+        PolicyDecision::Allow
+    }
+}
+
 pub fn tool_risk_level(tool_name: &str) -> RiskLevel {
     match tool_name {
         "read_file"
@@ -79,7 +172,12 @@ pub fn tool_risk_level(tool_name: &str) -> RiskLevel {
         | "list_processes"
         | "get_service_status"
         | "search_system_files"
-        | "get_system_logs" => RiskLevel::Low,
+        | "get_system_logs"
+        | "web_search"
+        | "web_fetch"
+        | "git_inspect"
+        | "git_diff"
+        | "git_search" => RiskLevel::Low,
         "write_file" | "append_file" | "edit_file" => RiskLevel::Medium,
         "service_repair" | "package_repair" | "permission_repair" => RiskLevel::Critical,
         "run_terminal_command" => RiskLevel::High,

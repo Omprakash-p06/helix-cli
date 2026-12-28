@@ -91,6 +91,14 @@ pub struct PolicyContext {
     pub sandbox_interpreters: bool,
 }
 
+impl PolicyContext {
+    /// True only when policy explicitly enables protected-branch force-push override.
+    pub fn allows_protected_force_push(&self) -> bool {
+        self.permission_tier == PermissionTier::FullExec
+            && self.exec_mode == "allow_protected_force_push"
+    }
+}
+
 impl Default for PolicyContext {
     fn default() -> Self {
         Self {

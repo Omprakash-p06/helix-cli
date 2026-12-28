@@ -18,6 +18,13 @@ path = "src/main.rs"
 name = "integration"
 path = "tests/integration/main.rs"
 
+[[test]]
+name = "cli_parity"
+path = "tests/cli_parity.rs"
+
+[features]
+docker-sandbox = ["helix-core/docker-sandbox"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
@@ -26,14 +33,12 @@ clap.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
 helix-core = { path = "../helix-core" }
-inquire.workspace = true
 ratatui.workspace = true
 reqwest.workspace = true
 rustyline.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sysinfo.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-std", "signal"] }
 tui-input.workspace = true
 
 [dev-dependencies]

@@ -3,11 +3,14 @@ name = "helix-core"
 version.workspace = true
 edition.workspace = true
 
+[features]
+docker-sandbox = ["dep:bollard"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
 ast-grep-core.workspace = true
-bollard.workspace = true
+bollard = { workspace = true, optional = true }
 chrono.workspace = true
 eventsource-stream.workspace = true
 futures-util.workspace = true
@@ -34,11 +37,13 @@ serde.workspace = true
 serde_json.workspace = true
 service-manager.workspace = true
 sha2.workspace = true
+similar = "2.7"
 shell-sanitize.workspace = true
 shell-words.workspace = true
 soft-canonicalize.workspace = true
 sysinfo.workspace = true
 tiktoken-rs.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tree-sitter-rust.workspace = true
@@ -48,8 +53,7 @@ url.workspace = true
 evtx.workspace = true
 windows-service.workspace = true
 
-[dev-dependencies]
-tempfile.workspace = true
+
 
 [lints]
 workspace = true

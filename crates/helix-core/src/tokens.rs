@@ -1,4 +1,5 @@
 use crate::ChatMessage;
+use crate::network::CheckedRequest;
 use reqwest::Client as HttpClient;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -144,7 +145,7 @@ impl TokenCounter {
             .client
             .post(&self.tokenize_url)
             .json(&TokenizeRequest { content: text })
-            .send()
+            .send_checked()
             .await
         {
             Ok(res) if res.status().is_success() => match res.json::<TokenizeResponse>().await {

@@ -1,6 +1,7 @@
 //! Model-server transport helpers shared by the CLI and TUI command handlers.
 
 mod logs;
+use crate::network::CheckedRequest;
 use crate::{
     ChatMessage, ServerFlavor, config, expose_think_blocks, runtime_profile, utils, watchdog,
 };
@@ -15,7 +16,7 @@ pub static TUI_HTTP_CONNECT_FAILS: std::sync::atomic::AtomicUsize =
 
 pub async fn detect_server_flavor(client: &Client, base_url: &str) -> ServerFlavor {
     let models_url = format!("{}/models", base_url.trim_end_matches('/'));
-    let res = match client.get(&models_url).send().await {
+    let res = match client.get(&models_url).send_checked().await {
         Ok(r) => r,
         Err(_) => return ServerFlavor::Unknown,
     };
@@ -280,7 +281,24 @@ pub async fn send_with_retry(
     url: &str,
     request_body: &Value,
     max_attempts: usize,
-) -> Result<reqwest::Response, reqwest::Error> {
+) -> anyhow::Result<reqwest::Response> {
+    retry_post(
+        client,
+        url,
+        request_body,
+        max_attempts,
+        is_transient_http_error,
+    )
+    .await
+}
+
+async fn retry_post(
+    client: &Client,
+    url: &str,
+    request_body: &Value,
+    max_attempts: usize,
+    retry: fn(&reqwest::Error) -> bool,
+) -> anyhow::Result<reqwest::Response> {
     let attempts = std::cmp::max(1, max_attempts);
     let retry_delay_ms = std::env::var("HELIX_HTTP_RETRY_DELAY_MS")
         .ok()
@@ -289,10 +307,10 @@ pub async fn send_with_retry(
 
     let mut attempt = 1;
     loop {
-        match client.post(url).json(request_body).send().await {
+        match client.post(url).json(request_body).send_checked().await {
             Ok(response) => return Ok(response),
             Err(err) => {
-                let retryable = is_transient_http_error(&err);
+                let retryable = err.downcast_ref::<reqwest::Error>().is_some_and(retry);
                 if attempt < attempts && retryable {
                     tokio::time::sleep(Duration::from_millis(retry_delay_ms)).await;
                     attempt += 1;
@@ -317,12 +335,12 @@ pub fn is_transient_http_error(err: &reqwest::Error) -> bool {
         || msg.contains("incomplete message")
 }
 
-pub async fn is_model_server_reachable(client: &Client, base_url: &str) -> bool {
-    let models_url = format!("{}/models", base_url.trim_end_matches('/'));
-    match tokio::time::timeout(Duration::from_secs(2), client.get(&models_url).send()).await {
-        Ok(Ok(resp)) => resp.status().is_success(),
-        _ => false,
+pub async fn is_model_server_reachable(_client: &Client, base_url: &str) -> bool {
+    let root = base_url.trim_end_matches('/').trim_end_matches("/v1");
+    if super::oktin::matches_endpoint(root) {
+        return super::oktin::existing().await.is_some();
     }
+    super::sidecar::first_ready(&[root]).await.is_some()
 }
 
 pub async fn probe_model_chat_ready(client: &Client, app_config: &config::AppConfig) -> bool {
@@ -341,7 +359,7 @@ pub async fn probe_model_chat_ready(client: &Client, app_config: &config::AppCon
 
     match tokio::time::timeout(
         Duration::from_secs(20),
-        client.post(&chat_url).json(&probe_body).send(),
+        client.post(&chat_url).json(&probe_body).send_checked(),
     )
     .await
     {
@@ -370,40 +388,22 @@ pub async fn maybe_boot_model_server(
     let (state, msg) = watchdog.on_failure();
     println!("[Watchdog] {} - Status: {:?}", msg, state);
 
-    let orchestration =
-        crate::runtime::magnitude::default_profile(&app_config.model_name, app_config.context_size);
-    if crate::runtime::magnitude::ensure_magnitude_running(&app_config.model_name, &orchestration)
-        .await
-        .is_err()
-    {
+    let orchestration = crate::context::prompt::cached_profile(&app_config.model_name)
+        .unwrap_or_else(|| {
+            crate::runtime::magnitude::default_profile(
+                &app_config.model_name,
+                app_config.context_size,
+            )
+        });
+    watchdog.runtime = None;
+    let Ok(runtime) =
+        crate::runtime::magnitude::ensure_magnitude_running(&app_config.model_name, &orchestration)
+            .await
+    else {
         return false;
-    }
-
-    let backoff = watchdog.next_backoff();
-    if backoff > Duration::from_secs(0) {
-        println!("[Watchdog] Recovery backoff: {:?}...", backoff);
-        tokio::time::sleep(backoff).await;
-    }
-
-    let startup_timeout_s = std::env::var("HELIX_SERVER_STARTUP_TIMEOUT_S")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(180);
-
-    let polls = std::cmp::max(1, startup_timeout_s);
-    for _ in 0..polls {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-
-        if !is_model_server_reachable(client, &app_config.base_url).await {
-            continue;
-        }
-
-        if probe_model_chat_ready(client, app_config).await {
-            return true;
-        }
-    }
-
-    false
+    };
+    watchdog.runtime = Some(runtime);
+    true
 }
 
 pub async fn send_with_forced_retry(
@@ -411,27 +411,8 @@ pub async fn send_with_forced_retry(
     url: &str,
     request_body: &Value,
     max_attempts: usize,
-) -> Result<reqwest::Response, reqwest::Error> {
-    let attempts = std::cmp::max(1, max_attempts);
-    let retry_delay_ms = std::env::var("HELIX_HTTP_RETRY_DELAY_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(1000);
-
-    let mut attempt = 1;
-    loop {
-        match client.post(url).json(request_body).send().await {
-            Ok(response) => return Ok(response),
-            Err(err) => {
-                if attempt < attempts {
-                    tokio::time::sleep(Duration::from_millis(retry_delay_ms)).await;
-                    attempt += 1;
-                    continue;
-                }
-                return Err(err);
-            }
-        }
-    }
+) -> anyhow::Result<reqwest::Response> {
+    retry_post(client, url, request_body, max_attempts, |_| true).await
 }
 
 pub async fn send_with_recovery(
@@ -441,21 +422,37 @@ pub async fn send_with_recovery(
     app_config: &config::AppConfig,
     watchdog: &mut watchdog::Watchdog,
     profile: &runtime_profile::RuntimeProfile,
-) -> Result<reqwest::Response, reqwest::Error> {
-    match send_with_retry(client, url, request_body, 3).await {
+) -> anyhow::Result<reqwest::Response> {
+    let active = watchdog
+        .runtime
+        .as_ref()
+        .map(|r| format!("{}/v1/chat/completions", r.endpoint()));
+    match send_with_retry(client, active.as_deref().unwrap_or(url), request_body, 3).await {
         Ok(response) => {
             watchdog.on_success();
             Ok(response)
         }
         Err(err) => {
-            if is_transient_http_error(&err)
+            if err
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(is_transient_http_error)
                 && maybe_boot_model_server(client, app_config, watchdog, profile).await
             {
                 let recovery_attempts = std::env::var("HELIX_RECOVERY_RETRY_ATTEMPTS")
                     .ok()
                     .and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or(45);
-                return send_with_forced_retry(client, url, request_body, recovery_attempts).await;
+                let recovered = watchdog
+                    .runtime
+                    .as_ref()
+                    .map(|r| format!("{}/v1/chat/completions", r.endpoint()));
+                return send_with_forced_retry(
+                    client,
+                    recovered.as_deref().unwrap_or(url),
+                    request_body,
+                    recovery_attempts,
+                )
+                .await;
             }
             Err(err)
         }

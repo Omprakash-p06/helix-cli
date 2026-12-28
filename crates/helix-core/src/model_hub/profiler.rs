@@ -4,7 +4,11 @@
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{Disks, System};
+use sysinfo::Disks;
+
+pub use super::storage_probe::{
+    StorageClass, benchmark_storage_mb_s, classify_storage_speed, detect_storage_class,
+};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -23,24 +27,13 @@ pub struct HardwareProfile {
     clippy::cast_possible_truncation,
     reason = "Laptop-scale byte counts are exactly representable in f32"
 )]
-fn bytes_to_gb(bytes: u64) -> f32 {
+pub(super) fn bytes_to_gb(bytes: u64) -> f32 {
     (bytes as f64 / GIB) as f32
 }
 
 /// Probe CPU/RAM/VRAM/disk/power state without requiring elevated privileges.
 pub fn detect_hardware() -> HardwareProfile {
-    let mut sys = System::new_all();
-    sys.refresh_all();
-
-    let ram_gb = bytes_to_gb(sys.total_memory());
-
-    HardwareProfile {
-        cpu_cores: sys.cpus().len(),
-        ram_gb,
-        vram_gb: detect_gpu_vram_gb(ram_gb),
-        free_disk_gb: free_data_disk_gb(),
-        on_battery: detect_power_state(),
-    }
+    super::governor::HardwareGovernor::probe().hardware
 }
 
 /// Free space in GB on the filesystem holding `path`.
@@ -70,18 +63,11 @@ pub fn free_disk_gb_for(path: &std::path::Path) -> f32 {
     if let Some((_, _, bytes)) = best {
         return bytes_to_gb(bytes);
     }
-    // No mount matched (unusual filesystem layout): fall back to the space
-    // available to the whole set rather than refusing every download.
-    disks
-        .iter()
-        .map(|disk| disk.available_space())
-        .max()
-        .map(bytes_to_gb)
-        .unwrap_or(0.0)
+    0.0
 }
 
 /// Free space on the volume that stores downloaded models.
-fn free_data_disk_gb() -> f32 {
+pub(super) fn free_data_disk_gb() -> f32 {
     let data_dir = crate::model_hub::catalog::default_catalog_path();
     free_disk_gb_for(data_dir.parent().unwrap_or(std::path::Path::new(".")))
 }
@@ -125,39 +111,64 @@ pub fn detect_power_state() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+pub fn detect_power_state() -> bool {
+    use std::os::windows::process::CommandExt;
+    Command::new("powershell.exe")
+        .creation_flags(0x0800_0000)
+        .args(["-NoProfile","-NonInteractive","-Command","Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus"])
+        .output().is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim()=="Offline")
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn detect_power_state() -> bool {
     false
 }
 
-#[cfg(target_os = "linux")]
-fn detect_gpu_vram_gb(ram_gb: f32) -> f32 {
-    if let Some(mib) = nvidia_smi_vram_mib() {
-        return mib / 1024.0;
+#[derive(Default)]
+pub(super) struct Gpu {
+    pub total: f32,
+    pub free: Option<f32>,
+    pub temperature: Option<f32>,
+    pub load: Option<f32>,
+}
+
+/// Select the highest-VRAM GPU from adapter totals (in GiB), preferring discrete GPUs
+/// over small iGPU carveouts (e.g. 512 MB AMD iGPU alongside a 4 GB discrete GPU).
+pub fn select_best_vram_gb(adapter_vram_gb: &[f32]) -> f32 {
+    adapter_vram_gb
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(0.0_f32, f32::max)
+}
+
+pub(super) fn gpu(_ram: f32) -> Gpu {
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(gpu) = nvidia() {
+        return gpu;
     }
-    rocm_smi_vram_gib().unwrap_or(0.0).max(0.0).min(ram_gb)
+    #[cfg(target_os = "windows")]
+    let total = windows_adapter_vram_gib().unwrap_or(0.0);
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let total = 0.0;
+    #[cfg(target_os = "linux")]
+    let total = rocm_smi_vram_gib().unwrap_or(total).min(_ram);
+    #[cfg(target_os = "macos")]
+    let total = _ram * 0.65;
+    Gpu {
+        total,
+        ..Gpu::default()
+    }
 }
 
-#[cfg(target_os = "windows")]
-fn detect_gpu_vram_gb(_ram_gb: f32) -> f32 {
-    nvidia_smi_vram_mib().map(|mib| mib / 1024.0).unwrap_or(0.0)
-}
-
-#[cfg(target_os = "macos")]
-fn detect_gpu_vram_gb(ram_gb: f32) -> f32 {
-    // Apple Silicon uses unified memory; reserve a slice for the OS.
-    ram_gb * 0.65
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-fn detect_gpu_vram_gb(_ram_gb: f32) -> f32 {
-    0.0
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn nvidia_smi_vram_mib() -> Option<f32> {
+#[cfg(any(target_os = "linux", windows))]
+fn nvidia() -> Option<Gpu> {
     let mut cmd = Command::new("nvidia-smi");
-    cmd.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
+    cmd.args([
+        "--query-gpu=memory.total,memory.free,temperature.gpu,utilization.gpu",
+        "--format=csv,noheader,nounits",
+    ]);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt as _;
@@ -169,8 +180,48 @@ fn nvidia_smi_vram_mib() -> Option<f32> {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    let first_line = text.lines().next()?.trim();
-    first_line.parse::<f32>().ok().filter(|value| *value > 0.0)
+    let mut best: Option<Gpu> = None;
+    for line in text.lines() {
+        let mut fields = line.trim().split(',').map(|s| s.trim().parse::<f32>().ok());
+        let Some(Some(total_mib)) = fields.next() else {
+            continue;
+        };
+        let candidate = Gpu {
+            total: total_mib / 1024.,
+            free: fields.next().flatten().map(|m| m / 1024.),
+            temperature: fields.next().flatten(),
+            load: fields.next().flatten(),
+        };
+        if best.as_ref().is_none_or(|b| candidate.total > b.total) {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+#[cfg(target_os = "windows")]
+fn windows_adapter_vram_gib() -> Option<f32> {
+    use std::os::windows::process::CommandExt as _;
+    let output = Command::new("powershell.exe")
+        .creation_flags(0x0800_0000)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_VideoController | ForEach-Object { $_.AdapterRAM })",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let adapters: Vec<f32> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse::<u64>().ok())
+        .map(bytes_to_gb)
+        .collect();
+    let best = select_best_vram_gb(&adapters);
+    (best > 0.0).then_some(best)
 }
 
 #[cfg(target_os = "linux")]

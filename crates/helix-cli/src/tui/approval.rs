@@ -1,13 +1,13 @@
 use helix_core::security::policy::blocked_command_reason;
 use helix_core::types::{PermissionRequest, PermissionRequester, PermissionResponse};
-use inquire::Confirm;
+use std::io::{self, IsTerminal, Write};
 use tokio::task;
 
 #[derive(Debug)]
-pub struct InquirePermissionRequester;
+pub struct TerminalPermissionRequester;
 
 #[async_trait::async_trait]
-impl PermissionRequester for InquirePermissionRequester {
+impl PermissionRequester for TerminalPermissionRequester {
     async fn request_permission(&self, request: PermissionRequest) -> PermissionResponse {
         if request.tool_name == "run_terminal_command"
             && let Some(command) = request
@@ -28,8 +28,20 @@ impl PermissionRequester for InquirePermissionRequester {
             request.reason
         );
 
-        let res =
-            task::spawn_blocking(move || Confirm::new(&prompt).with_default(false).prompt()).await;
+        let res = task::spawn_blocking(move || -> io::Result<bool> {
+            if !io::stdin().is_terminal() {
+                return Ok(false);
+            }
+            eprint!("{prompt} [y/N] ");
+            io::stderr().flush()?;
+            let mut answer = String::new();
+            io::stdin().read_line(&mut answer)?;
+            Ok(matches!(
+                answer.trim().to_ascii_lowercase().as_str(),
+                "y" | "yes"
+            ))
+        })
+        .await;
 
         match res {
             Ok(Ok(true)) => PermissionResponse::Allow,

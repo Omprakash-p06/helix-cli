@@ -11,7 +11,7 @@ use helix_core::tools::mcp_bridge::{GateDecision, McpBridge, McpServer, McpToolG
 use serde_json::json;
 
 use crate::cli::ReviewArgs;
-use crate::tui::approval::InquirePermissionRequester;
+use crate::tui::approval::TerminalPermissionRequester;
 
 /// Exit code used when the diff contains blocking findings.
 pub const EXIT_FINDINGS: i32 = 1;
@@ -64,7 +64,7 @@ async fn post_review(
     tokio::fs::create_dir_all(&helix_dir).await?;
     let audit = AuditStore::new(helix_dir.join("audit.db"))?;
     let snapshots = SnapshotManager::new(helix_dir.join("backups"));
-    let approver = InquirePermissionRequester;
+    let approver = TerminalPermissionRequester;
     let policy = PolicyContext {
         permission_tier: PermissionTier::WorkspaceWrite,
         trust_level: TrustLevel::from_permission_tier(PermissionTier::WorkspaceWrite),

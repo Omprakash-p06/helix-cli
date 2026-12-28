@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod cli;
+pub mod cli_parity_args;
 pub mod commands;
 pub mod input;
 pub mod session;

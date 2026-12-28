@@ -133,7 +133,7 @@ impl Indexer {
     pub fn find_symbol(&self, name: &str) -> Vec<SymbolNode> {
         let mut stmt = match self.conn.prepare(
             "SELECT file_path, symbol_name, symbol_kind, signature, line_start, line_end, doc_comment
-             FROM symbols WHERE symbol_name = ?1"
+             FROM symbols WHERE symbol_name = ?1 ORDER BY file_path,line_start,line_end,signature"
         ) {
             Ok(s) => s,
             Err(_) => return vec![],
@@ -269,10 +269,9 @@ impl Indexer {
 
     /// List all symbols (for PageRank computation). Returns file_path + symbol_name pairs.
     pub fn list_all_symbols(&self) -> Vec<(String, String)> {
-        let mut stmt = match self
-            .conn
-            .prepare("SELECT file_path, symbol_name FROM symbols")
-        {
+        let mut stmt = match self.conn.prepare(
+            "SELECT DISTINCT file_path, symbol_name FROM symbols ORDER BY file_path, symbol_name",
+        ) {
             Ok(s) => s,
             Err(_) => return vec![],
         };

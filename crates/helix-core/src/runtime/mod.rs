@@ -3,6 +3,7 @@
 pub mod client;
 pub mod llamacpp;
 pub mod magnitude;
+pub mod oktin;
 pub mod probe;
 pub mod sidecar;
 

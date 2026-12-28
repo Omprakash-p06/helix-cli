@@ -1,6 +1,7 @@
 pub mod classifier;
 pub mod planner;
 pub mod sanitize;
+pub mod search;
 pub mod store;
 pub mod synthesizer;
 pub mod worker;

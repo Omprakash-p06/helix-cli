@@ -1,5 +1,6 @@
 //! Live `tok/s` measurement and one-shot synthetic tool-call validation.
 
+use crate::network::CheckedRequest;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -76,7 +77,7 @@ pub async fn verify_tool_calling(endpoint: &str, model: &str) -> anyhow::Result<
     });
 
     let started = Instant::now();
-    let response = client.post(&url).json(&request).send().await?;
+    let response = client.post(&url).json(&request).send_checked().await?;
     let elapsed = started.elapsed();
     let status = response.status();
     let body: Value = response.json().await.unwrap_or_default();

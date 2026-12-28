@@ -1,6 +1,7 @@
 use crate::agent_core::web_research::planner::SearchTask;
 use crate::agent_core::web_research::sanitize::{is_ssrf_safe, sanitize_html_to_markdown};
 use crate::agent_core::web_research::store::EvidenceStore;
+use crate::network::CheckedRequest;
 use governor::{
     Quota, RateLimiter, clock::DefaultClock, state::InMemoryState, state::direct::NotKeyed,
 };
@@ -36,7 +37,7 @@ impl WorkerPool {
         tasks: Vec<SearchTask>,
         store: Arc<Mutex<EvidenceStore>>,
     ) -> anyhow::Result<usize> {
-        if tasks.is_empty() {
+        if crate::network::offline() || tasks.is_empty() {
             return Ok(0);
         }
 
@@ -151,7 +152,7 @@ async fn reqwest_fetch(
         .timeout(Duration::from_secs(30))
         .build()?;
 
-    let response = client.get(url).send().await?;
+    let response = client.get(url).send_checked().await?;
     let status = response.status().as_u16();
 
     if let Some(cl) = response.content_length()

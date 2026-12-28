@@ -1,29 +1,34 @@
-//! `helix models` handlers: list, sync, inspect, pull, and bench.
+//! `helix models` handlers: list, sync, inspect, generate-seed, and bench.
 
 use std::time::Instant;
 
 use anyhow::{Context, Result};
 use helix_core::model_hub::ranker::rank_catalog;
 use helix_core::model_hub::{
-    DownloadRequest, ModelCatalog, detect_hardware, download_model, fetch_orchestration_spec,
-    hf_token, models_dir,
+    ForceSync, IncludeAux, ModelCatalog, ModelRecord, fetch_orchestration_spec,
+    fetch_trending_models, governor::HardwareGovernor, hf_token, read_curated_seed_file,
+    remote_catalog_url, sync_catalog_with_discovery, sync_remote_manifest,
+    write_seed_manifest_file,
 };
+use helix_core::network::CheckedRequest;
 use serde_json::{Value, json};
 
 use crate::cli::{ModelsAction, ModelsArgs};
+
+use super::models_search::{LocalityFlag, PullOption, plan_model, pull, search};
 
 /// Default local runtime endpoint used by `bench`.
 const DEFAULT_RUNTIME_URL: &str = "http://127.0.0.1:10100";
 
 /// Output format for a `helix models` command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Output {
+pub enum Output {
     Human,
     Json,
 }
 
 impl Output {
-    fn is_json(self) -> bool {
+    pub(super) fn is_json(self) -> bool {
         matches!(self, Self::Json)
     }
 }
@@ -37,25 +42,57 @@ pub async fn run(args: ModelsArgs) -> Result<()> {
     };
     match args.action {
         ModelsAction::List => list(output),
-        ModelsAction::Sync => sync(output),
+        ModelsAction::Sync => sync(output).await,
+        ModelsAction::Search {
+            query,
+            local_only,
+            remote: _,
+            pull: do_pull,
+        } => {
+            let locality = if local_only {
+                LocalityFlag::LocalOnly
+            } else {
+                LocalityFlag::DefaultLive
+            };
+            let pull_opt = if do_pull {
+                PullOption::InteractivePull
+            } else {
+                PullOption::DisplayOnly
+            };
+            search(&query, locality, pull_opt, output).await
+        }
         ModelsAction::Inspect { repo_id } => inspect(&repo_id, output).await,
-        ModelsAction::Pull { repo_id, quant } => pull(&repo_id, &quant, output).await,
+        ModelsAction::Quants {
+            repo_id,
+            include_aux,
+        } => {
+            let aux = if include_aux {
+                IncludeAux::IncludeAll
+            } else {
+                IncludeAux::MainOnly
+            };
+            super::models_quants::quants(&repo_id, aux, output).await
+        }
+        ModelsAction::Offload(offload_args) => super::models_offload::run(offload_args, output),
+        ModelsAction::Pull { repo_id, quant } => pull(&repo_id, quant.as_deref(), output).await,
+        ModelsAction::Plan { model, preset } => plan_model(&model, &preset, output),
+        ModelsAction::GenerateSeed { out, min_models } => {
+            generate_seed(&out, min_models, output).await
+        }
         ModelsAction::Bench { repo_id } => bench(&repo_id, output).await,
     }
 }
 
-fn load_catalog() -> Result<ModelCatalog> {
+pub(super) fn load_catalog() -> Result<ModelCatalog> {
     let catalog = ModelCatalog::open()?;
-    if catalog.list_models()?.is_empty() {
-        catalog.seed_bundled()?;
-    }
+    catalog.ensure_seed_current()?;
     Ok(catalog)
 }
 
 fn list(output: Output) -> Result<()> {
     let catalog = load_catalog()?;
     let records = catalog.list_models()?;
-    let hardware = detect_hardware();
+    let hardware = HardwareGovernor::probe().ranking_profile();
     let ranked = rank_catalog(&hardware, &records);
 
     if output.is_json() {
@@ -81,31 +118,37 @@ fn list(output: Output) -> Result<()> {
         }
     );
     println!(
-        "{:<52} {:>7} {:>7} {:>8} {:>7}",
-        "repo_id", "score", "size_gb", "quant", "fits"
+        "{:<42} {:>7} {:>7} {:>10} {:>10} {:>6}",
+        "repo_id", "score", "size_gb", "quant", "fit", "tok/s"
     );
     for model in &ranked {
         println!(
-            "{:<52} {:>7.2} {:>7.1} {:>8} {:>7}",
+            "{:<42} {:>7.2} {:>7.1} {:>10} {:>10} {:>6.1}",
             model.repo_id,
             model.score,
             model.size_gb,
             model.quant,
-            if model.fits_disk { "yes" } else { "no" }
+            model.fit_mode.badge(),
+            model.est_tok_per_sec,
         );
     }
     Ok(())
 }
 
-fn sync(output: Output) -> Result<()> {
+async fn sync(output: Output) -> Result<()> {
     let catalog = ModelCatalog::open()?;
-    let count = catalog.seed_bundled()?;
+    let remote_url = remote_catalog_url();
+    if let Err(err) = sync_remote_manifest(&catalog, &remote_url).await {
+        eprintln!("[models] Remote manifest sync skipped ({err}); continuing with local/HF sync.");
+    }
+    let count = sync_catalog_with_discovery(&catalog, ForceSync::ForceNow).await?;
     if output.is_json() {
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({
                 "synced": count,
                 "catalog": catalog.path(),
+                "remote_url": remote_url,
             }))?
         );
     } else {
@@ -113,6 +156,40 @@ fn sync(output: Output) -> Result<()> {
             "Synced {count} catalog models into {}",
             catalog.path().display()
         );
+    }
+    Ok(())
+}
+
+async fn generate_seed(out: &std::path::Path, min_models: usize, output: Output) -> Result<()> {
+    let out_read = out.to_path_buf();
+    let curated = tokio::task::spawn_blocking(move || read_curated_seed_file(&out_read)).await?;
+    let mut merged = std::collections::BTreeMap::<String, ModelRecord>::new();
+    for rec in curated {
+        merged.insert(rec.repo_id.clone(), rec);
+    }
+    let discovered = fetch_trending_models().await?;
+    for rec in discovered.into_iter().take(24) {
+        merged.entry(rec.repo_id.clone()).or_insert(rec);
+    }
+    let records: Vec<ModelRecord> = merged.into_values().collect();
+    anyhow::ensure!(
+        records.len() >= min_models,
+        "Refusing to overwrite seed manifest: only {} verified models found (minimum {min_models})",
+        records.len()
+    );
+    let out_write = out.to_path_buf();
+    let count = records.len();
+    tokio::task::spawn_blocking(move || write_seed_manifest_file(&out_write, &records)).await??;
+    if output.is_json() {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "written": count,
+                "path": out,
+            }))?
+        );
+    } else {
+        println!("Wrote {count} verified GGUF models to {}", out.display());
     }
     Ok(())
 }
@@ -150,37 +227,6 @@ async fn inspect(repo_id: &str, output: Output) -> Result<()> {
     Ok(())
 }
 
-async fn pull(repo_id: &str, quant: &str, output: Output) -> Result<()> {
-    let catalog = load_catalog()?;
-    let record = catalog
-        .get_model(repo_id)?
-        .with_context(|| format!("{repo_id} is not in the catalog; run `helix models sync`"))?;
-    let request = DownloadRequest::from_record(&record, quant)?;
-    let outcome = download_model(request, |_| {}, Default::default()).await?;
-
-    if output.is_json() {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "repo_id": outcome.repo_id,
-                "gguf_repo": outcome.gguf_repo,
-                "quant": outcome.quant,
-                "path": outcome.paths.first(),
-                "paths": outcome.paths,
-                "bytes": outcome.bytes,
-            }))?
-        );
-    } else {
-        println!(
-            "Downloaded {} ({:.1} GB) to {}",
-            outcome.repo_id,
-            bytes_as_gb(outcome.bytes),
-            models_dir().display()
-        );
-    }
-    Ok(())
-}
-
 async fn bench(repo_id: &str, output: Output) -> Result<()> {
     let base_url =
         std::env::var("HELIX_RUNTIME_URL").unwrap_or_else(|_| DEFAULT_RUNTIME_URL.to_string());
@@ -200,7 +246,7 @@ async fn bench(repo_id: &str, output: Output) -> Result<()> {
         .post(&url)
         .json(&request)
         .timeout(std::time::Duration::from_secs(120))
-        .send()
+        .send_checked()
         .await
         .with_context(|| {
             format!(
@@ -248,12 +294,4 @@ fn tokens_per_second(body: &Value, elapsed_s: f32) -> f32 {
         return 0.0;
     }
     completion_tokens as f32 / elapsed_s
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Download sizes are display values; f64 precision is sufficient"
-)]
-fn bytes_as_gb(bytes: u64) -> f64 {
-    bytes as f64 / 1_000_000_000.0
 }

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img">
+  <title>Helix CLI</title>
+<rect width="512" height="512" rx="92.16" fill="#0A0E14"/>
+<g transform="translate(64 64) scale(16)">
+<g fill="none" stroke-width="2">
+  <path stroke="#00FFCC" d="M4.35 2C4.35 5.8 19.65 8.2 19.65 12M19.65 12C19.65 13.3096 17.8328 14.4529 15.4509 15.5446M8.5491 18.4554C6.1672 19.5471 4.35 20.6904 4.35 22"/>
+  <path stroke="#61AFEF" d="M19.65 2C19.65 3.3096 17.8328 4.4529 15.4509 5.5446M8.5491 8.4554C6.1672 9.5471 4.35 10.6904 4.35 12M4.35 12C4.35 15.8 19.65 18.2 19.65 22"/>
+  <path stroke="#00FFCC" stroke-width="1.5" d="M9 3h6M9 12h6M9 21h6"/>
+</g>
+</g>
+</svg>

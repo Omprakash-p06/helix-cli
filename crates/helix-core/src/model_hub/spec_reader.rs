@@ -1,5 +1,6 @@
 //! Reads Hugging Face orchestration metadata *before* any weight download.
 
+use crate::network::CheckedRequest;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -60,7 +61,7 @@ pub async fn fetch_orchestration_spec_at(
             if let Some(token) = token.as_deref() {
                 request = request.bearer_auth(token);
             }
-            let response = request.send().await?.error_for_status()?;
+            let response = request.send_checked().await?.error_for_status()?;
             Ok::<Value, anyhow::Error>(response.json().await?)
         }
     };
@@ -78,6 +79,54 @@ pub async fn fetch_orchestration_spec_at(
         &tokenizer_config,
         &generation_config,
     ))
+}
+
+/// Build a fallback orchestration profile directly from probed GGUF binary header facts
+/// (used for pure GGUF repos like `unsloth/*-GGUF` that omit Transformers `config.json`).
+pub fn orchestration_profile_from_gguf(
+    repo_id: &str,
+    facts: &super::gguf_probe::GgufHeaderFacts,
+) -> OrchestrationProfile {
+    OrchestrationProfile {
+        repo_id: repo_id.to_string(),
+        max_context: facts
+            .context_length
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(8192),
+        is_moe: facts.is_moe,
+        tool_format: facts.tool_format,
+        temperature: 0.6,
+        top_p: 0.95,
+    }
+}
+
+/// Build a safe default orchestration profile from a catalog record when neither
+/// `config.json` nor a remote GGUF Range probe is available.
+pub fn orchestration_profile_from_record(
+    repo_id: &str,
+    record: Option<&super::catalog::ModelRecord>,
+) -> OrchestrationProfile {
+    let (max_context, is_moe, temperature, top_p) = match record {
+        Some(r) => {
+            let sampling = r.recommended_sampling.as_ref();
+            (
+                r.context_length.unwrap_or(8192),
+                r.is_moe(),
+                sampling.map_or(0.6, |s| s.temperature),
+                sampling.map_or(0.95, |s| s.top_p),
+            )
+        }
+        None => (8192, false, 0.6, 0.95),
+    };
+    OrchestrationProfile {
+        repo_id: repo_id.to_string(),
+        max_context,
+        is_moe,
+        tool_format: ToolCallFormat::None,
+        temperature,
+        top_p,
+    }
 }
 
 /// Build a profile from already-fetched JSON documents.

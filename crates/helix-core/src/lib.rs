@@ -4,8 +4,11 @@ pub mod agent_core;
 pub mod audit;
 pub mod config;
 pub mod context;
+pub mod daemon;
 pub mod eval;
+pub mod mcp;
 pub mod model_hub;
+pub mod network;
 pub mod runtime;
 pub mod runtime_profile;
 pub mod security;
@@ -15,6 +18,7 @@ pub mod tools;
 pub mod types;
 pub mod utils;
 pub mod watchdog;
+pub mod web_research;
 
 pub use types::{ChatMessage, ChatResponse, Choice, ServerFlavor};
 

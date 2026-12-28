@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(test, target_os = "linux", windows))]
 use std::process::Command;
 
 #[derive(Debug)]
@@ -15,14 +15,9 @@ impl From<std::io::Error> for SnapshotError {
     }
 }
 
-// backup_dir / sources are only read on Linux (tar snapshot path); the Windows
-// VSS path does not touch them, hence cfg_attr(dead_code) for non-Linux builds.
 #[cfg_attr(
-    not(target_os = "linux"),
-    expect(
-        dead_code,
-        reason = "backup_dir and sources are only read in the Linux tar snapshot path"
-    )
+    not(any(test, target_os = "linux")),
+    expect(dead_code, reason = "Windows production snapshots use VSS")
 )]
 #[derive(Debug)]
 pub struct SnapshotManager {
@@ -47,7 +42,7 @@ impl SnapshotManager {
     }
 
     pub fn create_snapshot(&self) -> Result<String, SnapshotError> {
-        #[cfg(target_os = "windows")]
+        #[cfg(all(not(test), target_os = "windows"))]
         {
             let output = Command::new("vssadmin")
                 .args(["create", "shadow", "/for=C:"])
@@ -62,7 +57,7 @@ impl SnapshotManager {
             }
         }
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(test, target_os = "linux"))]
         {
             use std::fs;
 
@@ -95,7 +90,7 @@ impl SnapshotManager {
             }
         }
 
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        #[cfg(not(any(test, target_os = "windows", target_os = "linux")))]
         {
             Err(SnapshotError::PlatformNotSupported(
                 std::env::consts::OS.to_string(),

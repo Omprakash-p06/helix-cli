@@ -1,4 +1,5 @@
 use super::{AppConfig, BackendCapabilities};
+use crate::network::CheckedRequest;
 use reqwest::Client as HttpClient;
 use std::time::Duration;
 /// Probe the llama-server backend to populate BackendCapabilities.
@@ -33,7 +34,7 @@ pub async fn probe_backend_capabilities(
     let body = match client
         .get(&models_url)
         .timeout(Duration::from_secs(5))
-        .send()
+        .send_checked()
         .await
     {
         Ok(r) => match r.text().await {
@@ -62,7 +63,7 @@ pub async fn probe_backend_capabilities(
     if let Ok(r) = client
         .get(&props_url)
         .timeout(Duration::from_secs(3))
-        .send()
+        .send_checked()
         .await
         && let Ok(t) = r.text().await
         && let Ok(props) = serde_json::from_str::<serde_json::Value>(&t)

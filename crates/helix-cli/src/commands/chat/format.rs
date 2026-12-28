@@ -1,5 +1,6 @@
 //! Streaming and message-composition helpers shared by both chat front-ends.
 
+use helix_core::network::CheckedRequest;
 use std::collections::HashMap;
 
 use helix_core::ChatMessage;
@@ -181,7 +182,7 @@ pub(crate) async fn recover_non_stream(
     let mut fallback_body = request_body.clone();
     fallback_body["stream"] = json!(false);
 
-    let response = match client.post(url).json(&fallback_body).send().await {
+    let response = match client.post(url).json(&fallback_body).send_checked().await {
         Ok(response) => response,
         Err(err) => {
             eprintln!("[Recovery] Non-stream retry failed: {err}");
@@ -206,6 +207,17 @@ pub(crate) async fn recover_non_stream(
             .and_then(Value::as_array)
             .and_then(|choices| choices.first())
     {
+        if let Some(reasoning) = choice
+            .get("message")
+            .and_then(|m| m.get("reasoning_content").or_else(|| m.get("reasoning")))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            content.push_str("<think>");
+            content.push_str(reasoning);
+            content.push_str("</think>\n");
+            parsed_any = true;
+        }
         if let Some(message_content) = choice
             .get("message")
             .and_then(|message| message.get("content"))

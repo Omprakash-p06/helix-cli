@@ -26,7 +26,6 @@ grep-searcher = "0.1"
 hex = "0.4.3"
 htmd = "0.1"
 ignore = "0.4"
-inquire = "0.9"
 minijinja = "3.1"
 mockall = "0.13"
 network-interface = "1.1.3"
@@ -52,7 +51,6 @@ sysinfo = "0.38.4"
 tempfile = "3.10"
 tiktoken-rs = "0.9.1"
 tokio = { version = "1.43.0", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process"] }
-tracing = "0.1.45"
 tokio-util = { version = "0.7", features = ["rt"] }
 tree-sitter-rust = "0.24"
 tui-input = "0.13"
@@ -107,7 +105,7 @@ cargo-dist-version = "0.34.0"
 ci = ["github"]
 installers = ["shell", "powershell"]
 # Ship only the helix-agent CLI binary; helix-gui is a separate optional
-# download built outside cargo-dist so release runners never need GPUI
+# download built outside cargo-dist so release runners never need Rune
 # system libraries (fontconfig, xkbcommon, Vulkan, ...).
 packages = ["helix-cli"]
 targets = [
