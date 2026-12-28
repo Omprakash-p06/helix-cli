@@ -21,8 +21,14 @@ fn safe_recovery_profile_is_conservative() {
 
 #[test]
 fn cpu_only_low_core_hosts_choose_latency_profile() {
-    assert_eq!(select_runtime_profile(true, 2), RuntimeProfile::LatencyCpu);
-    assert_eq!(select_runtime_profile(true, 4), RuntimeProfile::LatencyCpu);
+    assert_eq!(
+        select_runtime_profile(helix_core::runtime_profile::Acceleration::CpuOnly, 2),
+        RuntimeProfile::LatencyCpu
+    );
+    assert_eq!(
+        select_runtime_profile(helix_core::runtime_profile::Acceleration::CpuOnly, 4),
+        RuntimeProfile::LatencyCpu
+    );
 }
 
 #[test]

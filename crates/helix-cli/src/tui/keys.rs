@@ -11,8 +11,8 @@ use crate::tui::app::{InputMode, TuiApp};
 use crate::tui::{TuiAction, commands, state};
 
 /// Send a TUI action, reporting a closed channel instead of dropping it silently.
-fn send_action(tx: &mpsc::UnboundedSender<TuiAction>, action: TuiAction) {
-    if tx.send(action).is_err() {
+fn send_action(tx: &mpsc::Sender<TuiAction>, action: TuiAction) {
+    if tx.try_send(action).is_err() {
         eprintln!("[TUI] Action channel closed; dropping action.");
     }
 }
@@ -28,7 +28,7 @@ pub enum LoopAction {
 pub(super) fn handle_key_event(
     app: &mut TuiApp,
     key: KeyEvent,
-    action_tx: &mpsc::UnboundedSender<TuiAction>,
+    action_tx: &mpsc::Sender<TuiAction>,
 ) -> LoopAction {
     match app.input_mode {
         InputMode::Help => {
@@ -402,7 +402,7 @@ mod tests {
         let mut app = TuiApp::new(api::TuiLayoutMode::Wide);
         app.max_scroll_offset = 2;
         app.scroll_offset = 2;
-        let (action_tx, _action_rx) = mpsc::unbounded_channel();
+        let (action_tx, _action_rx) = mpsc::channel(256);
 
         let keep_running = handle_key_event(
             &mut app,
@@ -419,7 +419,7 @@ mod tests {
         let mut app = TuiApp::new(api::TuiLayoutMode::Wide);
         app.max_scroll_offset = 10;
         app.scroll_offset = 3;
-        let (action_tx, _action_rx) = mpsc::unbounded_channel();
+        let (action_tx, _action_rx) = mpsc::channel(256);
 
         let keep_running = handle_key_event(
             &mut app,

@@ -65,18 +65,7 @@ impl std::fmt::Debug for ToolRuntime {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum ConfirmationFlag {
-    Required,
-    NotRequired,
-}
-
-impl ConfirmationFlag {
-    fn as_bool(self) -> bool {
-        matches!(self, Self::Required)
-    }
-}
-
+use crate::tools::ConfirmationPolicy;
 impl ToolRuntime {
     pub fn new(
         permission_requester: Option<Arc<dyn PermissionRequester>>,
@@ -94,22 +83,18 @@ impl ToolRuntime {
         clippy::too_many_arguments,
         reason = "Explicit runtime, policy, audit, and lifecycle channel args until Phase 2 config struct"
     )]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "Public v1 ToolRuntime::execute signature preserved for existing CLI and test callers"
-    )]
     pub async fn execute(
         &self,
-        req: ToolRequest,
+        mut req: ToolRequest,
         dangerous_commands: Vec<String>,
-        require_confirmation: bool,
+        confirmation: ConfirmationPolicy,
         policy_context: PolicyContext,
         audit_store: Option<Arc<AuditStore>>,
         path: String,
         registry: Arc<ToolRegistry>,
         event_tx: Option<tokio::sync::mpsc::UnboundedSender<ToolLifecycle>>,
     ) -> (String, ToolResult, String) {
-        let id = req.call_id.clone();
+        let id = std::mem::take(&mut req.call_id);
         let func_name = req.name.clone();
 
         if let Some(tx) = &event_tx
@@ -126,30 +111,20 @@ impl ToolRuntime {
         let result = match timeout(
             Duration::from_secs(30),
             spawn_blocking({
-                let self_clone = Arc::new(Self::new(
-                    self.permission_requester.clone(),
-                    self.safety_loop.clone(),
-                ));
-                let req_clone = req.clone();
-                let dangerous_commands_clone = dangerous_commands.clone();
-                let policy_context_clone = policy_context.clone();
-                let path_clone = path.clone();
-                let registry_clone = registry.clone();
+                let worker = Self::new(
+                    self.permission_requester.as_ref().map(Arc::clone),
+                    self.safety_loop.as_ref().map(Arc::clone),
+                );
 
                 move || {
-                    let confirmation = if require_confirmation {
-                        ConfirmationFlag::Required
-                    } else {
-                        ConfirmationFlag::NotRequired
-                    };
-                    self_clone.execute_sync(
-                        req_clone,
-                        &dangerous_commands_clone,
+                    worker.execute_sync(
+                        req,
+                        &dangerous_commands,
                         confirmation,
-                        &policy_context_clone,
+                        &policy_context,
                         audit_store,
-                        &path_clone,
-                        &registry_clone,
+                        &path,
+                        &registry,
                     )
                 }
             }),
@@ -199,19 +174,19 @@ impl ToolRuntime {
         &self,
         req: ToolRequest,
         dangerous_commands: &[String],
-        confirmation: ConfirmationFlag,
+        confirmation: ConfirmationPolicy,
         policy_context: &PolicyContext,
         audit_store: Option<Arc<AuditStore>>,
         path: &str,
         registry: &ToolRegistry,
     ) -> ToolResult {
-        let func_name = req.name.clone();
-        let parsed_args = req.arguments.clone();
+        let func_name = &req.name;
+        let parsed_args = req.arguments;
 
         let args_payload = parsed_args.to_string();
         let args_hash = audit::hash_payload(&args_payload);
 
-        let decision = evaluate_tool_call(&func_name, &parsed_args, policy_context);
+        let decision = evaluate_tool_call(func_name, &parsed_args, policy_context);
 
         if let Some(store) = &audit_store {
             let (dec_str, reason, remediation) = match &decision {
@@ -238,7 +213,7 @@ impl ToolRuntime {
                 "user",
                 path,
                 "policy",
-                &func_name,
+                func_name,
                 Some(dec_str),
                 None,
                 reason,
@@ -269,7 +244,7 @@ impl ToolRuntime {
                     }
 
                     let request = PermissionRequest {
-                        tool_name: func_name.clone(),
+                        tool_name: func_name.to_owned(),
                         arguments: parsed_args.clone(),
                         reason,
                     };
@@ -321,7 +296,7 @@ impl ToolRuntime {
 
         let result = if let Some(res) = sandboxed_result {
             res
-        } else if let Some(tool) = registry.get(&func_name) {
+        } else if let Some(tool) = registry.get(func_name) {
             if tool.is_transactional() {
                 if let Some(safety_loop) = &self.safety_loop {
                     let res = safety_loop.execute_transactional(
@@ -329,7 +304,7 @@ impl ToolRuntime {
                             tool.execute(
                                 parsed_args,
                                 dangerous_commands,
-                                confirmation.as_bool(),
+                                confirmation,
                                 policy_context,
                             )
                         },
@@ -347,7 +322,7 @@ impl ToolRuntime {
                     tool.execute(
                         parsed_args,
                         dangerous_commands,
-                        confirmation.as_bool(),
+                        confirmation,
                         policy_context,
                     )
                 }
@@ -355,7 +330,7 @@ impl ToolRuntime {
                 tool.execute(
                     parsed_args,
                     dangerous_commands,
-                    confirmation.as_bool(),
+                    confirmation,
                     policy_context,
                 )
             }
@@ -375,7 +350,7 @@ impl ToolRuntime {
                 "agent",
                 path,
                 "execution",
-                &func_name,
+                func_name,
                 None,
                 Some(outcome),
                 None,
@@ -513,7 +488,7 @@ mod tests {
             runtime.execute_sync(
                 req,
                 &[],
-                ConfirmationFlag::NotRequired,
+                ConfirmationPolicy::Bypassed,
                 &ctx,
                 None,
                 "test_path",
@@ -563,7 +538,7 @@ mod tests {
             runtime.execute_sync(
                 req,
                 &[],
-                ConfirmationFlag::NotRequired,
+                ConfirmationPolicy::Bypassed,
                 &ctx,
                 None,
                 "test_path",
@@ -627,7 +602,7 @@ mod tests {
             runtime.execute_sync(
                 req,
                 &[],
-                ConfirmationFlag::NotRequired,
+                ConfirmationPolicy::Bypassed,
                 &ctx,
                 None,
                 "test_path",

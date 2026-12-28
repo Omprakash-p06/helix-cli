@@ -39,12 +39,9 @@ use crate::tui::{ChatSpan, TuiAction, TuiEvent};
 /// - `event_tx`: orchestrator sends streaming events (Token, ToolCall, etc.) to this.
 pub async fn run_tui(
     layout_mode: api::TuiLayoutMode,
-) -> io::Result<(
-    mpsc::UnboundedReceiver<TuiAction>,
-    mpsc::UnboundedSender<TuiEvent>,
-)> {
-    let (action_tx, action_rx) = mpsc::unbounded_channel::<TuiAction>();
-    let (event_tx, mut event_rx) = mpsc::unbounded_channel::<TuiEvent>();
+) -> io::Result<(mpsc::Receiver<TuiAction>, mpsc::Sender<TuiEvent>)> {
+    let (action_tx, action_rx) = mpsc::channel::<TuiAction>(256);
+    let (event_tx, mut event_rx) = mpsc::channel::<TuiEvent>(256);
 
     tokio::spawn(async move {
         // Setup terminal
@@ -73,7 +70,7 @@ pub async fn run_tui(
         };
 
         let mut app = TuiApp::new(layout_mode);
-        let (input_tx, mut input_rx) = mpsc::unbounded_channel::<Event>();
+        let (input_tx, mut input_rx) = mpsc::channel::<Event>(256);
         let stop_input = Arc::new(AtomicBool::new(false));
         let stop_input_reader = Arc::clone(&stop_input);
 
@@ -81,7 +78,7 @@ pub async fn run_tui(
             while !stop_input_reader.load(Ordering::Relaxed) {
                 if event::poll(Duration::from_millis(16)).unwrap_or(false)
                     && let Ok(ev) = event::read()
-                    && input_tx.send(ev).is_err()
+                    && input_tx.blocking_send(ev).is_err()
                 {
                     break;
                 }
@@ -107,14 +104,15 @@ pub async fn run_tui(
                     app.on_tick(dt);
                 }
 
-                Some(ev) = input_rx.recv() => {
+                // One keyboard producer. Keep draining events when the action queue fills.
+                Some(ev) = input_rx.recv(), if action_tx.capacity()>0 => {
                     match ev {
                         Event::Key(key) => {
                             match handle_key_event(&mut app, key, &action_tx) {
                                 LoopAction::Quit => break,
                                 LoopAction::OpenEditor => {
-                                    use std::fs::File;
-                                    use std::io::Write;
+
+
                                     use std::process::Command;
 
                                     let editor = std::env::var("EDITOR").unwrap_or_else(|_| "nano".to_string());
@@ -129,8 +127,7 @@ pub async fn run_tui(
                                         lines.join("\n")
                                     };
 
-                                    if let Ok(mut file) = File::create(&file_path)
-                                        && let Err(write_err) = file.write_all(current_text.as_bytes())
+                                    if let Err(write_err) = tokio::fs::write(&file_path,current_text).await
                                     {
                                         eprintln!("[TUI] Failed to write editor buffer: {write_err}");
                                     }
@@ -159,7 +156,7 @@ pub async fn run_tui(
                                         eprintln!("[TUI] Failed to clear terminal: {clear_err}");
                                     }
 
-                                    if let Ok(content) = std::fs::read_to_string(&file_path) {
+                                    if let Ok(content) = tokio::fs::read_to_string(&file_path).await {
                                         let mut lines: Vec<String> = content.lines().map(String::from).collect();
                                         if lines.is_empty() {
                                             app.multiline_buffer.clear();
@@ -169,7 +166,7 @@ pub async fn run_tui(
                                             app.multiline_buffer = lines;
                                             app.input = Input::new(last);
                                         }
-                                        if let Err(err) = std::fs::remove_file(&file_path) {
+                                        if let Err(err) = tokio::fs::remove_file(&file_path).await {
                                             eprintln!("[TUI] Failed to remove editor buffer: {err}");
                                         }
                                     }

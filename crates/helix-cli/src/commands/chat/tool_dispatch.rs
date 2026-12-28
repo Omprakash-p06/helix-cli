@@ -10,7 +10,7 @@ use helix_core::security::policy::{PolicyContext, TrustLevel};
 use helix_core::stream::{SseEvent, SseParser};
 use helix_core::{ChatMessage, ServerFlavor, critic_message, tools};
 use serde_json::{Value, json};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{Receiver, Sender};
 
 use super::format::{
     DeltaKind, ReasoningTracker, StreamStatus, compose_assistant_turn, finalize_tool_calls,
@@ -38,8 +38,14 @@ pub(crate) enum RouteOutcome {
 /// Classify an input and, when deterministic, execute its tool immediately.
 pub(crate) async fn route_input(app: &mut App, input: &str) -> RouteOutcome {
     let is_online = is_model_server_reachable(&app.client, &app.app_config.base_url).await;
-    let model_capabilities =
-        ModelCapabilities::from_backend(&app.app_config.backend_capabilities, is_online);
+    let model_capabilities = ModelCapabilities::from_backend(
+        &app.app_config.backend_capabilities,
+        if is_online {
+            helix_core::agent_core::routing::Availability::Online
+        } else {
+            helix_core::agent_core::routing::Availability::Offline
+        },
+    );
     let decision =
         app.routing_classifier
             .classify(input, &app.hardware_capabilities, &model_capabilities);
@@ -52,7 +58,7 @@ pub(crate) async fn route_input(app: &mut App, input: &str) -> RouteOutcome {
                     tool.execute(
                         args,
                         &app.app_config.dangerous_commands,
-                        app.app_config.require_confirmation,
+                        app.app_config.confirmation_policy(),
                         &policy_ctx,
                     )
                     .output
@@ -87,7 +93,7 @@ pub(crate) async fn execute_tool_calls(
             };
 
             let dangerous = ctx.app_config.dangerous_commands.clone();
-            let require_confirm = ctx.app_config.require_confirmation;
+            let require_confirm = ctx.app_config.confirmation_policy();
             let policy_context = PolicyContext {
                 permission_tier: ctx.app_config.permission_tier,
                 trust_level: TrustLevel::from_permission_tier(ctx.app_config.permission_tier),
@@ -96,8 +102,8 @@ pub(crate) async fn execute_tool_calls(
                 sandbox_interpreters: ctx.app_config.sandbox_interpreters,
             };
             let audit_store = ctx.audit_store.clone();
-            let registry = ctx.registry.clone();
-            let runtime: std::sync::Arc<ToolRuntime> = ctx.tool_runtime.clone();
+            let registry = std::sync::Arc::clone(&ctx.registry);
+            let runtime: std::sync::Arc<ToolRuntime> = std::sync::Arc::clone(&ctx.tool_runtime);
             let session = session_id.to_string();
 
             async move {
@@ -148,22 +154,22 @@ impl TurnStreamState {
     }
 
     /// Apply one streamed choice, emitting token and status events.
-    fn apply_choice(
+    async fn apply_choice(
         &mut self,
         choice: &Value,
         mode: helix_core::runtime::client::ExecutionMode,
-        event_tx: &UnboundedSender<TuiEvent>,
+        event_tx: &Sender<TuiEvent>,
     ) {
         if let Some((text, kind, deltas)) = parse_choice(choice, mode) {
             let is_reasoning = kind == DeltaKind::Reasoning;
             if !text.is_empty() || is_reasoning {
                 if !self.generation_started {
                     self.generation_started = true;
-                    send_event(event_tx, TuiEvent::GenerationStarted);
+                    send_event(event_tx, TuiEvent::GenerationStarted).await;
                 }
                 if let Some(marker) = self.reasoning.observe(kind) {
                     self.content.push_str(marker);
-                    send_event(event_tx, TuiEvent::TokenChunk(marker.to_string()));
+                    send_event(event_tx, TuiEvent::TokenChunk(marker.to_string())).await;
                     send_event(
                         event_tx,
                         TuiEvent::StatusUpdate(
@@ -174,10 +180,11 @@ impl TurnStreamState {
                             }
                             .to_string(),
                         ),
-                    );
+                    )
+                    .await;
                 }
                 self.content.push_str(&text);
-                send_event(event_tx, TuiEvent::TokenChunk(text));
+                send_event(event_tx, TuiEvent::TokenChunk(text)).await;
                 self.last_heartbeat = Instant::now();
             }
             for delta in deltas {
@@ -191,8 +198,8 @@ impl TurnStreamState {
 pub(crate) async fn run_tui_turn(
     ctx: &mut TurnContext<'_>,
     messages: &mut Vec<ChatMessage>,
-    action_rx: &mut UnboundedReceiver<tui::TuiAction>,
-    event_tx: &UnboundedSender<TuiEvent>,
+    action_rx: &mut Receiver<tui::TuiAction>,
+    event_tx: &Sender<TuiEvent>,
 ) {
     let base_temperature: f64 = if ctx.server_flavor == ServerFlavor::KoboldCpp {
         0.05
@@ -206,7 +213,8 @@ pub(crate) async fn run_tui_turn(
         send_event(
             event_tx,
             TuiEvent::ContextUpdate(current_tokens, ctx.app_config.context_size),
-        );
+        )
+        .await;
 
         if let Some(compacted) = helix_core::context::compaction::compact_conversation_if_needed(
             messages,
@@ -223,7 +231,8 @@ pub(crate) async fn run_tui_turn(
                 TuiEvent::SystemMessage(
                     "[Memory Alert] Compaction complete. History condensed.".to_string(),
                 ),
-            );
+            )
+            .await;
             *messages = compacted;
         }
 
@@ -252,7 +261,7 @@ pub(crate) async fn run_tui_turn(
             obj.insert("grammar".to_string(), json!(ctx.generated_grammar));
         }
 
-        send_event(event_tx, TuiEvent::Status("Generating...".to_string()));
+        send_event(event_tx, TuiEvent::Status("Generating...".to_string())).await;
 
         let res = match send_with_recovery(
             ctx.client,
@@ -274,18 +283,20 @@ pub(crate) async fn run_tui_turn(
                 send_event(
                     event_tx,
                     TuiEvent::SystemMessage(format!("[HTTP Error] {err}")),
-                );
+                )
+                .await;
                 send_event(
                     event_tx,
                     TuiEvent::SystemMessage(format!(
                         "[Hint] Model server unreachable at {}. Run `helix doctor` to diagnose the local runtime.",
                         ctx.app_config.base_url
                     )),
-                );
+                ).await;
                 send_event(
                     event_tx,
                     TuiEvent::SystemMessage(format!("[Hint] {}", read_gpu_layer_hint())),
-                );
+                )
+                .await;
                 if fails >= 2
                     && let Some(oom_excerpt) = latest_oom_excerpt()
                 {
@@ -294,7 +305,8 @@ pub(crate) async fn run_tui_turn(
                         TuiEvent::SystemMessage(format!(
                             "[Diagnostics] Recent model-server OOM evidence:\n{oom_excerpt}"
                         )),
-                    );
+                    )
+                    .await;
                 }
                 break;
             }
@@ -317,7 +329,7 @@ pub(crate) async fn run_tui_turn(
                             send_event(
                                 event_tx,
                                 TuiEvent::SystemMessage("[Generation Interrupted]".to_string()),
-                            );
+                            ).await;
                             break;
                         }
                         _ => {}
@@ -334,7 +346,7 @@ pub(crate) async fn run_tui_turn(
                                         .and_then(Value::as_array)
                                         .and_then(|choices| choices.first())
                                 {
-                                    state.apply_choice(choice, mode, event_tx);
+                                    state.apply_choice(choice, mode, event_tx).await;
                                 }
                             }
                         }
@@ -347,19 +359,19 @@ pub(crate) async fn run_tui_turn(
                                 send_event(
                                     event_tx,
                                     TuiEvent::SystemMessage(format!("[Stream error] {err}")),
-                                );
+                                ).await;
                                 send_event(
                                     event_tx,
                                     TuiEvent::SystemMessage(
                                         "[Recovery] Retrying without stream...".to_string(),
                                     ),
-                                );
+                                ).await;
                                 if let Some((content, tool_calls)) =
                                     recover_non_stream(ctx.client, ctx.url, &request_body).await
                                 {
                                     if !content.is_empty() {
                                         state.content.push_str(&content);
-                                        send_event(event_tx, TuiEvent::TokenChunk(content));
+                                        send_event(event_tx, TuiEvent::TokenChunk(content)).await;
                                     }
                                     for (idx, tc) in tool_calls.into_iter().enumerate() {
                                         state.tool_calls.insert(idx, tc);
@@ -377,7 +389,7 @@ pub(crate) async fn run_tui_turn(
                                         .and_then(Value::as_array)
                                         .and_then(|choices| choices.first())
                                 {
-                                    state.apply_choice(choice, mode, event_tx);
+                                    state.apply_choice(choice, mode, event_tx).await;
                                 }
                             }
                             break;
@@ -391,7 +403,7 @@ pub(crate) async fn run_tui_turn(
                             TuiEvent::StreamingHeartbeat(
                                 "Model is still working...".to_string(),
                             ),
-                        );
+                        ).await;
                         state.last_heartbeat = Instant::now();
                     }
                 }
@@ -412,14 +424,15 @@ pub(crate) async fn run_tui_turn(
             GenerationSignal::NotStarted
         };
         if should_replay_final_content(gen_signal, turn.content.as_deref()) {
-            send_event(event_tx, TuiEvent::GenerationStarted);
+            send_event(event_tx, TuiEvent::GenerationStarted).await;
             send_event(
                 event_tx,
                 TuiEvent::TokenChunk(turn.content.clone().unwrap_or_default()),
-            );
+            )
+            .await;
         }
 
-        send_event(event_tx, TuiEvent::ResponseDone);
+        send_event(event_tx, TuiEvent::ResponseDone).await;
 
         let tool_calls = turn.tool_calls.clone();
         if tool_calls.is_none() {
@@ -444,7 +457,8 @@ pub(crate) async fn run_tui_turn(
                     output: tool_result.output.clone(),
                     success: tool_result.success,
                 }),
-            );
+            )
+            .await;
 
             if !tool_result.success && func_name == "run_terminal_command" {
                 critic_injections.push(critic_message(

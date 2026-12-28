@@ -52,9 +52,13 @@ impl SafetyLoop {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
     use super::*;
+    #[cfg(target_os = "linux")]
     use crate::agent_core::repair::snapshots::SnapshotManager;
+    #[cfg(target_os = "linux")]
     use std::sync::Arc;
+    #[cfg(target_os = "linux")]
     use tempfile::tempdir;
 
     #[test]

@@ -12,7 +12,11 @@ use tempfile::tempdir;
 #[test]
 fn sc1_deterministic_request_bypasses_model() {
     let classifier = RoutingClassifier::new();
-    let hw = HardwareCapabilities::from_environment(8.0, false, 8);
+    let hw = HardwareCapabilities::from_environment(
+        8.0,
+        helix_core::runtime_profile::Acceleration::GpuAssisted,
+        8,
+    );
     let model = ModelCapabilities {
         model_id: "test-model".to_string(),
         context_window: 32768,
@@ -45,7 +49,11 @@ fn sc1_deterministic_request_bypasses_model() {
 #[test]
 fn sc2_offline_model_graceful_tool_only_fallback() {
     let classifier = RoutingClassifier::new();
-    let hw = HardwareCapabilities::from_environment(8.0, false, 8);
+    let hw = HardwareCapabilities::from_environment(
+        8.0,
+        helix_core::runtime_profile::Acceleration::GpuAssisted,
+        8,
+    );
     let offline_model = ModelCapabilities {
         model_id: "offline-model".to_string(),
         context_window: 32768,
@@ -122,7 +130,11 @@ fn sc3_model_exact_token_budget_enforced() {
 #[tokio::test]
 async fn sc4_research_gate_injects_brief_before_planning() {
     let classifier = RoutingClassifier::new();
-    let hw = HardwareCapabilities::from_environment(8.0, false, 8);
+    let hw = HardwareCapabilities::from_environment(
+        8.0,
+        helix_core::runtime_profile::Acceleration::GpuAssisted,
+        8,
+    );
     let model = ModelCapabilities {
         model_id: "test-model".to_string(),
         context_window: 32768,

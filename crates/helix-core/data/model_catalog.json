@@ -178,5 +178,35 @@
     "math_score": 83.5,
     "min_vram_gb": 6.0,
     "gguf_repo": "bartowski/Qwen2.5-Math-7B-Instruct-GGUF"
+  },
+  {
+    "repo_id": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
+    "family": "qwen",
+    "param_count_b": 1.5,
+    "active_params_b": null,
+    "quant_sizes_gb": {
+      "q4_k_m": 1.0,
+      "q5_k_m": 1.1,
+      "q8_0": 1.6
+    },
+    "coding_score": 56.0,
+    "math_score": 42.0,
+    "min_vram_gb": 2.0,
+    "gguf_repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
+  },
+  {
+    "repo_id": "Qwen/Qwen2.5-Coder-0.5B-Instruct",
+    "family": "qwen",
+    "param_count_b": 0.5,
+    "active_params_b": null,
+    "quant_sizes_gb": {
+      "q4_k_m": 0.4,
+      "q5_k_m": 0.5,
+      "q8_0": 0.5
+    },
+    "coding_score": 44.0,
+    "math_score": 32.0,
+    "min_vram_gb": 1.0,
+    "gguf_repo": "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF"
   }
 ]

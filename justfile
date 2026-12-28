@@ -3,6 +3,9 @@
 default:
   @just --list
 
+live:
+  cargo live
+
 fmt:
   cargo fmt --all
 

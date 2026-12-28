@@ -107,7 +107,7 @@ pub struct ChatMessage {
 
 // ── Channel Aliases ──────────────────────────────────────────────────────
 
-pub type ActionSender = tokio::sync::mpsc::UnboundedSender<TuiAction>;
-pub type ActionReceiver = tokio::sync::mpsc::UnboundedReceiver<TuiAction>;
-pub type EventSender = tokio::sync::mpsc::UnboundedSender<TuiEvent>;
-pub type EventReceiver = tokio::sync::mpsc::UnboundedReceiver<TuiEvent>;
+pub type ActionSender = tokio::sync::mpsc::Sender<TuiAction>;
+pub type ActionReceiver = tokio::sync::mpsc::Receiver<TuiAction>;
+pub type EventSender = tokio::sync::mpsc::Sender<TuiEvent>;
+pub type EventReceiver = tokio::sync::mpsc::Receiver<TuiEvent>;

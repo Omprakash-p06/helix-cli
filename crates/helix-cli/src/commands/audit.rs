@@ -2,7 +2,7 @@
 
 use helix_core::audit::AuditStore;
 
-pub fn run(store: &AuditStore) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(store: &AuditStore) -> anyhow::Result<()> {
     let events = store.query_events(None, None, None, None, None, None)?;
     println!("\n--- Helix Audit Log (Last 50 events) ---");
     let start_idx = events.len().saturating_sub(50);

@@ -130,38 +130,51 @@ impl MagnitudeRuntime {
         request: &Value,
         cancel: CancellationToken,
     ) -> Result<Vec<ChatStreamEvent>> {
-        let url = format!("{}/v1/chat/completions", self.endpoint);
-        let response = self
-            .client
-            .post(url)
-            .json(request)
-            .send()
-            .await?
-            .error_for_status()?;
-
         let mut events = Vec::new();
-        let mut stream = response.bytes_stream().eventsource();
+        self.stream_into(request, cancel, |event| {
+            events.push(event);
+            std::future::ready(true)
+        })
+        .await?;
+        Ok(events)
+    }
 
+    /// Deliver SSE events as they arrive, applying backpressure from the consumer.
+    pub async fn stream_into<F, Fut>(
+        &self,
+        request: &Value,
+        cancel: CancellationToken,
+        mut emit: F,
+    ) -> Result<()>
+    where
+        F: FnMut(ChatStreamEvent) -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        let url = format!("{}/v1/chat/completions", self.endpoint);
+        let response = tokio::select! {
+            _=cancel.cancelled()=>{emit(ChatStreamEvent::Done).await;return Ok(())},
+            r=self.client.post(url).json(request).send()=>r?.error_for_status()?,
+        };
+        let mut stream = response.bytes_stream().eventsource();
+        let mut batch = Vec::new();
         loop {
-            tokio::select! {
-                _ = cancel.cancelled() => {
-                    events.push(ChatStreamEvent::Done);
-                    return Ok(events);
-                }
-                next = stream.next() => {
-                    let Some(event) = next else {
-                        events.push(ChatStreamEvent::Done);
-                        return Ok(events);
-                    };
-                    let event = event?;
-                    if event.data.trim() == "[DONE]" {
-                        events.push(ChatStreamEvent::Done);
-                        return Ok(events);
-                    }
-                    parse_stream_event(&event.data, &mut events);
+            let event = tokio::select! {
+                _=cancel.cancelled()=>break,
+                event=stream.next()=>event.transpose()?,
+            };
+            let Some(event) = event else { break };
+            if event.data.trim() == "[DONE]" {
+                break;
+            }
+            parse_stream_event(&event.data, &mut batch);
+            for event in batch.drain(..) {
+                if !emit(event).await {
+                    return Ok(());
                 }
             }
         }
+        emit(ChatStreamEvent::Done).await;
+        Ok(())
     }
 }
 

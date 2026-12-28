@@ -17,7 +17,12 @@ async fn test_phase02_log_introspection() {
     };
 
     // We use a small limit for the test
-    let result = tool.execute(json!({"limit": 2}), &[], false, &ctx);
+    let result = tool.execute(
+        json!({"limit": 2}),
+        &[],
+        helix_core::tools::ConfirmationPolicy::Bypassed,
+        &ctx,
+    );
 
     // On some CI environments, journalctl might fail, but the tool should handle it
     // If it fails with "journalctl failed", it's still technically the tool working
@@ -47,7 +52,12 @@ async fn test_phase02_system_discovery() {
 
     // Processes
     let tool = registry.get("list_processes").expect("tool exists");
-    let result = tool.execute(json!({}), &[], false, &ctx);
+    let result = tool.execute(
+        json!({}),
+        &[],
+        helix_core::tools::ConfirmationPolicy::Bypassed,
+        &ctx,
+    );
     assert!(result.success, "list_processes failed: {}", result.output);
     // Since output might be truncated at the beginning, we don't look for the header "PID"
     // Instead we look for the table separators or common status words
@@ -62,7 +72,12 @@ async fn test_phase02_system_discovery() {
     // Service status
     let tool = registry.get("get_service_status").expect("tool exists");
     // systemd-journald is a safe bet on Linux, on Windows it might fail but we check the tool execution
-    let result = tool.execute(json!({"serviceName": "systemd-journald"}), &[], false, &ctx);
+    let result = tool.execute(
+        json!({"serviceName": "systemd-journald"}),
+        &[],
+        helix_core::tools::ConfirmationPolicy::Bypassed,
+        &ctx,
+    );
     assert!(
         result.success,
         "get_service_status failed: {}",
@@ -71,6 +86,7 @@ async fn test_phase02_system_discovery() {
 }
 
 #[tokio::test]
+#[cfg(target_os = "linux")]
 async fn test_phase02_file_introspection() {
     let registry = create_default_registry();
     let ctx = PolicyContext {
@@ -85,7 +101,12 @@ async fn test_phase02_file_introspection() {
     #[cfg(target_os = "linux")]
     {
         let tool = registry.get("read_file").expect("tool exists");
-        let result = tool.execute(json!({"absolutePath": "/etc/hostname"}), &[], false, &ctx);
+        let result = tool.execute(
+            json!({"absolutePath": "/etc/hostname"}),
+            &[],
+            helix_core::tools::ConfirmationPolicy::Bypassed,
+            &ctx,
+        );
         assert!(
             result.success,
             "Failed to read /etc/hostname: {}",
@@ -100,7 +121,7 @@ async fn test_phase02_file_introspection() {
         let result = tool.execute(
             json!({"query": "localhost", "path": "/etc/hosts"}),
             &[],
-            false,
+            helix_core::tools::ConfirmationPolicy::Bypassed,
             &ctx,
         );
         assert!(
@@ -125,7 +146,12 @@ async fn test_phase02_security_guardrails() {
 
     // Block sensitive file read
     let tool = registry.get("read_file").expect("tool exists");
-    let result = tool.execute(json!({"absolutePath": "/etc/shadow"}), &[], false, &ctx);
+    let result = tool.execute(
+        json!({"absolutePath": "/etc/shadow"}),
+        &[],
+        helix_core::tools::ConfirmationPolicy::Bypassed,
+        &ctx,
+    );
     assert!(!result.success, "Should have blocked /etc/shadow read");
     assert!(
         result.output.contains("SECURITY VIOLATION"),
@@ -138,7 +164,7 @@ async fn test_phase02_security_guardrails() {
     let result = tool.execute(
         json!({"query": "root", "path": "/etc/shadow"}),
         &[],
-        false,
+        helix_core::tools::ConfirmationPolicy::Bypassed,
         &ctx,
     );
     assert!(!result.success, "Should have blocked /etc/shadow search");

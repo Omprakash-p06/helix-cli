@@ -12,6 +12,10 @@ pub const LLAMA_MODEL_ENV: &str = "HELIX_LLAMA_MODEL";
 /// Port for the fallback server.
 pub const LLAMA_PORT_ENV: &str = "HELIX_LLAMA_PORT";
 
+/// Context size override for the managed `llama-server` process.
+pub const LLAMA_CTX_ENV: &str = "HELIX_LLAMA_CTX_SIZE";
+const DEFAULT_CTX_SIZE: &str = "8192";
+
 /// Managed fallback inference server.
 #[derive(Debug)]
 pub struct LlamaServer {
@@ -77,24 +81,50 @@ impl LlamaServer {
             .next()
             .unwrap_or("8080")
             .to_string();
-        let child = Command::new(resolve_runtime_binary(LLAMA_SERVER_BIN))
-            .args([
-                "--model",
-                self.model_path.as_str(),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                port.as_str(),
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+        let ctx_size = std::env::var(LLAMA_CTX_ENV)
+            .ok()
+            .filter(|v| v.parse::<u32>().is_ok_and(|n| n >= 512))
+            .unwrap_or_else(|| DEFAULT_CTX_SIZE.to_string());
+
+        let mut cmd = Command::new(resolve_runtime_binary(LLAMA_SERVER_BIN));
+        cmd.args([
+            "--model",
+            self.model_path.as_str(),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            port.as_str(),
+            "--jinja",
+            "--ctx-size",
+            ctx_size.as_str(),
+            "--n-gpu-layers",
+            "auto",
+            "--flash-attn",
+            "auto",
+            "--parallel",
+            "1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let child = cmd
             .spawn()
             .context("failed to spawn `llama-server`; is it installed?")?;
         self.child = Some(child);
 
-        for _ in 0..120 {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+        for _ in 0..240 {
+            if let Some(child) = self.child.as_mut()
+                && let Ok(Some(status)) = child.try_wait()
+            {
+                anyhow::bail!("llama-server exited prematurely with status {status}");
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
             if self.is_healthy().await {
                 return Ok(());
             }

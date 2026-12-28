@@ -122,8 +122,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ```toml
 [dependencies]
 helix-core = { path = "../helix-core" }
-gpui = "0.2"
-gpui-kit = "0.13"
+gpui-kit = "1.1"
 ```
 
 ### External Managed Binaries

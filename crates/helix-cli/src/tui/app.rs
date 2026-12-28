@@ -270,8 +270,7 @@ impl TuiApp {
                 .add_modifier(Modifier::DIM)
         };
 
-        let content = self.streaming_content.clone();
-        let mut remaining = content.as_str();
+        let mut remaining = self.streaming_content.as_str();
 
         while !remaining.is_empty() {
             if self.in_think_block {
@@ -408,8 +407,8 @@ impl TuiApp {
     }
 
     pub(super) fn apply_settings_to_app(&mut self) {
-        self.model_name = self.settings.model_name.clone();
-        self.exec_mode_label = self.settings.exec_mode.clone();
+        self.model_name.clone_from(&self.settings.model_name);
+        self.exec_mode_label.clone_from(&self.settings.exec_mode);
         if let Ok(limit) = self.settings.token_limit_input.parse::<usize>() {
             self.max_tokens = limit.max(1);
         }

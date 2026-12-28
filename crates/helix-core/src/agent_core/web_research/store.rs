@@ -22,6 +22,21 @@ impl std::fmt::Debug for EvidenceStore {
 }
 
 impl EvidenceStore {
+    /// Keep evidence scoped to a single desktop turn.
+    pub fn in_memory() -> SqlResult<Self> {
+        Self::new(Connection::open_in_memory()?)
+    }
+
+    /// Only return evidence linked to successful fetches by the sanitizing worker.
+    pub fn sources(&self) -> SqlResult<Vec<(String, String, String)>> {
+        let mut query=self.conn.prepare("SELECT s.url, coalesce(s.title,s.url), substr(e.markdown_value,1,1200)
+            FROM research_citations c JOIN research_sources s ON c.source_id=s.id
+            JOIN research_evidence e ON c.evidence_id=e.id WHERE s.status_code BETWEEN 200 AND 299 ORDER BY c.id")?;
+        query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+    }
+
     /// Constructs a new `EvidenceStore` and runs database schema migrations.
     pub fn new(conn: Connection) -> SqlResult<Self> {
         conn.execute_batch(

@@ -4,6 +4,6 @@ use clap::Parser;
 use helix_cli::{app, cli};
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> anyhow::Result<()> {
     app::run(cli::Cli::parse()).await
 }

@@ -217,20 +217,67 @@ impl ModelCatalog {
     }
 }
 
-/// Per-user data directory: `HELIX_DATA_DIR`, `$XDG_DATA_HOME/helix`, or
-/// `~/.local/share/helix` (the `dirs::data_local_dir()` location on Linux).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostPlatform {
+    Windows,
+    Unix,
+}
+
+/// Per-user data directory.
+///
+/// Precedence: `HELIX_DATA_DIR`, then platform-specific storage
+/// (`LOCALAPPDATA/helix` on Windows, `$XDG_DATA_HOME/helix` elsewhere), then
+/// `~/.local/share/helix` using `USERPROFILE` on Windows and `HOME` elsewhere.
 pub fn data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("HELIX_DATA_DIR") {
+    let platform = if cfg!(target_os = "windows") {
+        HostPlatform::Windows
+    } else {
+        HostPlatform::Unix
+    };
+    let home = match platform {
+        HostPlatform::Windows => std::env::var("USERPROFILE")
+            .ok()
+            .or_else(|| std::env::var("HOME").ok()),
+        HostPlatform::Unix => std::env::var("HOME").ok(),
+    };
+    resolve_data_dir(
+        std::env::var("HELIX_DATA_DIR").ok(),
+        std::env::var("XDG_DATA_HOME").ok(),
+        home,
+        std::env::var("LOCALAPPDATA").ok(),
+        platform,
+    )
+}
+
+fn resolve_data_dir(
+    override_dir: Option<String>,
+    xdg_data_home: Option<String>,
+    home: Option<String>,
+    local_app_data: Option<String>,
+    platform: HostPlatform,
+) -> PathBuf {
+    if let Some(dir) = override_dir.filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);
     }
-    if let Ok(dir) = std::env::var("XDG_DATA_HOME") {
-        return PathBuf::from(dir).join("helix");
+    match platform {
+        HostPlatform::Windows => {
+            if let Some(dir) = local_app_data.filter(|dir| !dir.is_empty()) {
+                return PathBuf::from(dir).join("helix");
+            }
+        }
+        HostPlatform::Unix => {
+            if let Some(dir) = xdg_data_home.filter(|dir| !dir.is_empty()) {
+                return PathBuf::from(dir).join("helix");
+            }
+        }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home)
-        .join(".local")
-        .join("share")
-        .join("helix")
+    if let Some(home) = home.filter(|dir| !dir.is_empty()) {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("helix");
+    }
+    PathBuf::from(".local").join("share").join("helix")
 }
 
 /// Default catalog path: `HELIX_DATA_DIR`, `XDG_DATA_HOME`, or `~/.local/share`.
@@ -294,5 +341,61 @@ mod tests {
     fn gguf_candidates_never_repeat_the_same_repo() {
         let candidates = record("acme/Tiny-1B-GGUF", Some("acme/Tiny-1B-GGUF")).gguf_candidates();
         assert_eq!(candidates, vec!["acme/Tiny-1B-GGUF".to_string()]);
+    }
+
+    #[test]
+    fn data_dir_prefers_explicit_override() {
+        let resolved = resolve_data_dir(
+            Some("C:/isolated".into()),
+            Some("C:/xdg".into()),
+            Some("C:/Users/demo".into()),
+            Some("C:/Local".into()),
+            HostPlatform::Windows,
+        );
+        assert_eq!(resolved, PathBuf::from("C:/isolated"));
+    }
+
+    #[test]
+    fn windows_data_dir_uses_local_app_data() {
+        let resolved = resolve_data_dir(
+            None,
+            Some("C:/xdg".into()),
+            Some("C:/Users/demo".into()),
+            Some("C:/Users/demo/AppData/Local".into()),
+            HostPlatform::Windows,
+        );
+        assert_eq!(resolved, PathBuf::from("C:/Users/demo/AppData/Local/helix"));
+    }
+
+    #[test]
+    fn windows_data_dir_falls_back_to_user_profile() {
+        let resolved = resolve_data_dir(
+            None,
+            None,
+            Some("C:/Users/demo".into()),
+            None,
+            HostPlatform::Windows,
+        );
+        assert_eq!(resolved, PathBuf::from("C:/Users/demo/.local/share/helix"));
+    }
+
+    #[test]
+    fn unix_data_dir_uses_xdg_then_home() {
+        let xdg = resolve_data_dir(
+            None,
+            Some("/home/demo/.local/share".into()),
+            Some("/home/demo".into()),
+            None,
+            HostPlatform::Unix,
+        );
+        assert_eq!(xdg, PathBuf::from("/home/demo/.local/share/helix"));
+        let home = resolve_data_dir(
+            None,
+            None,
+            Some("/home/demo".into()),
+            None,
+            HostPlatform::Unix,
+        );
+        assert_eq!(home, PathBuf::from("/home/demo/.local/share/helix"));
     }
 }

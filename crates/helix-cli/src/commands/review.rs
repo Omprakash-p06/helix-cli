@@ -61,7 +61,7 @@ async fn post_review(
     })?;
 
     let helix_dir = workspace.join(".helix");
-    std::fs::create_dir_all(&helix_dir)?;
+    tokio::fs::create_dir_all(&helix_dir).await?;
     let audit = AuditStore::new(helix_dir.join("audit.db"))?;
     let snapshots = SnapshotManager::new(helix_dir.join("backups"));
     let approver = InquirePermissionRequester;

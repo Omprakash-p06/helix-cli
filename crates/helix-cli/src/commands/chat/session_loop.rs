@@ -32,7 +32,7 @@ pub async fn run_tui(
     layout_mode: tui::api::TuiLayoutMode,
     mut initial_prompt: Option<String>,
     session_mode: SessionMode,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> anyhow::Result<()> {
     let mut messages = Vec::new();
     sync_system_prompt_message(&mut messages, &app.system_prompt);
     let (mut action_rx, event_tx) = tui_module::run_tui(layout_mode).await?;
@@ -46,15 +46,17 @@ pub async fn run_tui(
     send_event(
         &event_tx,
         TuiEvent::ContextUpdate(current_tokens, app.app_config.context_size),
-    );
-    send_context_snapshot(app, &event_tx, current_tokens, &connection);
+    )
+    .await;
+    send_context_snapshot(app, &event_tx, current_tokens, &connection).await;
     send_event(
         &event_tx,
         TuiEvent::SystemMessage(format!(
             "[Mode] {} mode active. Use `/mode chat` or `/mode agentic`.",
             app.exec_mode
         )),
-    );
+    )
+    .await;
 
     if let Some(prompt) = initial_prompt.take() {
         messages.push(user_message(prompt));
@@ -76,8 +78,9 @@ pub async fn run_tui(
                             TuiEvent::SystemMessage(format!(
                                 "[Routing] Executing deterministic tool '{tool_name}'..."
                             )),
-                        );
-                        send_event(&event_tx, TuiEvent::SystemMessage(output));
+                        )
+                        .await;
+                        send_event(&event_tx, TuiEvent::SystemMessage(output)).await;
                         continue;
                     }
                     RouteOutcome::Offline { reason } => {
@@ -86,7 +89,8 @@ pub async fn run_tui(
                             TuiEvent::SystemMessage(format!(
                                 "[Tool-Only Mode] {reason} (model offline)."
                             )),
-                        );
+                        )
+                        .await;
                         continue;
                     }
                     RouteOutcome::Model => {}
@@ -113,7 +117,7 @@ pub async fn run_terminal(
     app: &mut App,
     mut initial_prompt: Option<String>,
     session_mode: SessionMode,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> anyhow::Result<()> {
     let mut messages = Vec::new();
     sync_system_prompt_message(&mut messages, &app.system_prompt);
 

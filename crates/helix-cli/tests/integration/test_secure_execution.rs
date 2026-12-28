@@ -74,7 +74,7 @@ async fn secure_runtime_logs_safe_and_blocked_commands() {
         .execute(
             safe_req,
             vec![],
-            false,
+            helix_core::tools::ConfirmationPolicy::Bypassed,
             policy_context.clone(),
             Some(store.clone()),
             "test".to_string(),
@@ -92,7 +92,7 @@ async fn secure_runtime_logs_safe_and_blocked_commands() {
         .execute(
             blocked_req,
             vec![],
-            false,
+            helix_core::tools::ConfirmationPolicy::Bypassed,
             policy_context,
             Some(store.clone()),
             "test".to_string(),
