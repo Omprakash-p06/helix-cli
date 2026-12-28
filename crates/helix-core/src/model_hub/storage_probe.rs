@@ -89,15 +89,15 @@ fn probe_storage_class_once() -> StorageClass {
             .flatten()
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with("nvme"));
-        return if has_nvme {
+        if has_nvme {
             StorageClass::NvmePcie3
         } else {
             StorageClass::SataOrSlow
-        };
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        return StorageClass::NvmePcie4Plus;
+        StorageClass::NvmePcie4Plus
     }
     #[cfg(windows)]
     {
