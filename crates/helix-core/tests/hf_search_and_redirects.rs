@@ -135,3 +135,54 @@ async fn hf_token_is_never_leaked_across_cross_origin_redirect_and_403_is_action
     hub_task.await?;
     Ok(())
 }
+
+#[test]
+fn select_gguf_files_never_mixes_shards_from_different_quants() {
+    use helix_core::model_hub::{RemoteFile, select_gguf_files};
+
+    let files = vec![
+        RemoteFile {
+            path: "DeepSeek-IQ2_XS-00001-of-00002.gguf".into(),
+            size: 100_000_000_000,
+        },
+        RemoteFile {
+            path: "DeepSeek-IQ2_XS-00002-of-00002.gguf".into(),
+            size: 95_000_000_000,
+        },
+        RemoteFile {
+            path: "DeepSeek-Q4_K_M-00001-of-00002.gguf".into(),
+            size: 160_000_000_000,
+        },
+        RemoteFile {
+            path: "DeepSeek-Q4_K_M-00002-of-00002.gguf".into(),
+            size: 158_000_000_000,
+        },
+    ];
+    let picked = select_gguf_files(files);
+    assert_eq!(picked.len(), 2);
+    assert!(picked.iter().all(|f| f.path.contains("IQ2_XS")));
+}
+
+#[test]
+fn parse_single_hf_repo_ignores_bogus_tiny_gguf_total_when_name_states_35b() {
+    use helix_core::model_hub::hf_discovery::parse_single_hf_repo;
+
+    let payload = json!({
+        "id": "org/Qwen4-35B-A3B-Uncensored-GGUF",
+        "gguf": { "total": 450_000_000u64, "architecture": "qwen3moe" },
+        "siblings": [{ "rfilename": "Qwen4-35B-A3B-Q4_K_M.gguf" }],
+        "downloads": 1000,
+        "likes": 50
+    });
+    let rec = parse_single_hf_repo(&payload).expect("parsed");
+    assert!(
+        rec.param_count_b >= 34.0,
+        "expected >=34B, got {}",
+        rec.param_count_b
+    );
+    let q4 = rec.size_for_quant("Q4_K_M").expect("Q4_K_M");
+    assert!(
+        q4 > 15.0,
+        "35B Q4_K_M must never estimate as 0.3 GB (got {q4})"
+    );
+}

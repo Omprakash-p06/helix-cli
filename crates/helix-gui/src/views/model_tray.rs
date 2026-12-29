@@ -106,7 +106,12 @@ pub fn view(
                 }),
         );
     if !synced_text.is_empty() {
-        tab_bar = tab_bar.child(label(synced_text, p.muted).key("synced-age"));
+        tab_bar = tab_bar.child(
+            label(synced_text, p.muted)
+                .key("synced-age")
+                .shrink()
+                .truncate_fade(),
+        );
     }
     let tab_bar = tab_bar.child(
         row()
@@ -159,6 +164,7 @@ pub fn view(
                                 ),
                                 p.text,
                             )
+                            .w(0.)
                             .grow(1.)
                             .shrink()
                             .truncate_fade(),
@@ -180,6 +186,8 @@ pub fn view(
                 let u = url.to_owned();
                 panel = panel.child(
                     label(format!("●   {url}"), p.secondary)
+                        .w_full()
+                        .truncate_fade()
                         .role("button")
                         .key(format!("endpoint-{i}"))
                         .on_press(move |s: &mut App, tx: &mut Tx| {
@@ -192,7 +200,12 @@ pub fn view(
             }
         }
         if let Some(job) = &m.busy {
-            panel = panel.child(label(job.to_owned(), p.secondary));
+            panel = panel.child(
+                label(job.to_owned(), p.secondary)
+                    .key("tray-busy")
+                    .w_full()
+                    .truncate_fade(),
+            );
         }
         if let Some(banner) = model_tray_rows::error_banner(m, p) {
             panel = panel.child(banner);
