@@ -122,19 +122,33 @@ pub fn hf_token() -> Option<String> {
 /// Pick the files that make up one quantization.
 ///
 /// A single-file GGUF is preferred; when the quant is only published split into
-/// shards, every shard is needed for the model to load, so all are downloaded.
+/// shards, only the shards belonging to the single chosen shard group are returned
+/// (never mixing shards from different quantizations).
 pub fn select_gguf_files(files: Vec<RemoteFile>) -> Vec<RemoteFile> {
-    let single = files
+    if let Some(single) = files
         .iter()
         .filter(|file| !file.path.contains("-of-"))
         .max_by_key(|file| file.size)
-        .cloned();
-    if let Some(file) = single {
-        return vec![file];
+        .map(|file| RemoteFile {
+            path: file.path.to_owned(),
+            size: file.size,
+        })
+    {
+        return vec![single];
     }
-    let mut shards = files;
-    shards.sort_by(|a, b| a.path.cmp(&b.path));
-    shards
+    let mut groups: std::collections::BTreeMap<String, Vec<RemoteFile>> =
+        std::collections::BTreeMap::new();
+    for file in files {
+        let prefix = file
+            .path
+            .rsplit_once("-of-")
+            .and_then(|(left, _)| left.rsplit_once('-').map(|(stem, _)| stem.to_string()))
+            .unwrap_or_else(|| file.path.to_owned());
+        groups.entry(prefix).or_default().push(file);
+    }
+    let mut best = groups.into_values().next().unwrap_or_default();
+    best.sort_by(|a, b| a.path.cmp(&b.path));
+    best
 }
 
 /// List GGUF files in `repo_id` whose path contains `quant`.
@@ -298,6 +312,15 @@ where
         .await
         .with_context(|| format!("could not create {}", dest_dir.display()))?;
     let total_bytes: u64 = files.iter().map(|file| file.size).sum();
+    if total_bytes > 0 {
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            reason = "Disk safety headroom check uses approximate GB"
+        )]
+        let actual_gb = (total_bytes as f64 / 1_000_000_000.0) as f32;
+        ensure_disk_headroom(&dest_dir, actual_gb)?;
+    }
     let mut downloaded = 0u64;
     let mut last_emit = 0u64;
     let mut last_disk_check = 0u64;

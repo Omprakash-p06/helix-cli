@@ -215,15 +215,49 @@ pub async fn search_remote_gguf(query: &str) -> Result<Vec<ModelRecord>> {
     search_remote_models(query, 25).await
 }
 
-/// Search Hugging Face GGUF models remotely by free-text query with explicit limit.
+/// Search Hugging Face GGUF models remotely by free-text query with explicit limit,
+/// resolving real `/tree/main` file sizes concurrently for top results when `siblings` omitted them.
 pub async fn search_remote_models(query: &str, limit: usize) -> Result<Vec<ModelRecord>> {
     anyhow::ensure!(
         !crate::network::offline(),
         "Offline mode: remote Hugging Face search disabled"
     );
-    let url = remote_search_url(&hf_base_url(), query, limit.clamp(1, 40));
+    let base = hf_base_url();
+    let token = hf_token();
+    let url = remote_search_url(&base, query, limit.clamp(1, 40));
     let json = fetch_json(&url).await?;
-    Ok(parse_hf_models_json_for_query(&json, query))
+    let mut records = parse_hf_models_json_for_query(&json, query);
+
+    // `/api/models?search=...` often omits `siblings[].size`, causing heuristic fallback sizes.
+    // Concurrently resolve real `.gguf` sizes from `/tree/main` for the top 10 results.
+    let resolve_n = records.len().min(10);
+    let mut tasks = tokio::task::JoinSet::new();
+    for (idx, rec) in records.iter().take(resolve_n).enumerate() {
+        let base_c = base.clone();
+        let tok_c = token.clone();
+        let repo_c = rec.repo_id.clone();
+        tasks.spawn(async move {
+            let res = tokio::time::timeout(
+                Duration::from_secs(5),
+                resolve_repo_ggufs_from_tree(&base_c, tok_c.as_deref(), &repo_c),
+            )
+            .await;
+            (idx, res)
+        });
+    }
+    while let Some(Ok((idx, Ok(Ok(tree_quants))))) = tasks.join_next().await {
+        if !tree_quants.is_empty()
+            && let Some(rec) = records.get_mut(idx)
+        {
+            if rec.active_params_b.is_none()
+                && let Some(min_gb) = tree_quants.values().copied().reduce(f32::min)
+            {
+                rec.min_vram_gb = min_gb;
+            }
+            rec.quant_sizes_gb = tree_quants;
+        }
+    }
+    Ok(records)
 }
 
 /// Fetch metadata for any arbitrary `<org>/<repo>` GGUF repo on Hugging Face,

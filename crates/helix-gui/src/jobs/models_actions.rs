@@ -105,6 +105,11 @@ impl App {
                     ) {
                         target_row.quant = q;
                         target_row.size = s;
+                    } else if let Some(min_gb) = tree_quants.values().copied().reduce(f32::min) {
+                        return Err(format!(
+                            "{} does not fit on disk (smallest quant is {:.1} GB; {:.1} GB free with 5 GB buffer required)",
+                            target_row.name, min_gb, hw.free_disk_gb
+                        ));
                     }
                 }
                 fetch(target_row, bus.clone(), cancel).await

@@ -77,6 +77,14 @@ fn infer_moe_from_name(repo_id: &str) -> (Option<f32>, bool) {
 
 fn infer_param_count_b(entry: &Value, repo_id: &str) -> (f32, Option<f32>, bool) {
     let (active, moe) = infer_moe_from_name(repo_id);
+    let name_b = repo_id
+        .to_ascii_uppercase()
+        .split(['-', '_', '/'])
+        .find_map(|token| {
+            let num = token.strip_suffix('B')?;
+            let val = num.parse::<f32>().ok()?;
+            (val > 0.05 && val < 1000.0).then_some(val)
+        });
     if let Some(total) = entry
         .pointer("/gguf/total")
         .and_then(Value::as_u64)
@@ -88,19 +96,15 @@ fn infer_param_count_b(entry: &Value, repo_id: &str) -> (f32, Option<f32>, bool)
             reason = "Parameter count in billions is a display/heuristic f32"
         )]
         let b = (total as f64 / 1_000_000_000.0) as f32;
-        return (b.max(0.1), active, moe);
+        // Guard against partial/bogus gguf.total when repo_id explicitly states a larger *B size.
+        let resolved = match name_b {
+            Some(nb) if b < 1.0 && nb >= 1.5 => nb,
+            _ => b.max(0.1),
+        };
+        return (resolved, active, moe);
     }
 
-    for token in repo_id.to_ascii_uppercase().split(['-', '_', '/']) {
-        if let Some(num) = token.strip_suffix('B')
-            && let Ok(val) = num.parse::<f32>()
-            && val > 0.05
-            && val < 1000.0
-        {
-            return (val, active, moe);
-        }
-    }
-    (7.0, active, moe)
+    (name_b.unwrap_or(7.0), active, moe)
 }
 
 fn infer_family_and_reasoning(entry: &Value, repo_id: &str) -> (String, String) {
