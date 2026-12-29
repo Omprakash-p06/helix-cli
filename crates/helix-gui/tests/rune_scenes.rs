@@ -157,7 +157,9 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                 assert!(!content.contains("Too Large"));
                 let panel = rect(&first, "filter-panel");
                 assert!(!panel.is_null(), "missing model tray panel");
+                let px = panel[0].as_f64().unwrap_or(-1.);
                 let py = panel[1].as_f64().unwrap_or(-1.);
+                let pw = panel[2].as_f64().unwrap_or(0.);
                 let ph = panel[3].as_f64().unwrap_or(0.);
                 assert!(py >= 48., "model_tray y={py} clipped top");
                 assert!(
@@ -165,6 +167,16 @@ fn workstation_geometry_and_interactions() -> Result<()> {
                     "model_tray bottom={} exceeded viewport",
                     py + ph
                 );
+                for child_id in ["tray-busy", "sync-models"] {
+                    let c = rect(&first, child_id);
+                    assert!(!c.is_null(), "missing {child_id}");
+                    let cx = c[0].as_f64().unwrap_or(-1.);
+                    let cw = c[2].as_f64().unwrap_or(0.);
+                    assert!(
+                        cx >= px && cx + cw <= px + pw,
+                        "{child_id} ({c}) overflowed model_tray ({panel})"
+                    );
+                }
                 assert!(
                     !rect(&first, "model-0-del").is_null(),
                     "installed row missing Delete button"

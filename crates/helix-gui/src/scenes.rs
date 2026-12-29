@@ -222,6 +222,10 @@ fn models(s: &mut App) {
             action: "Pull",
             local_path: None,
         });
+        m.busy = Some(
+            "Downloading AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF · 0% · 26 / 513317 MB"
+                .into(),
+        );
         m.error = "403 Gated repo — set HF_TOKEN".into();
     }
 }

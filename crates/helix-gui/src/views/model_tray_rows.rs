@@ -175,6 +175,7 @@ fn render_model_row(r: &ModelRow, m: &Models, source: RowSource, p: Pal) -> El {
     };
 
     let mut info = col()
+        .w(0.)
         .grow(1.)
         .shrink()
         .gap(3.)
@@ -196,6 +197,7 @@ fn render_model_row(r: &ModelRow, m: &Models, source: RowSource, p: Pal) -> El {
                     p.secondary
                 },
             )
+            .w_full()
             .truncate_fade(),
         );
     if can_delete

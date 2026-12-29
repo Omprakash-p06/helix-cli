@@ -21,10 +21,10 @@ pub(super) fn clamp_overlay_pos(
 }
 
 pub fn view(s: &App, p: Pal, o: Overlay, w: f32, h: f32, rw: f32) -> El {
-    let width = if o == Overlay::TelemetryPopover {
-        300.0_f32
-    } else {
-        480.
+    let width = match o {
+        Overlay::TelemetryPopover => 300.0_f32,
+        Overlay::ModelTray => 520.0_f32,
+        _ => 480.0_f32,
     }
     .min(w - 24.);
     let max_h = max_overlay_height(h);
